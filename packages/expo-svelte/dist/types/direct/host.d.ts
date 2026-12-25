@@ -1,50 +1,15 @@
 /**
- * Direct Svelte Engine Host: Svelte 5 -> C++20 DirectEngineCore -> Kotlin MountingManagerCore.
+ * Direct Svelte Engine Host: Svelte 5 -> C++20 DirectEngineCore -> Kotlin/UIKit MountingManager.
  *
  * No imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
  * Implements native view kinds and the `ForeignSlotAdapter` hook with no global singletons.
  */
 import { type Invalidation, type NativeNode } from "../renderer.js";
 import type { DirectHostContext, DirectRect } from "./host-context.js";
+import { resolveFontFamilyForText, type DirectHostHandle, type DirectResizeListener, type DirectSurfaceConfig } from "./host-types.js";
 import { DirectStyleAtomPool } from "./style-atoms.js";
-export interface DirectHostHandle {
-    readonly tag: number;
-    readonly _nativeTag: number;
-    readonly __nativeTag: number;
-    readonly node: NativeNode;
-    measure(cb: (x: number, y: number, w: number, h: number, pageX: number, pageY: number) => void): void;
-    measureInWindow(cb: (x: number, y: number, w: number, h: number) => void): void;
-    measureLayout(relativeTo: unknown, onSuccess: (x: number, y: number, w: number, h: number) => void, onFail?: () => void): void;
-    getBoundingClientRect(): DirectRect;
-    unstable_getBoundingClientRect(): DirectRect;
-    dispatchCommand(name: string, args?: readonly unknown[]): void;
-    position(): number[];
-    scrollTo(options?: {
-        x?: number;
-        y?: number;
-        animated?: boolean;
-    } | number, deprecatedY?: number, deprecatedAnimated?: boolean): void;
-    scrollToEnd(options?: {
-        animated?: boolean;
-    }): void;
-    focus(): void;
-    blur(): void;
-    isFocused(): boolean;
-    setSelection(start: number, end: number): void;
-    setNativeProps(props: Record<string, unknown>): void;
-    /** Runs `fn(tag)` immediately if committed on C++ Core, or right after the next surface commit. */
-    onTagReady(fn: (tag: number) => void): () => void;
-}
-export type DirectResizeListener = (rect: DirectRect) => void;
-export interface DirectSurfaceConfig {
-    widthDp: number;
-    heightDp: number;
-    density: number;
-    fontScale: number;
-    rtl: boolean;
-}
-/** Resolves CSS multi-font fallback stack (`"Inter, ReadexPro, sans-serif"`) for a fragment's text script. */
-export declare function resolveFontFamilyForText(fontFamily: string | undefined, text: string): string | undefined;
+export { resolveFontFamilyForText };
+export type { DirectHostHandle, DirectResizeListener, DirectSurfaceConfig };
 /**
  * Pure-Svelte Direct Engine Host (`DirectHost`).
  * Owns surface trees, maps `NativeNode` mutations to packed `CommandWriter` batches,
@@ -62,8 +27,12 @@ export declare class DirectHost {
     private readonly earlyRefRaw;
     private readonly earlyRefFn;
     private readonly pendingRefOps;
-    private readonly recordByTag;
-    private readonly implicitParentByTag;
+    private slotRecords;
+    private slotTags;
+    private slotImplicit;
+    private liveSlotRecords;
+    private liveImplicitSlots;
+    private dstMutant;
     private readonly virtualSpanNodeByTag;
     private readonly virtualSpanTagByNode;
     private readonly virtualSpanOwner;
@@ -79,12 +48,31 @@ export declare class DirectHost {
     private droppedTextWarned;
     private clampNodeCount;
     get waitingRefOpCount(): number;
+    /** Fault-injection hook for DST anti-theatre mutants (0 = normal, 27 = skip slot-record clear on release). */
+    setDstMutant(mutantId: number): void;
+    /** Audits the slot-indexed `slotRecords` arena for leak detection (Mutant M27). */
+    auditSlotArena(): {
+        liveRecords: number;
+        liveImplicit: number;
+        nonNullSlots: number;
+    };
+    private ensureSlotCapacity;
+    private putSlotRecord;
+    private getPrimaryRecord;
+    private getAnyRecord;
+    private clearSlotRecord;
+    /** Invokes a user `ref` attach/detach callback outside any active Svelte reaction (`state_unsafe_mutation`). */
+    private invokeRef;
+    /** Unified teardown path for a `NodeRecord` across unmount, stopSurface, and flush-failure recovery. */
+    private releaseSlotRecord;
     private txSeq;
     private flushScheduled;
     private colorScheme;
     private atomPoolUploaded;
     private atomPoolDirty;
     constructor(ctx: DirectHostContext);
+    /** Lazily constructs the QA/inspection `hostState` snapshot only when explicitly read (0 allocs on hot paths). */
+    readHostState(node: NativeNode): unknown;
     /** Uploads baked Tier-1 CSS atoms once to `DirectEngineCore::atomPool()`. */
     syncAtomPool(): void;
     /** Updates runtime RTL direction across all active surfaces (triggered by `setDirection` / Arabic toggle). */
@@ -111,18 +99,20 @@ export declare class DirectHost {
     private markAncestorsSubtreeDirty;
     /** Subscribes to layout box changes on `node`. */
     observeResize(node: NativeNode, listener: DirectResizeListener): () => void;
-    /** Causal `ViewportHold` pass-through (zero microtask hop hacks). */
+    /** Causal mount-hold pass-through (zero microtask hop hacks). */
     holdMounts(): void;
     /**
      * Flushes any pending mutations on the surface owning `tag` BEFORE running `fn`, bracketing both
      * in `holdMounts()`/`releaseMounts()` when a flush occurs so `Transaction.Mount` and a following
-     * scroll command or `ViewportHold` update execute atomically in ONE UI-thread Looper message.
+     * scroll command or motion batch execute atomically in ONE UI-thread Looper message.
      */
     commitAtomicWithTag(tag: number, fn: () => void): void;
     /** Feeds Kotlin-confirmed `reclaimedSlots` back into the lockstep `SlotAllocator` + C++ `NodeArena`. */
     reclaimSlots(slots: readonly number[]): void;
     /** Dispatches a native event by Direct tag onto its `NativeNode` (`currentTarget: NativeNode`). */
     dispatchNativeEvent(tag: number, eventName: string, payload?: Record<string, unknown>): boolean;
+    private invokeHandler;
+    private maybeUpdateGridWidth;
     /** Synchronous JS-thread layout readback (flushes dirty mutations first, zero `onMainBlocking`). */
     getBoundingClientRect(node: NativeNode): DirectRect;
     /** Press region measurement walking past nested text spans and zero-view `native-slot` wrappers. */
@@ -131,6 +121,8 @@ export declare class DirectHost {
     setForeignAdapter(adapter: DirectHostContext["foreignAdapter"]): void;
     /** Returns the active Direct tag for `node`, or `null` if transparent/unmounted. */
     tagOf(node: NativeNode): number | null;
+    /** Returns the O(1) Direct slot index for `node`, or `-1` if unmounted. */
+    slotOfNode(node: NativeNode): number;
     /** Resolves a live Direct tag (including implicit bare-text runs, scroll content wrappers, & nested text spans) back to its Svelte `NativeNode`. */
     nodeForTag(tag: number): NativeNode | null;
     /** Returns true while `node` is attached under an active Direct surface root. */
@@ -139,12 +131,14 @@ export declare class DirectHost {
     handleForNode(node: NativeNode): DirectHostHandle;
     /** Delivers a deferred `DirectHostHandle` immediately when `ref` is assigned before the first flush (`onMount`). */
     deliverEarlyRef(node: NativeNode): void;
+    private syncForeignAndReclaim;
     /** Updates a Modal's detached Yoga root size in dp and commits immediately in one single batch. */
     setModalSize(tag: number, widthDp: number, heightDp: number): void;
     /** Flushes all dirty surfaces synchronously. */
     flushAll(): void;
     /** Flushes a single surface's dirty `NativeNode` tree into `DirectEngineCore` as one atomic command batch (O(dirty)). */
     flushSurface(surfaceId: number): void;
+    private releaseVirtualSpan;
     private clearInlineSpans;
     private releaseRemovedSpans;
     private syncSpanRef;
@@ -162,8 +156,8 @@ export declare class DirectHost {
     /** Resets JS surface bookkeeping & destroys core surface on failed/thrown flush so next flush remounts cleanly. */
     private recoverSurfaceAfterFlushFailure;
     private reconcileElement;
-    private isInlineRunItem;
-    private isHiddenInlineItem;
+    /** Classifies a child inside a container: `0` normal block/element, `1` inline run item, `2` hidden inline (`display: none`). */
+    private classifyInlineItem;
     private reconcileContainerChildren;
     private flattenChildren;
     private deriveTextStyle;
@@ -171,7 +165,6 @@ export declare class DirectHost {
     private buildParagraphSpec;
     private collectInlineSpan;
     private collectTextFragments;
-    private encodeCommonAndKindProps;
     private getOrCreateEarlyHandle;
     private handleFor;
     private notifyLayoutHandlers;

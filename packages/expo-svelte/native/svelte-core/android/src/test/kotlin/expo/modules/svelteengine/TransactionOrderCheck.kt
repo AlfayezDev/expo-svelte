@@ -287,6 +287,20 @@ private fun scenarios() {
     expect("the next release applies the rest", events, listOf("a", "b"))
   }
 
+  // Fail-safe releaseAll: multiple unmatched holds (e.g. settled transitions) must never deadlock the queue.
+  looper {
+    repeat(6) { order.hold() }
+    expect("nested hold depth recorded", order.currentHoldDepth(), 6)
+    fromAnotherThread { order.submit("held-1") }
+    fromAnotherThread { order.submit("held-2") }
+    settle()
+    expect("nothing applied while held", events, emptyList<String>())
+    order.releaseAll()
+    expect("releaseAll resets hold depth to 0", order.currentHoldDepth(), 0)
+    settle()
+    expect("releaseAll drains all queued transactions", events, listOf("held-1", "held-2"))
+  }
+
   // A release with nothing held and nothing queued does nothing, and a transaction after a release is a message as usual.
   looper {
     order.release()
@@ -346,8 +360,26 @@ private fun source(path: String) {
   expect("onTransaction posts nothing itself", onTransaction.contains("handler.post"), false)
   expect("the queue is the engine's order class", text.contains("TransactionOrder<Transaction>("), true)
   expect("holdMounts holds the queue and ends the hold by itself", Regex("""fun holdMounts\(\)\s*\{[^}]*transactions\.hold\(\)[^}]*postDelayed\(releaseHeld""").containsMatchIn(text), true)
+  expect("releaseHeld fail-safe drains all unmatched holds via releaseAll", text.contains("releaseHeld = Runnable { transactions.releaseAll() }"), true)
   expect("releaseMounts releases it", Regex("""fun releaseMounts\(\)\s*\{[^}]*transactions\.release\(\)""").containsMatchIn(text), true)
   expect("the queue is the one caller of the batch's apply", Regex("""\bapply\(it\.surfaceId""").findAll(text).count(), 1)
+  expect("MountingManager queues Command in TransactionOrder", text.contains("Transaction.Command") && text.contains("fun submitCommand("), true)
+  expect("MountingManager routes surfaceConfig via dispatchSurfaceConfig with zero JSON formatting", !text.contains("\\\"widthDp\\\"") && text.contains("dispatchSurfaceConfig(") && text.contains("fun onDirectWake()"), true)
+  expect("MountingManager flushes detached Direct slots before pool.sweep resets NodeState.exitingSlot", Regex("""flushDetachedDirectSlots\(\)\s*\n\s*(?:val stillHeld = )?pool\.sweep\(\)""").findAll(text).count() == 2 && !Regex("""pool\.sweep\(\)\s*\n\s*flushDetachedDirectSlots\(\)""").containsMatchIn(text), true)
+  val dir = File(path).parent
+  val mod = File("$dir/SvelteEngineModule.kt").readText()
+  expect("SvelteEngineModule routes dispatchCommand through TransactionOrder", mod.contains("manager.submitCommand(tag, name, args)"), true)
+  expect("SvelteEngineModule wires single coalesced directWake event", mod.contains("\"directWake\"") && mod.contains("manager.onDirectWake"), true)
+  val scroll = File("$dir/views/EngineScroll.kt").readText().replace(Regex("\\s+"), " ")
+  expect("EngineScroll/HScroll implement full RNGH ScrollViewHook parity", scroll.split("override fun shouldClearChildTouchTargets() = true").size - 1 == 2 && scroll.split("override fun shouldStopNestedScroll() = true").size - 1 == 2, true)
+  expect("EngineScroll/HScroll sync Frames.layoutContent before clamping scroll commands", scroll.split("Frames.layoutContent(this)").size - 1 >= 8, true)
+  val a11ySrc = File("$dir/A11y.kt").readText()
+  val delegateIdx = a11ySrc.indexOf("ViewCompat.setAccessibilityDelegate(view, EngineDelegate(st))")
+  val importantIdx = a11ySrc.indexOf("view.importantForAccessibility = want")
+  expect("A11y.kt installs AccessibilityDelegate before setting importantForAccessibility so AUTO is not clobbered to YES", delegateIdx in 0 until importantIdx, true)
+  val jsiCpp = File("$dir/../../../../cpp/DirectEngineJsi.cpp").readText()
+  val jsiHostH = File("$dir/../../../../../../../core/DirectEngineJsiHost.h").readText()
+  expect("DirectEngineJsi has zero folly/json.h or folly::toJson on Direct event path", !jsiCpp.contains("folly/json.h") && !jsiCpp.contains("folly::toJson") && !jsiHostH.contains("folly/json.h") && !jsiHostH.contains("folly::toJson") && jsiHostH.contains("drainEvents"), true)
 }
 
 fun main(args: Array<String>) {

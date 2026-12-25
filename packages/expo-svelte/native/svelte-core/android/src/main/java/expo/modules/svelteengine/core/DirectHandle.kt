@@ -28,7 +28,9 @@ object DirectHandle {
   const val KIND_LIST = 20
   const val KIND_SWIPE_ROW = 21
   const val KIND_BLUR = 22
-  const val MAX_KIND = KIND_BLUR
+  const val KIND_DIRECT_PLUGIN = 23
+  const val KIND_CANVAS = 24
+  const val MAX_KIND = KIND_CANVAS
 
   // Outbound mounting opcodes (DirectEngineCore -> MountingManagerCore)
   const val OP_CREATE = 1
@@ -39,6 +41,13 @@ object DirectHandle {
   const val OP_UPDATE_LAYOUT = 6
   const val OP_UPDATE_STATE = 7
   const val OP_END = 9
+  const val OP_SET_VISIBILITY = 10
+
+  // 2-bit subtree visibility/occlusion FSM states (matches WireConstants.h)
+  const val VIS_VISIBLE = 0
+  const val VIS_OFFSCREEN = 1
+  const val VIS_OCCLUDED = 2
+  const val VIS_BACKGROUND = 3
 
   // Bit-packed 32-bit handle/tag layout in [0x40020000..0x5FFFFFFE]
   const val DIRECT_TAG_PREFIX = 0x40000000
@@ -70,6 +79,12 @@ object DirectHandle {
     (tag and DIRECT_TAG_PREFIX_MASK) == DIRECT_TAG_PREFIX &&
       (tag and 1) == 0 &&
       ((tag ushr GEN_LOW_SHIFT) and GEN_LOW_MASK) != 0
+
+  /** Virtual inline text-span tags (`[0x60000002..0x7FFFFFFC]`, even) used for nested `<Text>` / `<a>` touch & a11y click targets. */
+  fun isVirtualSpanTag(tag: Int): Boolean =
+    (tag and DIRECT_TAG_PREFIX_MASK) == 0x60000000 &&
+      (tag and 1) == 0 &&
+      tag != 0x60000000
 
   fun slotOf(tag: Int): Int = (tag ushr SLOT_SHIFT) and SLOT_MASK
 }

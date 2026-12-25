@@ -29,7 +29,10 @@ CPP_INPUTS=(
   "$CORE_CPP/NavBinaryWire.h"
   "$CORE_CPP/TextMeasurer.h"
   "$CORE_CPP/DirectEngineCore.h"
+  "$CORE_CPP/CoreInternal.h"
   "$CORE_CPP/DirectEngineCore.cpp"
+  "$CORE_CPP/CoreProps.cpp"
+  "$CORE_CPP/CoreLayout.cpp"
   "$YOGA_ARCHIVE"
 )
 
@@ -47,6 +50,8 @@ if [ "$NEED_CPP" -eq 1 ]; then
     -I"$CORE_CPP" -I"$YOGA_ROOT" \
     "$HERE/direct_core_worker.cpp" \
     "$CORE_CPP/DirectEngineCore.cpp" \
+    "$CORE_CPP/CoreProps.cpp" \
+    "$CORE_CPP/CoreLayout.cpp" \
     "$YOGA_ARCHIVE" \
     -o "$CPP_BIN"
 fi

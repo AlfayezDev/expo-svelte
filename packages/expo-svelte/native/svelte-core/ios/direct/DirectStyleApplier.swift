@@ -5,7 +5,8 @@ import UIKit
 /// `transformOrigin`, NEVER `layer.anchorPoint`), shadows, dual shadow+clip containers, borders,
 /// gradients, and VoiceOver accessibility onto UIKit views.
 ///
-/// Hard invariants verified by `SimUIKitBackend` (Mutants #12, #16, #18):
+/// Hard UIKit invariants (enforced by layout & layer application on real iOS Simulator/device;
+/// C++ point-mode wire/layout invariants verified by `direct_core_vopr.cpp` under ASan+UBSan+LSan):
 /// - `applyLayout` NEVER touches `view.frame` (undefined UIKit behavior under non-identity transform).
 /// - All `CALayer` mutations execute inside `CATransaction.setDisableActions(true)`.
 /// - When both `boxShadow` and `overflow: hidden` are active, `DirectView` uses an outer shadow layer
@@ -45,7 +46,45 @@ public enum DirectStyleApplier {
     return (cL, cT, cR, cB)
   }
 
-  /// Applies committed Yoga layout in points using strictly `bounds.size` + `center`.
+  /// Resets shared UIView/CALayer/VoiceOver state to defaults before returning a view to the pool.
+  public static func resetBaseViewForPoolReuse(_ view: UIView) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    view.transform = .identity
+    view.alpha = 1.0
+    view.isHidden = false
+    view.bounds = .zero
+    view.center = .zero
+    view.backgroundColor = .clear
+    view.clipsToBounds = false
+    view.isUserInteractionEnabled = true
+    view.layer.cornerRadius = 0
+    view.layer.mask = nil
+    view.layer.borderWidth = 0
+    view.layer.borderColor = nil
+    view.layer.zPosition = 0
+    view.layer.allowsGroupOpacity = false
+    view.layer.removeAllAnimations()
+    clearShadow(on: view.layer)
+    clearAccessibility(on: view, resetVisibility: true)
+  }
+
+  public static func clearAccessibility(on view: UIView, resetVisibility: Bool = false) {
+    view.isAccessibilityElement = false
+    view.accessibilityLabel = nil
+    view.accessibilityHint = nil
+    view.accessibilityValue = nil
+    view.accessibilityIdentifier = nil
+    view.accessibilityTraits = .none
+    view.accessibilityCustomActions = nil
+    if resetVisibility {
+      view.accessibilityElementsHidden = false
+      view.accessibilityViewIsModal = false
+    }
+  }
+
+  /// Applies committed Yoga layout in points using `bounds.size` and `center`.
   public static func applyLayout(
     to view: DirectNodeView,
     x: CGFloat,
@@ -79,11 +118,13 @@ public enum DirectStyleApplier {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
 
-    if view.isHidden != st.displayNone {
-      view.isHidden = st.displayNone
+    let isHiddenPlaceholder = (st.kind == .modal || st.kind == .header || st.kind == .headerSlot || st.kind == .tab || st.kind == .toolbar)
+    let wantHidden = isHiddenPlaceholder || st.displayNone
+    if view.isHidden != wantHidden {
+      view.isHidden = wantHidden
     }
 
-    // Hard Invariant (Mutant #12): ALWAYS update `bounds.size` + `center`, NEVER `view.frame`!
+    // Update `bounds.size` + `center`, never `view.frame` (transforms break `.frame`).
     // Preserve `bounds.origin` so `UIScrollView` / `DirectListView` contentOffset is never clobbered.
     let origin = view.bounds.origin
     let effW = max(0, st.effectiveWidth)
@@ -100,7 +141,7 @@ public enum DirectStyleApplier {
 
     // Re-clamp non-DirectView cornerRadius when bounds resize (e.g. 0x0 -> pill bounds).
     if sizeChanged && !(view is DirectView) {
-      let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.motionHasRadius
+      let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.hasMotion(DirectMotionBit.radius)
         ? (st.motionRadius, st.motionRadius, st.motionRadius, st.motionRadius)
         : st.radii
       let rawMaxR = max(max(radii.0, radii.1), max(radii.2, radii.3))
@@ -111,7 +152,7 @@ public enum DirectStyleApplier {
 
     // Recompute pivot transform if a non-default `transformOrigin` depends on box size.
     if st.hasNonIdentityTransform &&
-      (st.originXUnit != 0 || st.originYUnit != 0 || st.motionHasOriginX || st.motionHasOriginY) {
+      (st.originXUnit != 0 || st.originYUnit != 0 || st.hasMotion(DirectMotionBit.originX) || st.hasMotion(DirectMotionBit.originY)) {
       applyEffectiveTransform(to: view)
     }
     view.directDidUpdateLayout()
@@ -177,7 +218,7 @@ public enum DirectStyleApplier {
         view.alpha = st.swipeOverrideAlpha
       }
     } else {
-      let effOpacity = (st.motionMask & (1 << 1)) != 0 ? st.motionOpacity : st.opacity
+      let effOpacity = st.hasMotion(DirectMotionBit.opacity) ? st.motionOpacity : st.opacity
       let clampedAlpha = CGFloat(max(0, min(1, effOpacity)))
       if view.alpha != clampedAlpha {
         view.alpha = clampedAlpha
@@ -185,7 +226,7 @@ public enum DirectStyleApplier {
     }
 
     // zPosition stacking
-    let effZ = st.motionHasZIndex ? st.motionZIndex : st.zIndex
+    let effZ = st.hasMotion(DirectMotionBit.zIndex) ? st.motionZIndex : st.zIndex
     if view.layer.zPosition != effZ {
       view.layer.zPosition = effZ
     }
@@ -202,7 +243,6 @@ public enum DirectStyleApplier {
     // Box visuals (background, corners, borders, shadow, dual shadow+clip, gradient)
     applyBoxVisuals(to: view)
 
-    // VoiceOver Accessibility (Mutant #16)
     DirectA11yApplier.apply(to: view, props: p)
   }
 
@@ -216,11 +256,11 @@ public enum DirectStyleApplier {
       }
       return
     }
-    let tx = (st.motionMask & (1 << 2)) != 0 ? st.motionTx : st.tx
-    let ty = (st.motionMask & (1 << 3)) != 0 ? st.motionTy : st.ty
-    let sx = (st.motionMask & (1 << 4)) != 0 ? st.motionSx : st.sx
-    let sy = (st.motionMask & (1 << 5)) != 0 ? st.motionSy : st.sy
-    let rotDeg = (st.motionMask & (1 << 7)) != 0 ? st.motionRotDeg : st.rotDeg
+    let tx = st.hasMotion(DirectMotionBit.tx) ? st.motionTx : st.tx
+    let ty = st.hasMotion(DirectMotionBit.ty) ? st.motionTy : st.ty
+    let sx = st.hasMotion(DirectMotionBit.sx) ? st.motionSx : st.sx
+    let sy = st.hasMotion(DirectMotionBit.sy) ? st.motionSy : st.sy
+    let rotDeg = st.hasMotion(DirectMotionBit.rotDeg) ? st.motionRotDeg : st.rotDeg
 
     let isIdentity = (tx == 0 && ty == 0 && sx == 1 && sy == 1 && rotDeg == 0)
     st.hasNonIdentityTransform = !isIdentity
@@ -232,28 +272,12 @@ public enum DirectStyleApplier {
       return
     }
 
-    let w = st.effectiveWidth
-    let h = st.effectiveHeight
-    let ox: CGFloat
-    if st.motionHasOriginX {
-      ox = st.motionOriginX - w * 0.5
-    } else {
-      switch st.originXUnit {
-      case 1: ox = st.originX - w * 0.5
-      case 2: ox = (st.originX * 0.01 - 0.5) * w
-      default: ox = 0
-      }
-    }
-    let oy: CGFloat
-    if st.motionHasOriginY {
-      oy = st.motionOriginY - h * 0.5
-    } else {
-      switch st.originYUnit {
-      case 1: oy = st.originY - h * 0.5
-      case 2: oy = (st.originY * 0.01 - 0.5) * h
-      default: oy = 0
-      }
-    }
+    let ox = resolvePivotAxis(
+      hasMotion: st.hasMotion(DirectMotionBit.originX), motionVal: st.motionOriginX,
+      unit: st.originXUnit, val: st.originX, size: st.effectiveWidth)
+    let oy = resolvePivotAxis(
+      hasMotion: st.hasMotion(DirectMotionBit.originY), motionVal: st.motionOriginY,
+      unit: st.originYUnit, val: st.originY, size: st.effectiveHeight)
 
     let rad = rotDeg * (.pi / 180.0)
     var t = CGAffineTransform.identity
@@ -275,12 +299,28 @@ public enum DirectStyleApplier {
     view.transform = t
   }
 
+  @inline(__always)
+  private static func resolvePivotAxis(
+    hasMotion: Bool,
+    motionVal: CGFloat,
+    unit: Int32,
+    val: CGFloat,
+    size: CGFloat
+  ) -> CGFloat {
+    if hasMotion { return motionVal - size * 0.5 }
+    switch unit {
+    case 1: return val - size * 0.5
+    case 2: return (val * 0.01 - 0.5) * size
+    default: return 0
+    }
+  }
+
   /// Applies background, corner radius, borders, shadow, clipping, and gradient onto `view`.
   public static func applyBoxVisuals(to view: DirectNodeView) {
     let st = view.directState
-    let effBg = st.motionHasBg ? st.motionBgArgb : st.bgArgb
-    let effBorderColor = st.motionHasBorderColor ? st.motionBorderColorArgb : st.borderColorArgb
-    let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.motionHasRadius
+    let effBg = st.hasMotion(DirectMotionBit.bg) ? st.motionBgArgb : st.bgArgb
+    let effBorderColor = st.hasMotion(DirectMotionBit.borderColor) ? st.motionBorderColorArgb : st.borderColorArgb
+    let radii: (CGFloat, CGFloat, CGFloat, CGFloat) = st.hasMotion(DirectMotionBit.radius)
       ? (st.motionRadius, st.motionRadius, st.motionRadius, st.motionRadius)
       : st.radii
 
@@ -289,7 +329,7 @@ public enum DirectStyleApplier {
     let hasShadow = (st.shadows?.isEmpty == false) || st.elevation > 0.1
     let wantsClip = (st.overflow == 1) // overflow: hidden
 
-    let effHasSides = st.hasSides && !st.motionHasBorderColor
+    let effHasSides = st.hasSides && !st.hasMotion(DirectMotionBit.borderColor)
     if let directView = view as? DirectView {
       directView.applyBoxDecorations(
         bgArgb: effBg,
@@ -332,7 +372,9 @@ public enum DirectStyleApplier {
       view.clipsToBounds = false
     } else {
       clearShadow(on: view.layer)
-      if !(view is UIScrollView) {
+      if let img = view as? DirectImageView {
+        img.clipsToBounds = wantsClip || img.contentMode == .scaleAspectFill
+      } else if !(view is UIScrollView) {
         view.clipsToBounds = wantsClip
       }
     }
@@ -402,12 +444,7 @@ public enum DirectStyleApplier {
           layer.shadowOpacity = alpha
           layer.shadowOffset = CGSize(width: ox, height: oy)
           layer.shadowRadius = max(0, blur * 0.5)
-          if bounds.width > 0 && bounds.height > 0 {
-            let shadowRect = bounds.insetBy(dx: -spread, dy: -spread)
-            layer.shadowPath = roundedPath(in: shadowRect, radii: radii).cgPath
-          } else {
-            layer.shadowPath = nil
-          }
+          setShadowPath(on: layer, rect: bounds, spread: spread, radii: radii)
           found = true
           break
         }
@@ -421,14 +458,24 @@ public enum DirectStyleApplier {
       layer.shadowOpacity = Float(min(0.28, 0.08 + elevation * 0.02))
       layer.shadowOffset = CGSize(width: 0, height: elevation * 0.5)
       layer.shadowRadius = elevation
-      if bounds.width > 0 && bounds.height > 0 {
-        layer.shadowPath = roundedPath(in: bounds, radii: radii).cgPath
-      } else {
-        layer.shadowPath = nil
-      }
+      setShadowPath(on: layer, rect: bounds, spread: 0, radii: radii)
       return
     }
     clearShadow(on: layer)
+  }
+
+  private static func setShadowPath(
+    on layer: CALayer,
+    rect: CGRect,
+    spread: CGFloat,
+    radii: (CGFloat, CGFloat, CGFloat, CGFloat)
+  ) {
+    if rect.width > 0 && rect.height > 0 {
+      let target = spread == 0 ? rect : rect.insetBy(dx: -spread, dy: -spread)
+      layer.shadowPath = roundedPath(in: target, radii: radii).cgPath
+    } else {
+      layer.shadowPath = nil
+    }
   }
 
   public static func clearShadow(on layer: CALayer) {
@@ -437,12 +484,47 @@ public enum DirectStyleApplier {
       layer.shadowPath = nil
     }
   }
+
+  /// Shared `pointerEvents` (`none`, `boxNone`, `boxOnly`) hit-test guard for non-`DirectView` nodes.
+  public static func hitTestNonContainer(
+    _ view: DirectNodeView,
+    point: CGPoint,
+    with event: UIEvent?,
+    isSelfView: ((UIView) -> Bool)? = nil,
+    boxOnlyReturnsSuperHit: Bool = false,
+    superHit: () -> UIView?
+  ) -> UIView? {
+    guard !view.isHidden, view.alpha >= 0.01, view.isUserInteractionEnabled else { return nil }
+    let pe = view.directState.effectivePointerEvents
+    if pe == .none { return nil }
+    if pe == .boxOnly {
+      if boxOnlyReturnsSuperHit {
+        return view.point(inside: point, with: event) ? (superHit() ?? view) : nil
+      }
+      return view.point(inside: point, with: event) ? view : nil
+    }
+    let hit = superHit()
+    if pe == .boxNone, let hit, (hit === view || (isSelfView?(hit) ?? false)) {
+      return nil
+    }
+    return hit
+  }
 }
 
-/// Maps Direct Engine accessibility records onto UIKit VoiceOver (`UIAccessibility`).
-/// Enforces Mutant #16 invariants: leaf-only `isAccessibilityElement` (unless `accessible == 1`),
-/// `accessibilityElementsHidden = true` on `EXITING` views, and full ARIA role/state/value/actions.
+/// Maps Direct Engine accessibility records onto UIKit VoiceOver (`UIAccessibility`):
+/// leaf-only `isAccessibilityElement` (unless `accessible == 1`), `accessibilityElementsHidden = true`
+/// on exiting views, and ARIA role/state/value/actions.
 public enum DirectA11yApplier {
+  /// `facebook::react::Role` ordinals carried by Record 26 (matches `A11yRules.ARIA_ROLES` 1:1).
+  private static let ariaRoles: [String] = [
+    "alert", "alertdialog", "application", "article", "banner", "button", "cell", "checkbox", "columnheader", "combobox", "complementary",
+    "contentinfo", "definition", "dialog", "directory", "document", "feed", "figure", "form", "grid", "group", "heading", "img", "link",
+    "list", "listitem", "log", "main", "marquee", "math", "menu", "menubar", "menuitem", "meter", "navigation", "none", "note", "option",
+    "presentation", "progressbar", "radio", "radiogroup", "region", "row", "rowgroup", "rowheader", "scrollbar", "searchbox", "separator",
+    "slider", "spinbutton", "status", "summary", "switch", "tab", "table", "tablist", "tabpanel", "term", "timer", "toolbar", "tooltip",
+    "tree", "treegrid", "treeitem",
+  ]
+
   public static func apply(to view: DirectNodeView, props p: DirectPropSet) {
     let st = view.directState
     if st.exiting {
@@ -450,32 +532,25 @@ public enum DirectA11yApplier {
       return
     }
 
-    view.accessibilityIdentifier = p.testID
-    view.accessibilityLabel = p.label
-    view.accessibilityHint = p.a11y.hint
-
-    // Leaf-only `isAccessibilityElement`: containers NEVER swallow child buttons unless `accessible == 1`.
+    // Leaf-only `isAccessibilityElement`: containers do not swallow child buttons unless `accessible == 1`.
     let isLeafKind = (st.kind == .text || st.kind == .input || st.kind == .switchControl)
-    if p.accessible == 1 {
-      view.isAccessibilityElement = true
-    } else if p.accessible == 2 {
-      view.isAccessibilityElement = false
-    } else if isLeafKind {
-      view.isAccessibilityElement = true
-    } else {
-      let hasExplicitLabelOrRole = (p.label != nil && !(p.label?.isEmpty ?? true)) || (p.role != nil) || (p.a11y.role >= 0)
-      let isClickable = (p.viewFlags & DirectViewFlags.clickable) != 0
-      view.isAccessibilityElement = (hasExplicitLabelOrRole && isClickable && view.directChildContainer.subviews.isEmpty)
-    }
+    let targetIsInputWrapper = (st.kind == .input && view is DirectInputView)
 
-    // Traits from string `accessibilityRole` + ARIA role ordinal + clickable bit + state bits
+    // Traits from Record 26 ARIA `role` (takes precedence, matching Android `A11yRules.resolveRole`)
+    // or string `accessibilityRole` + clickable bit + state bits.
     var traits: UIAccessibilityTraits = []
-    if let roleStr = p.role?.lowercased() {
+    let resolvedRole: String? = {
+      let ord = Int(p.a11y.role)
+      if ord >= 0 && ord < ariaRoles.count { return ariaRoles[ord] }
+      return p.role?.lowercased()
+    }()
+    if let roleStr = resolvedRole {
       switch roleStr {
-      case "button", "togglebutton": traits.insert(.button)
+      case "button", "togglebutton", "checkbox", "radio", "switch", "menuitem", "combobox":
+        traits.insert(.button)
       case "link": traits.insert(.link)
       case "header", "heading": traits.insert(.header)
-      case "image", "imagebutton":
+      case "image", "img", "imagebutton":
         traits.insert(.image)
         if roleStr == "imagebutton" { traits.insert(.button) }
       case "search", "searchbox": traits.insert(.searchField)
@@ -483,7 +558,7 @@ public enum DirectA11yApplier {
       case "tab": traits.insert([.button, .tabBar])
       case "summary": traits.insert(.summaryElement)
       case "text": traits.insert(.staticText)
-      case "none": traits = []
+      case "none", "presentation": traits = []
       default: break
       }
     } else if (p.viewFlags & DirectViewFlags.clickable) != 0 && !isLeafKind {
@@ -496,40 +571,75 @@ public enum DirectA11yApplier {
       if (p.a11y.state & (1 << 1)) != 0 { traits.insert(.selected) }
       if (p.a11y.state & (1 << 2)) != 0 { traits.insert(.updatesFrequently) }
     }
-    view.accessibilityTraits = traits
 
     // Record 17 value
+    var resolvedValue: String? = nil
     if p.a11y.valueMask != 0 {
       if let vt = p.a11y.valueText {
-        view.accessibilityValue = vt
+        resolvedValue = vt
       } else if (p.a11y.valueMask & 4) != 0 {
         if (p.a11y.valueMask & 2) != 0 && p.a11y.max > p.a11y.min {
           let pct = Int((Double(p.a11y.now - p.a11y.min) / Double(p.a11y.max - p.a11y.min)) * 100.0)
-          view.accessibilityValue = "\(pct)%"
+          resolvedValue = "\(pct)%"
         } else {
-          view.accessibilityValue = "\(p.a11y.now)"
+          resolvedValue = "\(p.a11y.now)"
         }
       }
-    } else if st.kind != .input && st.kind != .switchControl {
-      view.accessibilityValue = nil
     }
 
     // Record 19 custom actions
+    var customActions: [UIAccessibilityCustomAction]? = nil
     if !p.a11y.actionNames.isEmpty {
       let tag = st.tag
-      var customActions: [UIAccessibilityCustomAction] = []
-      customActions.reserveCapacity(p.a11y.actionNames.count)
+      var list: [UIAccessibilityCustomAction] = []
+      list.reserveCapacity(p.a11y.actionNames.count)
       for idx in 0..<p.a11y.actionNames.count {
         let actionName = p.a11y.actionNames[idx]
         let displayLabel = (idx < p.a11y.actionLabels.count ? p.a11y.actionLabels[idx] : nil) ?? actionName
-        customActions.append(UIAccessibilityCustomAction(name: displayLabel) { _ in
+        list.append(UIAccessibilityCustomAction(name: displayLabel) { _ in
           SvelteDirectBridge.dispatchAccessibilityAction(forTag: tag, actionName: actionName)
           return true
         })
       }
-      view.accessibilityCustomActions = customActions
+      customActions = list
+    }
+
+    if targetIsInputWrapper, let inputView = view as? DirectInputView {
+      // Expose the inner native `SvelteEngineTextField` / `SvelteEngineTextView` directly to VoiceOver
+      // instead of swallowing it behind the outer `DirectInputView` wrapper.
+      DirectStyleApplier.clearAccessibility(on: view)
+      inputView.syncControlAccessibility(
+        isElement: p.accessible != 2,
+        identifier: p.testID,
+        label: p.label,
+        hint: p.a11y.hint,
+        traits: traits,
+        value: resolvedValue,
+        customActions: customActions
+      )
     } else {
-      view.accessibilityCustomActions = nil
+      view.accessibilityIdentifier = p.testID
+      view.accessibilityLabel = p.label
+      if p.label == nil, let tv = view as? DirectTextView {
+        tv.restoreAutoAccessibilityLabelIfNeeded()
+      }
+      view.accessibilityHint = p.a11y.hint
+      if p.accessible == 1 {
+        view.isAccessibilityElement = true
+      } else if p.accessible == 2 {
+        view.isAccessibilityElement = false
+      } else if isLeafKind {
+        view.isAccessibilityElement = true
+      } else {
+        let hasExplicitLabelOrRole = (p.label != nil && !(p.label?.isEmpty ?? true)) || (p.role != nil) || (p.a11y.role >= 0)
+        let isClickable = (p.viewFlags & DirectViewFlags.clickable) != 0
+        view.isAccessibilityElement = (hasExplicitLabelOrRole && isClickable && !hasInteractiveDescendant(view.directChildContainer))
+      }
+      view.accessibilityTraits = traits
+      if resolvedValue != nil || (st.kind != .input && st.kind != .switchControl) {
+        view.accessibilityValue = resolvedValue
+      }
+      view.accessibilityCustomActions = customActions
     }
 
     // Record 25 mode: bits 0..1 liveRegion, bits 2..3 importantForAccessibility, bit 4 accessibilityViewIsModal
@@ -540,5 +650,19 @@ public enum DirectA11yApplier {
       view.accessibilityElementsHidden = false
     }
     view.accessibilityViewIsModal = ((p.a11y.mode >> 4) & 1) != 0
+  }
+
+  private static func hasInteractiveDescendant(_ container: UIView) -> Bool {
+    for sub in container.subviews {
+      if let node = sub as? DirectNodeView {
+        if (node.directState.viewFlags & DirectViewFlags.clickable) != 0 ||
+           node.directState.kind == .input ||
+           node.directState.kind == .switchControl {
+          return true
+        }
+      }
+      if hasInteractiveDescendant(sub) { return true }
+    }
+    return false
   }
 }

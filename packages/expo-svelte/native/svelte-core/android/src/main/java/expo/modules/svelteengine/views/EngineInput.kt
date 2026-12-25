@@ -14,13 +14,13 @@ import android.text.SpannableString
 import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.text.method.SingleLineTransformationMethod
-import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
@@ -30,7 +30,6 @@ import expo.modules.svelteappearance.isNight
 import com.facebook.react.uimanager.PixelUtil
 import expo.modules.svelteengine.InputAutofill
 import expo.modules.svelteengine.InputRules
-import expo.modules.svelteengine.InteractiveVisual
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.ViewEvents
 import expo.modules.svelteengine.ViewProps
@@ -74,10 +73,8 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
       }
       InputWarmup.stock(context, RESTOCK_MS)
       if (taken != null && taken.context === context) {
-        Log.d(TAG, "input taken from the spare")
         return taken.view
       }
-      Log.d(TAG, "input built on the main thread (${if (taken == null) "no spare" else "the spare was built for another host"})")
       return EngineInput(context)
     }
 
@@ -94,7 +91,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
         if (now.generation != before.generation) return false
         if (now.spare != null) return true // filled meanwhile
         if (state.compareAndSet(now, State(now.generation, Spare(context, view)))) {
-          Log.d(TAG, "input spare built (generation ${now.generation})")
           return true
         }
       }
@@ -105,7 +101,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
       while (true) {
         val now = state.get()
         if (state.compareAndSet(now, State(now.generation + 1, null))) {
-          Log.d(TAG, "input spare discarded (generation ${now.generation + 1})")
           return
         }
       }
@@ -114,7 +109,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     /** Whether the spare is there (the lab and the tests ask). */
     internal fun hasSpare(): Boolean = state.get().spare != null
 
-    private const val TAG = "SvelteEngine"
     private const val RESTOCK_MS = 300L
     private const val EXACT_ADVANCES = Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
   }
@@ -176,7 +170,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
         // nothing before the view is fully created, and a stray empty change here overwrote a bound value in JavaScript.
         if (!settingText && created) {
           val n = ++nativeEventCount
-          if (n <= 3) android.util.Log.i("SvelteEngine", "input change #$n tag=${node.tag} length=${s?.length ?: 0} focused=$isFocused")
           ViewEvents.input(node.tag, ViewEvents.INPUT_CHANGE, s?.toString() ?: "", n, selectionStart, selectionEnd)
         }
         // The text of a field is laid out under one line-height span, as React Native's state puts it on every update; an edit that made the text from nothing (`setText(null)` drops
@@ -188,7 +181,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
       }
     })
     setOnFocusChangeListener { _, hasFocus ->
-      if (node.interactive != null) InteractiveVisual.setFocused(this, node, hasFocus)
       if (hasFocus) {
         ViewEvents.input(node.tag, ViewEvents.INPUT_FOCUS, null, 0, 0, 0)
       } else {
@@ -383,7 +375,6 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     scalable = v.allowFontScaling; maxScale = v.maxFontScale
     val color = if (v.hasColor) v.color else 0xFF000000.toInt()
     setTextColor(color)
-    if (node.interactive != null) InteractiveVisual.onBaseTextColor(this, node, color)
     applyTextMetrics()
     applyTypeface(v.family, v.weight, v.italic)
   }
@@ -517,11 +508,12 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     textSelectHandleRight?.setTintList(tint)
   }
 
-  /** React Native's ReactEditText.maybeSetText: never replaces text the user has edited since [eventCount]. */
+  /** React Native's ReactEditText.maybeSetText: never replaces text the user has edited since [eventCount] or while IME composition is active. */
   fun maybeSetText(newText: String, eventCount: Int) {
     if (eventCount < nativeEventCount) return
     val current = text?.toString() ?: ""
     if (current == newText) return
+    if (newText.isNotEmpty() && BaseInputConnection.getComposingSpanStart(editableText) >= 0) return
     val start = selectionStart
     settingText = true
     try {

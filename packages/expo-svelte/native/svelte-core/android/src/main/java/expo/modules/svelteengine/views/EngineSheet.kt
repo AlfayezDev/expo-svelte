@@ -359,11 +359,9 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
         // The finger that went down, wherever it is in this event; once it has lifted there is no drag to measure.
         val index = ev.findPointerIndex(downPointer.id)
         if (index < 0) return false
-        GestureTrace.log { "sheet move: dy=${(rawY(ev, index) - downY) / density} dp (slop ${slop / density}), scroll under finger=${scrollUnderFinger != null}" }
         // The first sample of the event that is a drag: the finger crossed the slop there, which a batched move may have done before the event's own position.
         for (sample in 0..ev.historySize) {
           if (!dragsSheet(rawXAt(ev, index, sample) - downX, rawYAt(ev, index, sample) - downY)) continue
-          GestureTrace.log { "sheet takes the drag at translation ${translationY / density} dp" }
           startDrag(ev, sample)
           return true
         }
@@ -482,7 +480,6 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     } else if (y - lowest > lowestVisible * DISMISS_FRACTION) {
       dismiss = true
     }
-    GestureTrace.log { "sheet release: y=${y / density} dp, offsets=${offsets.joinToString { "%.0f".format(it / density) }} dp, velocity=${velocity / density} dp/s, target=${target / density} dp, dismiss=$dismiss" }
     if (dismiss && dismissibleFlag) {
       stack.dismissTop()
       return

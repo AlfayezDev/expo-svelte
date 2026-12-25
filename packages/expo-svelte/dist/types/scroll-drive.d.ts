@@ -1,5 +1,5 @@
-import { evalUiInterpolate } from "./ui-state-core.js";
 import type { HostHandle } from "./runtime/host.js";
+import { evalUiInterpolate } from "./ui-state-core.js";
 export type ScrollExtrapolate = "clamp" | "extend" | "identity";
 export type ScrollAxis = "y" | "x";
 export type ScrollDriveProperty = "opacity" | "translateX" | "translateY" | "scaleX" | "scaleY" | "rotate" | "borderRadius";
@@ -53,12 +53,9 @@ export type ScrollDriveHandle = {
     readonly native: boolean;
     dispose(): void;
 };
-/** Wire ids matching `ScrollRules.kt` and `SvelteScrollDriveRules.swift`. */
-export declare const SCROLL_PROP_IDS: Readonly<Record<ScrollDriveProperty | ScrollDriveColorProperty, number>>;
-export declare const SCROLL_EXTRAP_IDS: Readonly<Record<ScrollExtrapolate, number>>;
-/** Reference evaluator matching `ScrollRules.interpolate` for fallback and compiler equivalence checks. */
+/** Reference evaluator matching `MotionGraphCore::interpolateFloat`. */
 export { evalUiInterpolate as evalScrollInterpolate };
-/** Pure JS reference evaluator matching `ScrollRules.stickyOffset`. */
+/** Pure JS reference evaluator matching `MotionGraphCore::evalScrollSticky`. */
 export declare function evalScrollSticky(scrollDp: number, startDp: number, endDp?: number): number;
 /** Convenience builder for scalar/transform scroll interpolation bindings. */
 export declare function scrollInterpolate(target: ScrollTargetRef, property: ScrollDriveProperty, inputRange: readonly number[], outputRange: readonly number[], options?: {
@@ -86,8 +83,8 @@ export declare function scrollThreshold(threshold: number, onChange: (above: boo
     target?: ScrollTargetRef;
 }): ScrollThresholdBinding;
 /**
- * Attaches one or more declarative UI-thread scroll bindings to `scrollRef`.
- * Safe to call during mount before the native views finish committing: the native driver
- * queues early registrations and replays them as soon as both views mount.
+ * Attaches one or more declarative UI-thread scroll bindings to `scrollRef` via `MotionGraphCore`.
+ * Works identically on both Android and iOS with zero JS scroll wakeups.
+ * Safe to call during mount before native views finish committing (`onTagReady` defers cleanly).
  */
 export declare function bindScrollDrive(scrollRef: ScrollTargetRef, bindings: readonly ScrollDriveBinding[]): ScrollDriveHandle;

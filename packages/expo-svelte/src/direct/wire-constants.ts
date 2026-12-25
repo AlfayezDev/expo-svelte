@@ -1,8 +1,7 @@
 /**
  * Canonical Direct Svelte Engine wire, handle, state-machine, and capacity constants.
  * Mirrors `native/svelte-core/core/WireConstants.h` and `DirectEngineCore.h` bit-for-bit.
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Verified against `scripts/wire-schema.ts` via `node scripts/gen-wire.ts --check`.
  */
 
 export const Kind = {
@@ -28,6 +27,8 @@ export const Kind = {
   List: 20,
   SwipeRow: 21,
   Blur: 22,
+  DirectPlugin: 23,
+  Canvas: 24,
 } as const;
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 
@@ -46,7 +47,16 @@ export const CmdOp = {
   SetModalSize: 12,
   ReclaimSlots: 13,
   Commit: 14,
+  SetVisibility: 15,
 } as const;
+
+export const VisibilityState = {
+  Visible: 0,
+  Offscreen: 1,
+  Occluded: 2,
+  Background: 3,
+} as const;
+export type VisibilityStateValue = (typeof VisibilityState)[keyof typeof VisibilityState];
 
 export const StylePropId = {
   // Paint / common
@@ -121,6 +131,8 @@ export const StylePropId = {
   SwipeConfig: 89,
   SwipeRole: 90,
   BlurConfig: 91,
+  PluginProps: 92,
+  CanvasCommands: 93,
   ModalProps: 100,
 
   // Yoga layout
@@ -227,6 +239,10 @@ export function isDirectTag(tag: number): boolean {
   if ((u & DIRECT_TAG_PREFIX_MASK) !== DIRECT_TAG_PREFIX) return false;
   if ((u & 1) !== 0) return false;
   return ((u >>> GEN_LOW_SHIFT) & GEN_LOW_MASK) !== 0;
+}
+
+export function slotOf(tag: number): number {
+  return (tag >>> SLOT_SHIFT) & SLOT_MASK;
 }
 
 // IEEE-754 float32 <-> int32 bit reinterpretation (zero allocations).

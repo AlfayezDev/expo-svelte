@@ -1,21 +1,22 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
 /// <reference path="./runtime/react-native-internals.d.ts" />
 /**
- * Pre-main setup for the React-free Fabric entry, run instead of React Native's `InitializeCore`.
+ * Pre-main setup for the React-free Direct Engine entry, run instead of React Native's `InitializeCore`.
  *
- * Imports are deep paths only (never the `react-native` index) and every one is needed at startup or by the
- * network and data SDKs an app brings along (`setUpXHR` installs `fetch`, `Headers`, `WebSocket`, `Blob`, `URL` and the
- * rest of the web networking globals that an HTTP, WebSocket or sync client expects to find). Deliberately skipped:
- * DOM/IntersectionObserver/MutationObserver setup, the `Performance` class (a `performance.now` shim stands in), Promise
- * and regenerator polyfills (Hermes has both), `setUpAlert`, the segment fetcher, LogBox, React DevTools, React Refresh,
- * Systrace and the legacy performance-logger module.
+ * Imports are deep paths only (never the `react-native` index) and every one is needed at startup.
+ * Networking globals (`fetch`, `Headers`, `Request`, `Response`, `Blob`, `File`, `FileReader`, `FormData`,
+ * `WebSocket`, `URL`, `URLSearchParams`) are installed lazily by `expo/src/winter` and `polyfills.ts`, so we
+ * do NOT import `setUpXHR` (avoiding double-defining 10 globals at boot) and register only `XMLHttpRequest`,
+ * `AbortController`, and `AbortSignal` lazily here. Deliberately skipped: DOM/IntersectionObserver/MutationObserver
+ * setup, the `Performance` class (a `performance.now` shim stands in), Promise and regenerator polyfills (Hermes
+ * has both), `setUpAlert`, the segment fetcher, LogBox, React DevTools, React Refresh, Systrace and the legacy
+ * performance-logger module.
  * `AppRegistry` is our own small callable module: React Native's drags in `renderApplication`, React and LogBox.
  */
 import { mark } from "./boot-marks.ts";
 import "react-native/Libraries/Core/setUpGlobals";
 import { polyfillGlobal } from "react-native/Libraries/Utilities/PolyfillFunctions";
 import ErrorUtils from "react-native/Libraries/vendor/core/ErrorUtils";
-import parseErrorStack from "react-native/Libraries/Core/Devtools/parseErrorStack";
 import NativeExceptionsManager from "react-native/Libraries/Core/NativeExceptionsManager";
 import NativeMicrotasks from "react-native/src/private/webapis/microtasks/specs/NativeMicrotasks";
 import NativeIdleCallbacks from "react-native/src/private/webapis/idlecallbacks/specs/NativeIdleCallbacks";
@@ -23,8 +24,6 @@ import { setImmediate, clearImmediate } from "react-native/Libraries/Core/Timers
 import RCTDeviceEventEmitter from "react-native/Libraries/EventEmitter/RCTDeviceEventEmitter";
 import RCTNativeAppEventEmitter from "react-native/Libraries/EventEmitter/RCTNativeAppEventEmitter";
 import RCTLog from "react-native/Libraries/Utilities/RCTLog";
-import HMRClientProdShim from "react-native/Libraries/Utilities/HMRClientProdShim";
-import "react-native/Libraries/Core/setUpXHR";
 import { AppRegistry } from "./runtime/app-registry.ts";
 import { showRuntimeError } from "./runtime/error-screen-hook.ts";
 
@@ -55,6 +54,10 @@ polyfillGlobal("EventTarget", () => require("react-native/src/private/webapis/do
 polyfillGlobal("CustomEvent", () => require("react-native/src/private/webapis/dom/events/CustomEvent").default);
 polyfillGlobal("DOMRectReadOnly", () => require("react-native/src/private/webapis/geometry/DOMRectReadOnly").default);
 polyfillGlobal("DOMRect", () => require("react-native/src/private/webapis/geometry/DOMRect").default);
+// Only the three networking/abort globals not owned by `expo/src/winter` or `polyfills.ts` (avoiding `setUpXHR` churn).
+polyfillGlobal("XMLHttpRequest", () => require("react-native/Libraries/Network/XMLHttpRequest").default);
+polyfillGlobal("AbortController", () => require("react-native/src/private/webapis/dom/abort-api/AbortController").AbortController);
+polyfillGlobal("AbortSignal", () => require("react-native/src/private/webapis/dom/abort-api/AbortSignal").AbortSignal_public);
 /* eslint-enable @typescript-eslint/no-require-imports */
 polyfillGlobal("setImmediate", () => setImmediate);
 polyfillGlobal("clearImmediate", () => clearImmediate);
@@ -68,6 +71,8 @@ if (!globals.performance?.now) {
 globals.navigator ??= { product: "ReactNative" };
 
 // Uncaught errors go to the native exception manager (red box in development, crash report in release).
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- error stack parser loads only if an error actually occurs
+const lazyParseErrorStack = (stack?: string) => (require("react-native/Libraries/Core/Devtools/parseErrorStack") as { default: (s?: string) => Array<Record<string, unknown>> }).default(stack);
 let exceptionId = 0;
 if (!globals.__fbDisableExceptionsManager) {
   ErrorUtils.setGlobalHandler((error: unknown, isFatal?: boolean) => {
@@ -97,7 +102,7 @@ if (!globals.__fbDisableExceptionsManager) {
       originalMessage: message === original ? null : original,
       name,
       componentStack: null,
-      stack: parseErrorStack(e.stack),
+      stack: lazyParseErrorStack(e.stack),
       id: ++exceptionId,
       isFatal: !!isFatal && !shown,
       extraData: { jsEngine: e.jsEngine, rawStack: e.stack },
@@ -121,7 +126,7 @@ if (__DEV__ && reportSoft) {
     reporting = true;
     try {
       const error = args.find((arg): arg is Error => arg instanceof Error);
-      reportSoft(args.map(format).join(" "), parseErrorStack(error?.stack ?? new Error().stack), ++exceptionId);
+      reportSoft(args.map(format).join(" "), lazyParseErrorStack(error?.stack ?? new Error().stack), ++exceptionId);
     } catch { /* reporting must never throw out of console.error */ } finally { reporting = false; }
   };
 }
@@ -134,8 +139,11 @@ register("RCTNativeAppEventEmitter", RCTNativeAppEventEmitter);
 // Metro drops the development branch from release bundles, so HMRClient stays out of them.
 // Registered via lazy factory so `HMRClient` never pulls in host/Svelte modules before `polyfills.ts` installs `URL`.
 globals.RN$registerCallableModule?.("HMRClient", () =>
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  __DEV__ ? require("react-native/Libraries/Utilities/HMRClient").default : HMRClientProdShim,
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  __DEV__
+    ? require("react-native/Libraries/Utilities/HMRClient").default
+    : require("react-native/Libraries/Utilities/HMRClientProdShim").default,
+  /* eslint-enable @typescript-eslint/no-require-imports */
 );
 register("AppRegistry", AppRegistry);
 globals.RN$AppRegistry = AppRegistry;

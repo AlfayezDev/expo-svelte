@@ -6,7 +6,7 @@
 
 namespace expo::svelteengine {
 
-// Java: expo.modules.svelteengine.SvelteEngineNative (Direct Svelte Engine only — zero Fabric).
+// Java: expo.modules.svelteengine.SvelteEngineNative
 class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative> {
  public:
   static constexpr auto kJavaDescriptor = "Lexpo/modules/svelteengine/SvelteEngineNative;";
@@ -21,22 +21,6 @@ class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative>
 
   /** Installs Direct Svelte Engine Core JSI host object (`globalThis.__svelteDirectEngine`) on Hermes JS thread. */
   void installDirect(jlong jsContextPtr);
-  void reanimatedLoaded();
-
-  /** Dispatches a Direct Engine entering/layout animation synchronously on Reanimated's UI worklet runtime. */
-  void dispatchDirectLayoutAnim(
-      jint tag,
-      jboolean isEntering,
-      jfloat curX,
-      jfloat curY,
-      jfloat curW,
-      jfloat curH,
-      jfloat targetX,
-      jfloat targetY,
-      jfloat targetW,
-      jfloat targetH,
-      jfloat winW,
-      jfloat winH);
 
   // Multi-pointer touch: per-pointer arrays are read up to `count` entries (see TouchDispatch.cpp).
   void dispatchTouch(

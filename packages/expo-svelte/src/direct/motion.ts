@@ -4,9 +4,9 @@ import { parseColorArgb } from "../runtime/color-parse.ts";
 import type { DirectRect } from "./host-context.ts";
 import { getDirectEngineJsi, getMotionBackend } from "./jsi-transport.ts";
 
-// Wire opcodes must match MotionGraphRules.kt and SvelteMotionRules.swift.
-export const MOTION_MAX_NODES = 512;
-export const MOTION_MAX_BINDINGS = 1024;
+// Wire opcodes must match MotionGraphCore.h, MotionGraphCoreJni.kt, and DirectMotionAndGestureHost.swift.
+export const MOTION_MAX_NODES = 2048;
+export const MOTION_MAX_BINDINGS = 4096;
 export const MOTION_MAX_STOPS = 8;
 
 export const MOTION_CMD_CREATE_VALUE = 1;
@@ -23,6 +23,21 @@ export const MOTION_CMD_BIND_SCROLL = 11;
 export const MOTION_CMD_BIND_KEYBOARD = 12;
 export const MOTION_CMD_SEQUENCE_STEP = 13;
 export const MOTION_CMD_DECAY = 14;
+export const MOTION_CMD_SET_NODE_OWNER = 15;
+export const MOTION_CMD_KEYFRAME_TRACK = 16;
+export const MOTION_CMD_CANCEL_TRACK = 17;
+export const MOTION_CMD_ARM_FLIP = 18;
+export const MOTION_CMD_UNBIND_KEYBOARD = 19;
+export const MOTION_CMD_UNBIND_PROP_RESTORE = 20;
+export const MOTION_CMD_BIND_TEXT_FORMAT = 21;
+export const MOTION_CMD_UNBIND_TEXT_FORMAT = 22;
+export const MOTION_CMD_SET_TAG_VISIBILITY = 23;
+
+export const MOTION_TEXT_FMT_GROUPING = 1 << 0;
+export const MOTION_TEXT_FMT_ARABIC_DIGITS = 1 << 1;
+export const MOTION_TEXT_FMT_PLUS_SIGN = 1 << 2;
+export const MOTION_TEXT_FMT_CLAMP = 1 << 3;
+export const MOTION_TEXT_FMT_STEP = 1 << 4;
 
 export const MOTION_ANIM_TIMING = 1;
 export const MOTION_ANIM_SPRING = 2;
@@ -35,6 +50,8 @@ export const MOTION_EASE_BEZIER = 4;
 
 export const MOTION_EXTRAP_CLAMP = 0;
 export const MOTION_EXTRAP_EXTEND = 1;
+export const MOTION_EXTRAP_IDENTITY = 2;
+export const MOTION_EXTRAP_DUAL_FLAG = 0x100;
 
 export const MOTION_OP_INTERP = 1;
 export const MOTION_OP_ADD = 2;
@@ -47,6 +64,22 @@ export const MOTION_OP_CLAMP = 8;
 export const MOTION_OP_AFFINE = 9;
 export const MOTION_OP_STEP = 10;
 export const MOTION_OP_ABS = 11;
+export const MOTION_OP_SCROLL_STICKY = 12;
+export const MOTION_OP_SCROLL_HIDE = 13;
+export const MOTION_OP_SCROLL_THRESHOLD = 14;
+
+export const MOTION_TRACK_OPACITY = 1 << 0;
+export const MOTION_TRACK_TRANSFORM = 1 << 1;
+export const MOTION_TRACK_BG = 1 << 2;
+export const MOTION_TRACK_RADIUS = 1 << 3;
+export const MOTION_TRACK_BORDER_COLOR = 1 << 4;
+
+export const MOTION_FILL_NONE = 0;
+export const MOTION_FILL_FORWARDS = 1;
+export const MOTION_FILL_BACKWARDS = 2;
+export const MOTION_FILL_BOTH = 3;
+
+export const MOTION_THRESHOLD_FINISH_SEQ = 0x3fffffff;
 
 export const MOTION_PROP_CODES = {
   opacity: 1,
@@ -68,12 +101,14 @@ export const MOTION_PROP_CODES = {
   left: 17,
   pointerEvents: 18,
   textColor: 19,
+  canvasScrubX: 20,
+  canvasProgress: 21,
 } as const;
 
 export type MotionPropName = keyof typeof MOTION_PROP_CODES;
 export type MotionColorPropName = "backgroundColor" | "borderColor" | "textColor";
 export type MotionScalarPropName = Exclude<MotionPropName, MotionColorPropName>;
-export type MotionExtrapolate = "clamp" | "extend";
+export type MotionExtrapolate = "clamp" | "extend" | "identity";
 export type MotionEasing = "linear" | "cubicOut" | "cubicInOut" | "quadOut" | readonly [number, number, number, number];
 
 export interface MotionTargetLike {
@@ -89,7 +124,7 @@ export interface MotionTimingOptions {
   readonly duration?: number;
   readonly easing?: MotionEasing;
   readonly delay?: number;
-  readonly onFinish?: (finished: boolean, value: number) => void;
+  readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 export interface MotionSpringOptions {
@@ -100,14 +135,14 @@ export interface MotionSpringOptions {
   readonly overshootClamping?: boolean;
   readonly restDisplacementThreshold?: number;
   readonly restSpeedThreshold?: number;
-  readonly onFinish?: (finished: boolean, value: number) => void;
+  readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 export interface MotionDecayOptions {
   readonly velocity: number;
   readonly deceleration?: number;
   readonly clamp?: readonly [number, number];
-  readonly onFinish?: (finished: boolean, value: number) => void;
+  readonly onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 export type MotionSequenceStep =
@@ -134,7 +169,7 @@ export interface MotionValue extends MotionNode {
   timing(toValue: number, options?: MotionTimingOptions): void;
   spring(toValue: number, options?: MotionSpringOptions): void;
   decay(options: MotionDecayOptions): void;
-  sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number) => void): void;
+  sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void): void;
   cancel(): void;
 }
 
@@ -148,6 +183,8 @@ export type MotionScalarBindingSpec =
       readonly input?: readonly number[];
       readonly output?: readonly number[];
       readonly extrapolate?: MotionExtrapolate;
+      readonly extrapolateLeft?: MotionExtrapolate;
+      readonly extrapolateRight?: MotionExtrapolate;
     };
 
 export interface MotionColorBindingSpec {
@@ -178,11 +215,17 @@ let flushScheduled = false;
 
 interface FinishEntry {
   readonly seq: number;
-  readonly cb: (finished: boolean, value: number) => void;
+  readonly cb: (finished: boolean, value: number, finishedAtMs?: number) => void;
 }
 
 const activeValues = new Map<number, { syncValue(v: number): void; syncFromFinish(seq: number, v: number): void }>();
 const finishCallbacks = new Map<number, FinishEntry>();
+const thresholdCallbacks = new Map<number, (above: boolean) => void>();
+let trackFinishHandler: ((id: number, finished: boolean) => void) | null = null;
+
+export function registerMotionTrackFinishHandler(handler: ((id: number, finished: boolean) => void) | null): void {
+  trackFinishHandler = handler;
+}
 
 function allocNodeId(): number {
   if (freeNodeIds.length > 0) return freeNodeIds.pop()!;
@@ -194,6 +237,7 @@ function releaseNodeId(id: number): void {
   if (id > 0 && id < MOTION_MAX_NODES) {
     activeValues.delete(id);
     finishCallbacks.delete(id);
+    thresholdCallbacks.delete(id);
     freeNodeIds.push(id);
   }
 }
@@ -217,12 +261,19 @@ function scheduleFlush(): void {
 export function flushMotion(): boolean {
   flushScheduled = false;
   if (pendingInts.length === 0) return true;
+  const backend = getMotionBackend();
+  if (!backend) {
+    // Keep queued ops until the native backend installs, with a hard upper bound if running headless.
+    if (pendingInts.length > 65536) {
+      pendingInts.length = 0;
+      pendingFloats.length = 0;
+    }
+    return false;
+  }
   const ints = new Int32Array(pendingInts);
   const floats = new Float32Array(pendingFloats);
   pendingInts.length = 0;
   pendingFloats.length = 0;
-  const backend = getMotionBackend();
-  if (!backend) return false;
   return backend.motionBatch(ints, floats);
 }
 
@@ -237,6 +288,8 @@ export function resetMotionJsStateForTest(): void {
   nextSeq = 1;
   activeValues.clear();
   finishCallbacks.clear();
+  thresholdCallbacks.clear();
+  trackFinishHandler = null;
 }
 
 /** Internal helper for gesture host to mirror native-driven values back to JS without echoing `SET_VALUE`. */
@@ -246,13 +299,30 @@ export function syncMotionValueMirror(id: number, value: number): void {
   }
 }
 
-/** Routes a `motionFinish` event from `DirectEventRing` or iOS `SvelteMotionModule`. */
-export function dispatchMotionFinishEvent(id: number, seq: number, finished: boolean, value: number): boolean {
+/** Routes a `motionFinish` event from `DirectEventRing` (value anims, keyframe tracks, and scroll thresholds). */
+export function dispatchMotionFinishEvent(
+  id: number,
+  seq: number,
+  finished: boolean,
+  value: number,
+  finishedAtMs?: number,
+): boolean {
+  if (seq === MOTION_THRESHOLD_FINISH_SEQ) {
+    const cb = thresholdCallbacks.get(id);
+    if (!cb) return false;
+    cb(finished);
+    return true;
+  }
+  if (id >= MOTION_MAX_NODES) {
+    if (!trackFinishHandler) return false;
+    trackFinishHandler(id, finished);
+    return true;
+  }
   activeValues.get(id)?.syncFromFinish(seq, value);
   const entry = finishCallbacks.get(id);
   if (!entry || entry.seq !== seq) return false;
   finishCallbacks.delete(id);
-  entry.cb(finished, value);
+  entry.cb(finished, value, finishedAtMs);
   return true;
 }
 
@@ -278,11 +348,8 @@ export function resolveMotionTag(ref: MotionTargetRef): number {
  * Returns a cancellation function that suppresses deferred execution if disposed before commit.
  */
 export function whenMotionTagReady(ref: MotionTargetRef, fn: (tag: number) => void): () => void {
-  const tag = resolveMotionTag(ref);
-  if (tag > 0) {
-    fn(tag);
-    return () => {};
-  }
+  // Prefer `onTagReady` first: it executes synchronously when `committedOnCore` is already true,
+  // and defers until right after `submitBatch` (`OP_CREATE`) when called from an early `ref` callback.
   if (ref && typeof ref === "object") {
     if (typeof ref.onTagReady === "function") {
       return ref.onTagReady(fn);
@@ -293,6 +360,10 @@ export function whenMotionTagReady(ref: MotionTargetRef, fn: (tag: number) => vo
         return h.onTagReady(fn);
       }
     }
+  }
+  const tag = resolveMotionTag(ref);
+  if (tag > 0) {
+    fn(tag);
   }
   return () => {};
 }
@@ -319,8 +390,23 @@ function encodeEasing(easing: MotionEasing | undefined): [number, number, number
   return [MOTION_EASE_BEZIER, easing[0], easing[1], easing[2], easing[3]];
 }
 
-function encodeExtrap(extrap: MotionExtrapolate | undefined): number {
-  return extrap === "extend" ? MOTION_EXTRAP_EXTEND : MOTION_EXTRAP_CLAMP;
+function encodeSingleExtrap(extrap: MotionExtrapolate | undefined): number {
+  if (extrap === "extend") return MOTION_EXTRAP_EXTEND;
+  if (extrap === "identity") return MOTION_EXTRAP_IDENTITY;
+  return MOTION_EXTRAP_CLAMP;
+}
+
+function encodeExtrap(
+  extrap: MotionExtrapolate | undefined,
+  left?: MotionExtrapolate,
+  right?: MotionExtrapolate,
+): number {
+  if (left !== undefined || right !== undefined) {
+    const l = encodeSingleExtrap(left ?? extrap);
+    const r = encodeSingleExtrap(right ?? extrap);
+    return l === r ? l : MOTION_EXTRAP_DUAL_FLAG | (l & 3) | ((r & 3) << 2);
+  }
+  return encodeSingleExtrap(extrap);
 }
 
 function hasNativeMotion(): boolean {
@@ -332,6 +418,7 @@ export function createMotionValue(initial: number): MotionValue {
   const id = hasNativeMotion() ? allocNodeId() : 0;
   let cur = Number.isFinite(initial) ? initial : 0;
   let activeSeq = 0;
+  let cancelledSeq = 0;
   let disposed = false;
 
   if (id > 0) {
@@ -343,10 +430,48 @@ export function createMotionValue(initial: number): MotionValue {
         if (Number.isFinite(v)) cur = v;
       },
       syncFromFinish(seq: number, v: number) {
-        if (seq === activeSeq && Number.isFinite(v)) cur = v;
+        if ((seq === activeSeq || (cancelledSeq !== 0 && seq === cancelledSeq)) && Number.isFinite(v)) {
+          cur = v;
+          if (seq === cancelledSeq) cancelledSeq = 0;
+        }
       },
     });
   }
+
+  const setFinish = (seq: number, onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void) => {
+    cancelledSeq = 0;
+    activeSeq = seq;
+    if (onFinish) finishCallbacks.set(id, { seq, cb: onFinish });
+    else finishCallbacks.delete(id);
+  };
+  const pushTiming = (seq: number, toValue: number, opts: MotionTimingOptions | undefined, isSeqStep: boolean) => {
+    const [easeCode, bx1, by1, bx2, by2] = encodeEasing(opts?.easing);
+    const delay = Math.max(0, Math.round(opts?.delay ?? 0));
+    const dur = opts?.duration ?? 250;
+    if (isSeqStep) {
+      pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_TIMING, easeCode, delay);
+      pendingFloats.push(toValue, dur, bx1, by1, bx2, by2, 0);
+    } else {
+      pendingInts.push(MOTION_CMD_TIMING, id, seq, easeCode, delay);
+      pendingFloats.push(toValue, dur, bx1, by1, bx2, by2);
+    }
+  };
+  const pushSpring = (seq: number, toValue: number, opts: MotionSpringOptions | undefined, isSeqStep: boolean) => {
+    const clamp = opts?.overshootClamping ? 1 : 0;
+    const stiffness = opts?.stiffness ?? 260;
+    const damping = opts?.damping ?? 28;
+    const mass = opts?.mass ?? 1;
+    const rDisp = opts?.restDisplacementThreshold ?? 0.01;
+    const rSpeed = opts?.restSpeedThreshold ?? 0.01;
+    if (isSeqStep) {
+      pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_SPRING, clamp, 0);
+      pendingFloats.push(toValue, stiffness, damping, mass, rDisp, rSpeed, 0);
+    } else {
+      // Pass NaN when caller omits velocity so native MotionGraph inherits live velocity on spring interruption.
+      pendingInts.push(MOTION_CMD_SPRING, id, seq, clamp);
+      pendingFloats.push(toValue, stiffness, damping, mass, opts?.velocity ?? Number.NaN, rDisp, rSpeed);
+    }
+  };
 
   const mv: MotionValue = {
     get id() {
@@ -361,6 +486,7 @@ export function createMotionValue(initial: number): MotionValue {
     set(next: number) {
       if (disposed || !Number.isFinite(next)) return;
       cur = next;
+      cancelledSeq = 0;
       activeSeq = nextSeq++;
       if (id <= 0) return;
       finishCallbacks.delete(id);
@@ -370,125 +496,70 @@ export function createMotionValue(initial: number): MotionValue {
     },
     timing(toValue: number, options?: MotionTimingOptions) {
       if (disposed || !Number.isFinite(toValue)) return;
-      const dur = options?.duration ?? 250;
-      const delay = Math.max(0, Math.round(options?.delay ?? 0));
-      const [easeCode, bx1, by1, bx2, by2] = encodeEasing(options?.easing);
+      cur = toValue;
       if (id <= 0 || !hasNativeMotion()) {
-        cur = toValue;
+        cancelledSeq = 0;
         options?.onFinish?.(true, toValue);
         return;
       }
       const seq = nextSeq++;
-      activeSeq = seq;
-      if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
-      else finishCallbacks.delete(id);
-      cur = toValue;
-      pendingInts.push(MOTION_CMD_TIMING, id, seq, easeCode, delay);
-      pendingFloats.push(toValue, dur, bx1, by1, bx2, by2);
+      setFinish(seq, options?.onFinish);
+      pushTiming(seq, toValue, options, false);
       scheduleFlush();
     },
     spring(toValue: number, options?: MotionSpringOptions) {
       if (disposed || !Number.isFinite(toValue)) return;
-      const stiffness = options?.stiffness ?? 260;
-      const damping = options?.damping ?? 28;
-      const mass = options?.mass ?? 1;
-      // Pass NaN when caller omits velocity so native MotionGraph inherits live velocity on spring interruption.
-      const velocity = options?.velocity ?? Number.NaN;
-      const clamp = options?.overshootClamping ? 1 : 0;
-      const rDisp = options?.restDisplacementThreshold ?? 0.01;
-      const rSpeed = options?.restSpeedThreshold ?? 0.01;
+      cur = toValue;
       if (id <= 0 || !hasNativeMotion()) {
-        cur = toValue;
+        cancelledSeq = 0;
         options?.onFinish?.(true, toValue);
         return;
       }
       const seq = nextSeq++;
-      activeSeq = seq;
-      if (options?.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
-      else finishCallbacks.delete(id);
-      cur = toValue;
-      pendingInts.push(MOTION_CMD_SPRING, id, seq, clamp);
-      pendingFloats.push(toValue, stiffness, damping, mass, velocity, rDisp, rSpeed);
+      setFinish(seq, options?.onFinish);
+      pushSpring(seq, toValue, options, false);
       scheduleFlush();
     },
     decay(options: MotionDecayOptions) {
       if (disposed) return;
-      const vel = options.velocity;
-      const decel = options.deceleration ?? 0.998;
-      const cMin = options.clamp ? options.clamp[0] : Number.NEGATIVE_INFINITY;
-      const cMax = options.clamp ? options.clamp[1] : Number.POSITIVE_INFINITY;
       if (id <= 0 || !hasNativeMotion()) {
+        cancelledSeq = 0;
         options.onFinish?.(true, cur);
         return;
       }
       const seq = nextSeq++;
-      activeSeq = seq;
-      if (options.onFinish) finishCallbacks.set(id, { seq, cb: options.onFinish });
-      else finishCallbacks.delete(id);
+      setFinish(seq, options.onFinish);
       pendingInts.push(MOTION_CMD_DECAY, id, seq);
-      pendingFloats.push(vel, decel, cMin, cMax);
+      pendingFloats.push(
+        options.velocity,
+        options.deceleration ?? 0.998,
+        options.clamp ? options.clamp[0] : Number.NEGATIVE_INFINITY,
+        options.clamp ? options.clamp[1] : Number.POSITIVE_INFINITY,
+      );
       scheduleFlush();
     },
-    sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number) => void) {
+    sequence(steps: readonly MotionSequenceStep[], onFinish?: (finished: boolean, value: number, finishedAtMs?: number) => void) {
       if (disposed || steps.length === 0) return;
       if (id <= 0 || !hasNativeMotion()) {
-        const last = steps[steps.length - 1]!;
-        cur = last.toValue;
+        cur = steps[steps.length - 1]!.toValue;
         onFinish?.(true, cur);
         return;
       }
       const count = Math.min(steps.length, 5);
-      const first = steps[0]!;
-      let lastSeq: number;
-      if (first.kind === "timing") {
-        const seq = nextSeq++;
-        lastSeq = seq;
-        const [easeCode, bx1, by1, bx2, by2] = encodeEasing(first.easing);
-        pendingInts.push(MOTION_CMD_TIMING, id, seq, easeCode, Math.max(0, Math.round(first.delay ?? 0)));
-        pendingFloats.push(first.toValue, first.duration ?? 250, bx1, by1, bx2, by2);
-      } else {
-        const seq = nextSeq++;
-        lastSeq = seq;
-        pendingInts.push(MOTION_CMD_SPRING, id, seq, first.overshootClamping ? 1 : 0);
-        pendingFloats.push(
-          first.toValue,
-          first.stiffness ?? 260,
-          first.damping ?? 28,
-          first.mass ?? 1,
-          Number.NaN,
-          first.restDisplacementThreshold ?? 0.01,
-          first.restSpeedThreshold ?? 0.01,
-        );
-      }
-      for (let i = 1; i < count; i++) {
+      let lastSeq = activeSeq;
+      for (let i = 0; i < count; i++) {
         const st = steps[i]!;
-        const seq = nextSeq++;
-        lastSeq = seq;
-        if (st.kind === "timing") {
-          const [easeCode, bx1, by1, bx2, by2] = encodeEasing(st.easing);
-          pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_TIMING, easeCode, Math.max(0, Math.round(st.delay ?? 0)));
-          pendingFloats.push(st.toValue, st.duration ?? 250, bx1, by1, bx2, by2, 0);
-        } else {
-          pendingInts.push(MOTION_CMD_SEQUENCE_STEP, id, seq, MOTION_ANIM_SPRING, st.overshootClamping ? 1 : 0, 0);
-          pendingFloats.push(
-            st.toValue,
-            st.stiffness ?? 260,
-            st.damping ?? 28,
-            st.mass ?? 1,
-            st.restDisplacementThreshold ?? 0.01,
-            st.restSpeedThreshold ?? 0.01,
-            0,
-          );
-        }
+        lastSeq = nextSeq++;
+        if (st.kind === "timing") pushTiming(lastSeq, st.toValue, st, i > 0);
+        else pushSpring(lastSeq, st.toValue, st, i > 0);
       }
       cur = steps[count - 1]!.toValue;
-      activeSeq = lastSeq;
-      if (onFinish) finishCallbacks.set(id, { seq: lastSeq, cb: onFinish });
-      else finishCallbacks.delete(id);
+      setFinish(lastSeq, onFinish);
       scheduleFlush();
     },
     cancel() {
       if (disposed || id <= 0) return;
+      cancelledSeq = activeSeq;
       activeSeq = nextSeq++;
       finishCallbacks.delete(id);
       pendingInts.push(MOTION_CMD_CANCEL, id);
@@ -516,13 +587,13 @@ function createDerivedNode(
   p1: number,
   input?: readonly number[],
   output?: readonly number[],
-  extrapolate?: MotionExtrapolate,
+  extrapCode = MOTION_EXTRAP_CLAMP,
 ): MotionDerived {
   const id = hasNativeMotion() ? allocNodeId() : 0;
   let disposed = false;
   if (id > 0) {
     const sc = input && output ? Math.min(input.length, output.length, MOTION_MAX_STOPS) : 0;
-    pendingInts.push(MOTION_CMD_DERIVE, id, op, aId, bId, sc, encodeExtrap(extrapolate));
+    pendingInts.push(MOTION_CMD_DERIVE, id, op, aId, bId, sc, extrapCode);
     pendingFloats.push(p0, p1);
     if (input && output) {
       for (let i = 0; i < sc; i++) pendingFloats.push(input[i]!);
@@ -551,8 +622,19 @@ export function motionInterp(
   input: readonly number[],
   output: readonly number[],
   extrapolate: MotionExtrapolate = "clamp",
+  extrapolateLeft?: MotionExtrapolate,
+  extrapolateRight?: MotionExtrapolate,
 ): MotionDerived {
-  return createDerivedNode(MOTION_OP_INTERP, source.id, 0, 0, 0, input, output, extrapolate);
+  return createDerivedNode(
+    MOTION_OP_INTERP,
+    source.id,
+    0,
+    0,
+    0,
+    input,
+    output,
+    encodeExtrap(extrapolate, extrapolateLeft, extrapolateRight),
+  );
 }
 
 export function motionAffine(source: MotionNode, mul: number, add = 0): MotionDerived {
@@ -593,6 +675,99 @@ export function motionStep(source: MotionNode, threshold: number, highValue = 1)
 
 export function motionAbs(source: MotionNode): MotionDerived {
   return createDerivedNode(MOTION_OP_ABS, source.id, 0, 0, 0);
+}
+
+/** Derived sticky-pin scroll offset (`MotionGraphCore::evalScrollSticky`). */
+export function motionScrollSticky(source: MotionNode, startDp: number, endDp?: number): MotionDerived {
+  return createDerivedNode(MOTION_OP_SCROLL_STICKY, source.id, 0, startDp, endDp ?? Number.NaN);
+}
+
+/** Derived hide-on-scroll header/bar offset (`MotionGraphCore::kOpScrollHide`). */
+export function motionScrollHide(
+  source: MotionNode,
+  heightDp: number,
+  thresholdDp = 8,
+  hideUp = true,
+): MotionDerived {
+  return createDerivedNode(MOTION_OP_SCROLL_HIDE, source.id, 0, heightDp, thresholdDp, undefined, undefined, hideUp ? 1 : 0);
+}
+
+/** Hysteresis-debounced scroll threshold observer emitting zero-JSON `MotionFinish` crossings. */
+export function motionScrollThreshold(
+  source: MotionNode,
+  thresholdDp: number,
+  hysteresisDp: number,
+  onChange: (above: boolean) => void,
+): MotionDerived {
+  const node = createDerivedNode(MOTION_OP_SCROLL_THRESHOLD, source.id, 0, thresholdDp, hysteresisDp);
+  if (node.id > 0) thresholdCallbacks.set(node.id, onChange);
+  return node;
+}
+
+export interface MotionKeyframeTracks {
+  readonly opacities?: readonly number[] | null;
+  readonly transforms?: readonly number[] | null;
+  readonly radii?: readonly number[] | null;
+  readonly bgs?: readonly number[] | null;
+  readonly borderColors?: readonly number[] | null;
+}
+
+/** Starts a native UI-thread keyframe track animation directly inside `MotionGraphCore` (Android + iOS). */
+export function motionStartKeyframeTrack(
+  trackId: number,
+  targetTag: number,
+  delayMs: number,
+  durationMs: number,
+  fill: number,
+  easingCode: number,
+  trackMask: number,
+  frames: number,
+  tracks: MotionKeyframeTracks,
+): boolean {
+  if (targetTag <= 0 || frames <= 0 || trackMask === 0 || !hasNativeMotion()) return false;
+  pendingInts.push(
+    MOTION_CMD_KEYFRAME_TRACK,
+    trackId,
+    targetTag,
+    fill,
+    easingCode,
+    trackMask,
+    frames,
+    Math.max(0, Math.round(delayMs)),
+  );
+  if ((trackMask & MOTION_TRACK_BG) !== 0 && tracks.bgs) {
+    for (let i = 0; i < frames; i++) pendingInts.push(tracks.bgs[i]! | 0);
+  }
+  if ((trackMask & MOTION_TRACK_BORDER_COLOR) !== 0 && tracks.borderColors) {
+    for (let i = 0; i < frames; i++) pendingInts.push(tracks.borderColors[i]! | 0);
+  }
+  pendingFloats.push(Math.max(0, durationMs));
+  if ((trackMask & MOTION_TRACK_OPACITY) !== 0 && tracks.opacities) {
+    for (let i = 0; i < frames; i++) pendingFloats.push(tracks.opacities[i]!);
+  }
+  if ((trackMask & MOTION_TRACK_TRANSFORM) !== 0 && tracks.transforms) {
+    const n = frames * 5;
+    for (let i = 0; i < n; i++) pendingFloats.push(tracks.transforms[i]!);
+  }
+  if ((trackMask & MOTION_TRACK_RADIUS) !== 0 && tracks.radii) {
+    for (let i = 0; i < frames; i++) pendingFloats.push(tracks.radii[i]!);
+  }
+  return flushMotion();
+}
+
+/** Cancels an active keyframe track and restores base props cleanly on Android + iOS. */
+export function motionCancelKeyframeTrack(trackId: number, targetTag: number): boolean {
+  if (targetTag <= 0 || !hasNativeMotion()) return false;
+  pendingInts.push(MOTION_CMD_CANCEL_TRACK, trackId, targetTag);
+  return flushMotion();
+}
+
+/** Arms (`durationMs > 0`) or disarms (`durationMs <= 0`) single-commit native FLIP on Android + iOS. */
+export function motionArmFlip(targetTag: number, durationMs: number, easingCode: number): boolean {
+  if (targetTag <= 0 || !hasNativeMotion()) return false;
+  pendingInts.push(MOTION_CMD_ARM_FLIP, targetTag, easingCode);
+  pendingFloats.push(durationMs);
+  return flushMotion();
 }
 
 export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap): MotionBindHandle {
@@ -640,6 +815,8 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
       let input: readonly number[] | undefined;
       let output: readonly number[] | undefined;
       let extrapolate: MotionExtrapolate | undefined;
+      let extrapolateLeft: MotionExtrapolate | undefined;
+      let extrapolateRight: MotionExtrapolate | undefined;
 
       const scalarSpec = spec as MotionScalarBindingSpec;
       if (Array.isArray(scalarSpec)) {
@@ -654,6 +831,8 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
         input = scalarSpec.input;
         output = scalarSpec.output;
         extrapolate = scalarSpec.extrapolate;
+        extrapolateLeft = scalarSpec.extrapolateLeft;
+        extrapolateRight = scalarSpec.extrapolateRight;
       }
 
       if (sourceId <= 0) {
@@ -661,7 +840,15 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
         continue;
       }
       const sc = input && output ? Math.min(input.length, output.length, MOTION_MAX_STOPS) : 0;
-      pendingInts.push(MOTION_CMD_BIND_PROP, bid, tag, propCode, sourceId, sc, encodeExtrap(extrapolate));
+      pendingInts.push(
+        MOTION_CMD_BIND_PROP,
+        bid,
+        tag,
+        propCode,
+        sourceId,
+        sc,
+        encodeExtrap(extrapolate, extrapolateLeft, extrapolateRight),
+      );
       if (input && output) {
         for (let i = 0; i < sc; i++) pendingFloats.push(input[i]!);
         for (let i = 0; i < sc; i++) pendingFloats.push(output[i]!);
@@ -684,15 +871,156 @@ export function motionBind(target: MotionTargetRef, bindings: MotionBindingsMap)
       if (disposed) return;
       disposed = true;
       cancelReady();
+      const unbindCmd = restoreBase ? MOTION_CMD_UNBIND_PROP_RESTORE : MOTION_CMD_UNBIND_PROP;
       for (let i = 0; i < boundIds.length; i++) {
         const bid = boundIds[i]!;
-        pendingInts.push(MOTION_CMD_UNBIND_PROP, bid);
+        pendingInts.push(unbindCmd, bid);
         releaseBindingId(bid);
       }
-      if (restoreBase && boundTag > 0) {
-        pendingInts.push(MOTION_CMD_UNBIND_TAG, boundTag);
+      if (boundIds.length > 0) scheduleFlush();
+    },
+  };
+}
+
+/** Formatting options for UI-thread numeric text bindings (`motionBindText`). */
+export interface MotionTextFormatOptions {
+  /** Number of fraction digits `0..6` (default `0`). */
+  readonly decimals?: number;
+  /** Insert thousands separator (`groupingChar`, default `','`) when `true` (default `true`). */
+  readonly grouping?: boolean;
+  /** Grouping character (single ASCII byte, default `','`). */
+  readonly groupingChar?: string;
+  /** Decimal separator character (single ASCII byte, default `'.'`). */
+  readonly decimalChar?: string;
+  /** Render Eastern Arabic-Indic digits `٠١٢٣٤٥٦٧٨٩` (default `false`). */
+  readonly arabicDigits?: boolean;
+  /** Prepend `'+'` for strictly positive values (default `false`). */
+  readonly plusSign?: boolean;
+  /** Linear multiplier applied before formatting (`value * scale + offset`, default `1`). */
+  readonly scale?: number;
+  /** Additive offset applied after `scale` (default `0`). */
+  readonly offset?: number;
+  /** Optional inclusive clamp `[min, max]` applied before rounding. */
+  readonly min?: number;
+  readonly max?: number;
+  /** Optional quantization step (e.g. `100` rounds to nearest 100). */
+  readonly step?: number;
+  /** Optional UTF-8 prefix (`<= 24` bytes, e.g. `"$"` or `"SAR "`). */
+  readonly prefix?: string;
+  /** Optional UTF-8 suffix (`<= 24` bytes, e.g. `" SAR"`, `"%"`, `" ر.س"`). */
+  readonly suffix?: string;
+}
+
+function encodeUtf8BytesCapped(str: string, maxBytes = 24): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i < str.length; i++) {
+    const cp = str.codePointAt(i)!;
+    if (cp > 0xffff) i++;
+    if (cp < 0x80) {
+      if (bytes.length + 1 > maxBytes) break;
+      bytes.push(cp);
+    } else if (cp < 0x800) {
+      if (bytes.length + 2 > maxBytes) break;
+      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      if (bytes.length + 3 > maxBytes) break;
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      if (bytes.length + 4 > maxBytes) break;
+      bytes.push(
+        0xf0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f),
+      );
+    }
+  }
+  return bytes;
+}
+
+function pushPackedUtf8Words(outInts: number[], bytes: readonly number[]): void {
+  outInts.push(bytes.length);
+  for (let i = 0; i < bytes.length; i += 4) {
+    const b0 = bytes[i] ?? 0;
+    const b1 = bytes[i + 1] ?? 0;
+    const b2 = bytes[i + 2] ?? 0;
+    const b3 = bytes[i + 3] ?? 0;
+    outInts.push((b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) | 0);
+  }
+}
+
+/**
+ * Binds a `MotionNode` directly to a native `EngineText` / `DirectTextView` on the UI thread,
+ * formatting currency, percentages, counts, or Arabic-Indic numerals with zero JS commits and zero Yoga passes.
+ */
+export function motionBindText(
+  target: MotionTargetRef,
+  source: MotionNode,
+  options: MotionTextFormatOptions = {},
+): MotionBindHandle {
+  let boundTag = 0;
+  let boundId = 0;
+  let disposed = false;
+
+  const decimals = Math.max(0, Math.min(6, Math.trunc(options.decimals ?? 0)));
+  let flags = 0;
+  if (options.grouping !== false) flags |= MOTION_TEXT_FMT_GROUPING;
+  if (options.arabicDigits) flags |= MOTION_TEXT_FMT_ARABIC_DIGITS;
+  if (options.plusSign) flags |= MOTION_TEXT_FMT_PLUS_SIGN;
+  const minOpt = options.min;
+  const maxOpt = options.max;
+  const hasClamp =
+    typeof minOpt === "number" &&
+    Number.isFinite(minOpt) &&
+    typeof maxOpt === "number" &&
+    Number.isFinite(maxOpt);
+  if (hasClamp) flags |= MOTION_TEXT_FMT_CLAMP;
+  const stepOpt = options.step;
+  const hasStep = typeof stepOpt === "number" && Number.isFinite(stepOpt) && stepOpt > 0;
+  if (hasStep) flags |= MOTION_TEXT_FMT_STEP;
+
+  const groupChar = options.groupingChar?.codePointAt(0) ?? 44;
+  const decChar = options.decimalChar?.codePointAt(0) ?? 46;
+  const scale = typeof options.scale === "number" && Number.isFinite(options.scale) ? options.scale : 1;
+  const offset = typeof options.offset === "number" && Number.isFinite(options.offset) ? options.offset : 0;
+  const minVal = hasClamp ? minOpt : 0;
+  const maxVal = hasClamp ? maxOpt : 0;
+  const stepVal = hasStep ? stepOpt : 0;
+  const prefixBytes = options.prefix ? encodeUtf8BytesCapped(options.prefix, 24) : [];
+  const suffixBytes = options.suffix ? encodeUtf8BytesCapped(options.suffix, 24) : [];
+
+  const emitForTag = (tag: number): void => {
+    if (disposed || tag <= 0 || source.id <= 0) return;
+    const bid = allocBindingId();
+    if (bid <= 0) return;
+    boundTag = tag;
+    boundId = bid;
+    pendingInts.push(MOTION_CMD_BIND_TEXT_FORMAT, bid, tag, source.id, decimals, flags, groupChar, decChar);
+    pushPackedUtf8Words(pendingInts, prefixBytes);
+    pushPackedUtf8Words(pendingInts, suffixBytes);
+    pendingFloats.push(scale, offset, minVal, maxVal, stepVal);
+    scheduleFlush();
+  };
+
+  const cancelReady = whenMotionTagReady(target, emitForTag);
+
+  return {
+    get tag() {
+      return boundTag;
+    },
+    get native() {
+      return boundTag > 0 && hasNativeMotion();
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      cancelReady();
+      if (boundId > 0) {
+        pendingInts.push(MOTION_CMD_UNBIND_TEXT_FORMAT, boundId);
+        releaseBindingId(boundId);
+        boundId = 0;
+        scheduleFlush();
       }
-      if (boundIds.length > 0 || (restoreBase && boundTag > 0)) scheduleFlush();
     },
   };
 }
@@ -721,9 +1049,122 @@ export function motionBindKeyboard(options: { readonly height?: MotionValue; rea
   const hId = options.height?.id ?? 0;
   const pId = options.progress?.id ?? 0;
   if (hId <= 0 && pId <= 0) return () => {};
+  let disposed = false;
   pendingInts.push(MOTION_CMD_BIND_KEYBOARD, hId, pId);
   scheduleFlush();
   return () => {
-    // Links are automatically removed when their MotionValues are disposed.
+    if (disposed) return;
+    disposed = true;
+    pendingInts.push(MOTION_CMD_UNBIND_KEYBOARD, hId, pId);
+    scheduleFlush();
+  };
+}
+
+/** Updates a target view tag's 2-bit visibility state in `MotionGraphCore` (`0=Visible, 1=Offscreen, 2=Occluded, 3=Background`). */
+export function motionSetTagVisibility(target: MotionTargetRef, visibility: number): boolean {
+  const tag = resolveMotionTag(target);
+  if (tag <= 0 || !hasNativeMotion()) return false;
+  const clamped = Math.max(0, Math.min(3, Math.trunc(visibility)));
+  pendingInts.push(MOTION_CMD_SET_TAG_VISIBILITY, tag, clamped);
+  scheduleFlush();
+  return true;
+}
+
+export interface LazyMotionPressOptions {
+  /** Scale while pressed (`default: 0.96`). */
+  readonly pressedScale?: number;
+  /** Optional opacity while pressed (omitted = scale-only). */
+  readonly pressedOpacity?: number;
+  /** Spring config for press/release. */
+  readonly stiffness?: number;
+  readonly damping?: number;
+  readonly mass?: number;
+}
+
+export interface LazyMotionPressHandle {
+  /** True while a native `MotionValue` + binding is currently active (false while idle). */
+  readonly active: boolean;
+  pressIn(): void;
+  pressOut(): void;
+  dispose(): void;
+}
+
+/**
+ * Demand-allocated press-scale feedback helper: allocates 0 `MotionValue` nodes and 0 native
+ * bindings while idle, attaching on `pressIn()` and releasing after `pressOut()` settles.
+ */
+export function createLazyMotionPress(
+  target: MotionTargetRef | (() => MotionTargetRef),
+  options: LazyMotionPressOptions = {},
+): LazyMotionPressHandle {
+  const pressedScale = options.pressedScale ?? 0.96;
+  const pressedOpacity = options.pressedOpacity;
+  const stiffness = options.stiffness ?? 420;
+  const damping = options.damping ?? 32;
+  const mass = options.mass ?? 0.8;
+
+  let mv: MotionValue | null = null;
+  let bind: MotionBindHandle | null = null;
+  let disposed = false;
+  let pressed = false;
+
+  const releaseActive = (): void => {
+    if (bind) {
+      bind.dispose(true);
+      bind = null;
+    }
+    if (mv) {
+      mv.dispose();
+      mv = null;
+    }
+  };
+
+  const ensureAttached = (): MotionValue | null => {
+    if (disposed) return null;
+    if (mv) return mv;
+    const resolvedTarget = typeof target === "function" ? target() : target;
+    if (resolvedTarget === null || resolvedTarget === undefined) return null;
+    mv = createMotionValue(0);
+    const spec: MotionBindingsMap = {
+      scale: { source: mv, input: [0, 1], output: [1, pressedScale], extrapolate: "clamp" },
+    };
+    if (typeof pressedOpacity === "number" && Number.isFinite(pressedOpacity)) {
+      spec.opacity = { source: mv, input: [0, 1], output: [1, pressedOpacity], extrapolate: "clamp" };
+    }
+    bind = motionBind(resolvedTarget, spec);
+    return mv;
+  };
+
+  return {
+    get active() {
+      return mv !== null;
+    },
+    pressIn() {
+      if (disposed) return;
+      pressed = true;
+      const v = ensureAttached();
+      if (!v) return;
+      v.spring(1, { stiffness, damping, mass });
+    },
+    pressOut() {
+      if (disposed || !mv) {
+        pressed = false;
+        return;
+      }
+      pressed = false;
+      mv.spring(0, {
+        stiffness,
+        damping,
+        mass,
+        onFinish(finished) {
+          if (finished && !pressed) releaseActive();
+        },
+      });
+    },
+    dispose() {
+      disposed = true;
+      pressed = false;
+      releaseActive();
+    },
   };
 }

@@ -1049,16 +1049,13 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         downPointer.down(ev.getPointerId(0))
         downX = ev.x; downY = ev.y
         edgeCandidate = ev.x <= edge && canDrag()
-        GestureTrace.log { "stack down: edge candidate=$edgeCandidate" }
       }
       MotionEvent.ACTION_MOVE -> if (edgeCandidate && !dragging) {
         // The finger that went down in the edge zone, wherever it is in this event; once it has lifted there is no swipe to measure.
         val index = ev.findPointerIndex(downPointer.id)
         if (index < 0) return false
         val dx = ev.getX(index) - downX
-        GestureTrace.log { "stack move: dx=${dx / density} dp (slop ${slop / density})" }
         if (swipesBack(dx, ev.getY(index) - downY)) {
-          GestureTrace.log { "stack takes the edge swipe" }
           startDrag(ev)
           return true
         }

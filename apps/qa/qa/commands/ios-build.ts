@@ -87,6 +87,7 @@ export async function iosBuild(argv: string[]): Promise<void> {
 			`export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH LANG=en_US.UTF-8 CI=1 EXPO_NO_TELEMETRY=1 APP_VARIANT=${appVariantOf[variant]}`,
 			...iosPrebuildLines(variant, "/tmp/native-qa-prebuild.log"),
 			"(cd ios && pod install > /tmp/native-qa-pods.log 2>&1) || { tail -n 20 /tmp/native-qa-pods.log; exit 1; }",
+			"pnpm exec svelte-kit sync",
 			`${expoSvelteCliFromApp} sync`,
 			`rm -f ${shellQuote(done)}`,
 			`open -a Terminal ${shellQuote(script)}`,

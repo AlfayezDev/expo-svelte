@@ -81,10 +81,8 @@ export interface DirectResolvedAsset {
 
 export interface DirectHostHooks {
   /**
-   * Optional bridge transform invoked on an element's merged props before Direct style/prop encoding.
-   * Used by `src/fabric-bridge/direct-runtime.ts` to integrate interactive state styles, Reanimated
-   * (`animatedStyle`/`animatedProps`/CSS animations/layout animations), and RNGH gestures while
-   * keeping `src/direct/` 100% air-gapped.
+   * Optional transform invoked on an element's merged props before Direct style/prop encoding.
+   * Used by `src/runtime/direct-runtime.ts` for interactive pseudo-state styles and `uiStyle`/`uiDrive`.
    */
   prepareProps?(
     node: unknown,
@@ -97,6 +95,12 @@ export interface DirectHostHooks {
   onPostFlush?(surfaceId: number, hadRemovals: boolean): void;
   /** Called when a Direct node is torn down from a surface (teardownSubtree / stopSurface). */
   onNodeUnmounted?(node: unknown, tag: number): void;
+  /**
+   * Optional reactive-tracking boundary (Svelte 5 `untrack`) used around every user `ref` attach/detach
+   * callback so `$state` writes inside `ref={(h) => { el = h; }}` never throw `state_unsafe_mutation`
+   * during `BLOCK_EFFECT` teardown, error-boundary recovery, or synchronous `flushAll()`.
+   */
+  untrack?<T>(fn: () => T): T;
 }
 
 export interface DirectHostContext {

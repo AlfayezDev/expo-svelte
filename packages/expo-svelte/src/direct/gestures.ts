@@ -9,7 +9,7 @@ import {
   type MotionValue,
 } from "./motion.ts";
 
-// Wire opcodes and flags must match GestureArenaRules.kt and SvelteGestureRules.swift.
+// Wire opcodes and flags must match C++20 `core/rules/GestureArenaCore.h` (shared by Android & iOS).
 export const GESTURE_PHASE_ACTIVE = 1;
 export const GESTURE_PHASE_UPDATE = 2;
 export const GESTURE_PHASE_END = 3;
@@ -139,6 +139,8 @@ interface GestureCallbacks {
   readonly driveX?: PanDriveMirror;
   readonly driveY?: PanDriveMirror;
   readonly driveScale?: MotionValue;
+  readonly driveFocalX?: MotionValue;
+  readonly driveFocalY?: MotionValue;
 }
 
 function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
@@ -148,12 +150,16 @@ function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
   if (m.drive.mode === "addStart") {
     val = m.startVal + scaled;
   } else if (m.drive.mode === "rubber") {
-    const abs = Math.abs(scaled);
-    const sign = scaled < 0 ? -1 : 1;
-    val =
-      abs <= m.rubberLinearEnd
-        ? scaled
-        : sign * (m.rubberLinearEnd + (abs - m.rubberLinearEnd) * m.rubberFactor);
+    // Exact mirror of C++ `GestureArenaCore.h::mapPanDrive` (`kDriveRubber`).
+    const lin = m.rubberLinearEnd > 1 ? m.rubberLinearEnd : 1;
+    const fac = m.rubberFactor < 0.05 ? 0.05 : m.rubberFactor > 1 ? 1 : m.rubberFactor;
+    if (scaled <= 0) {
+      val = m.startVal;
+    } else if (scaled <= lin) {
+      val = m.startVal + scaled * 0.72;
+    } else {
+      val = m.startVal + lin * 0.72 + (scaled - lin) * fac;
+    }
   } else {
     val = scaled;
   }
@@ -226,18 +232,24 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
       if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
       if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
       if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+      if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
+      if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
       cbs.onUpdate?.(ev);
       return true;
     case GESTURE_PHASE_END:
       if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
       if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
       if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+      if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
+      if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
       cbs.onEnd?.(ev);
       return true;
     case GESTURE_PHASE_CANCEL:
       if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
       if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
       if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+      if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
+      if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
       cbs.onCancel?.(ev);
       return true;
     default:
@@ -402,7 +414,7 @@ export function attachLongPressGesture(target: MotionTargetRef, config: LongPres
       let flags = enabled ? FLAG_ENABLED : 0;
       if (config.emitUpdates ?? Boolean(config.onUpdate)) flags |= FLAG_EMIT_UPDATES;
       gInts.push(GCMD_UPSERT_LONG_PRESS, gid, tag, flags, config.minDurationMs ?? 380);
-      gFloats.push(config.maxDistanceDp ?? 14);
+      gFloats.push(config.maxDistanceDp ?? 10);
     },
   );
 }
@@ -417,6 +429,8 @@ export function attachPinchGesture(target: MotionTargetRef, config: PinchGesture
       onEnd: config.onEnd,
       onCancel: config.onCancel,
       driveScale: config.scaleValue,
+      driveFocalX: config.focalXValue,
+      driveFocalY: config.focalYValue,
     },
     (gid, tag, enabled) => {
       let flags = enabled ? FLAG_ENABLED : 0;

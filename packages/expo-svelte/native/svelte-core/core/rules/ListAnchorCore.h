@@ -5,11 +5,12 @@
 //
 // TigerStyle invariants:
 // - Unit-agnostic `float` coordinates (works in exact fractional `pt` on iOS and `px` on Android).
-// - Zero per-frame heap allocations inside `layout()` (pre-allocated bounded scratch buffers).
+// - Bounded scratch buffers (`rows_`, `placed_`) for placement; `measuredByIndex_` grows on demand up to `kMaxIndexCache`.
 // - 0-shift prepend invariance via `(anchorKeyHash, anchorOffset)`.
 // - Constant-budget velocity-biased overscan (`above + below == 2 * base`).
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -186,17 +187,18 @@ class AnchorState {
 
   float estimatedPrefix(int32_t index) const noexcept {
     if (index <= 0) return 0.f;
-    const float est = std::max(1.f, estimatedItem);
+    const double est = static_cast<double>(std::max(1.f, estimatedItem));
     const int32_t limit = std::min(index, totalCount);
-    const size_t arrSize = measuredByIndex_.size();
-    float sum = 0.f;
-    for (int32_t i = 0; i < limit; ++i) {
-      const float h = (static_cast<size_t>(i) < arrSize && measuredByIndex_[static_cast<size_t>(i)] > 0.f)
-          ? measuredByIndex_[static_cast<size_t>(i)]
-          : est;
-      sum += h;
+    const int32_t arrLimit = static_cast<int32_t>(std::min<size_t>(static_cast<size_t>(limit), measuredByIndex_.size()));
+    double sum = 0.0;
+    for (int32_t i = 0; i < arrLimit; ++i) {
+      const float h = measuredByIndex_[static_cast<size_t>(i)];
+      sum += (h > 0.f) ? static_cast<double>(h) : est;
     }
-    return sum;
+    if (limit > arrLimit) {
+      sum += static_cast<double>(limit - arrLimit) * est;
+    }
+    return static_cast<float>(sum);
   }
 
   float estimatedTotalRows() const noexcept { return estimatedPrefix(totalCount); }
@@ -208,7 +210,11 @@ class AnchorState {
       float scrollDelta = 0.f,
       float velocityUnitsPerSec = 0.f,
       float scaleForTolerance = 1.f) {
-    const float vp = std::max(0.f, viewport);
+    // Fail-closed NaN/Inf sanitization so hostile touch/scroll telemetry can never poison anchor state.
+    const float vp = std::isfinite(viewport) ? std::max(0.f, viewport) : 0.f;
+    scrollDelta = std::isfinite(scrollDelta) ? scrollDelta : 0.f;
+    velocityUnitsPerSec = std::isfinite(velocityUnitsPerSec) ? velocityUnitsPerSec : 0.f;
+    scaleForTolerance = (std::isfinite(scaleForTolerance) && scaleForTolerance > 0.f) ? scaleForTolerance : 1.f;
     const float effectivePadEnd = padEnd + keyboardInset;
 
     bool hasHeader = false, hasFooter = false, hasEmpty = false;
@@ -249,7 +255,7 @@ class AnchorState {
     if (totalCount <= 0 || rowCount == 0) {
       float y = padStart;
       if (hasHeader) { placed_[placedCount++] = {header.slotIndex, y, y + headerH}; y += headerH; }
-      if (hasEmpty) {
+      if (hasEmpty && totalCount <= 0) {
         const float eh = std::max(emptyItem.size, std::max(0.f, vp - y - effectivePadEnd - footerH));
         placed_[placedCount++] = {emptyItem.slotIndex, y, y + eh};
         y += eh;
@@ -257,7 +263,7 @@ class AnchorState {
       if (hasFooter) { placed_[placedCount++] = {footer.slotIndex, y, y + footerH}; y += footerH; }
       const float contentTotal = y + effectivePadEnd;
       const int32_t target = pendingJumpIndex >= 0
-          ? pendingJumpIndex
+          ? (totalCount > 0 ? std::min<int32_t>(pendingJumpIndex, totalCount - 1) : 0)
           : (alignToEnd && totalCount > 0 ? totalCount - 1 : 0);
       const WindowRange req = computeRequestedWindow(target, target, totalCount, overscan, velocityUnitsPerSec);
       return LayoutResult{
@@ -422,14 +428,16 @@ class AnchorState {
     const int32_t lastVisIdx = rows_[refLastPos].itemIndex;
     WindowRange req{};
     if (pendingJumpIndex >= 0) {
-      req = computeRequestedWindow(pendingJumpIndex, pendingJumpIndex, totalCount, overscan, 0.f);
+      const int32_t clampedJump = std::min<int32_t>(pendingJumpIndex, totalCount - 1);
+      req = computeRequestedWindow(clampedJump, clampedJump, totalCount, overscan, 0.f);
     } else if (pinnedToEnd && alignToEnd && !coversBottom) {
       req = computeRequestedWindow(std::max<int32_t>(0, totalCount - 1 - overscan), totalCount - 1, totalCount, overscan, 0.f);
     } else {
       req = computeRequestedWindow(firstVisIdx, lastVisIdx, totalCount, overscan, velocityUnitsPerSec);
     }
 
-    const float consumed = scrollDelta == 0.f ? 0.f : (scrollDelta + shift);
+    // `shift` pushes content back in the opposite direction of `scrollDelta` (e.g. +50 down hits bottom -> shift = +50 -> consumed = 0).
+    const float consumed = scrollDelta == 0.f ? 0.f : (scrollDelta - shift);
     return LayoutResult{
         placed_, placedCount, scrollOffset, contentExtent,
         firstVisIdx, lastVisIdx, req.start, req.end, isAtEnd, edgeClamp, consumed};
@@ -438,15 +446,24 @@ class AnchorState {
   uint64_t stateDigest64() const noexcept {
     uint64_t h = 0xcbf29ce484222325ULL;
     auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
-    mix(static_cast<uint64_t>(anchorIndex));
+    auto fbits = [](float f) noexcept -> uint32_t {
+      uint32_t b = 0u;
+      const float norm = (f == 0.f) ? 0.f : f;
+      std::memcpy(&b, &norm, 4);
+      return b;
+    };
+    assert(totalCount >= 0);
+    mix((static_cast<uint64_t>(static_cast<uint32_t>(totalCount)) << 32) | static_cast<uint32_t>(anchorIndex));
     mix(anchorKeyHash);
-    uint32_t ab = 0u, sb = 0u;
-    const float ao = (anchorOffset == 0.f) ? 0.f : anchorOffset;
-    const float so = (lastScrollOffset == 0.f) ? 0.f : lastScrollOffset;
-    std::memcpy(&ab, &ao, 4);
-    std::memcpy(&sb, &so, 4);
-    mix((static_cast<uint64_t>(ab) << 32) | sb);
-    mix(static_cast<uint64_t>((pinnedToEnd ? 2u : 0u) | (initialized ? 1u : 0u)));
+    mix((static_cast<uint64_t>(fbits(anchorOffset)) << 32) | fbits(lastScrollOffset));
+    mix((static_cast<uint64_t>(static_cast<uint32_t>(pendingJumpIndex)) << 32) |
+        (static_cast<uint32_t>(pendingJumpAlign) << 4) | (pinnedToEnd ? 2u : 0u) | (initialized ? 1u : 0u));
+    mix(static_cast<uint64_t>(measuredByIndex_.size()));
+    for (size_t i = 0; i < measuredByIndex_.size(); ++i) {
+      if (measuredByIndex_[i] > 0.f) {
+        mix((static_cast<uint64_t>(i) << 32) | fbits(measuredByIndex_[i]));
+      }
+    }
     return h;
   }
 

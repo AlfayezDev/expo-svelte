@@ -102,20 +102,31 @@ class NavProps {
 
   fun reset() {
     touched = false
-    seen = false; activityState = 2; presentation = 0; gestureEnabled = true; animation = 0; backDismissal = true
-    sheetSeen = false; detents = EMPTY_DETENTS; initialDetent = 0; grabber = true; dismissible = true; backdropNone = false
-    barsSeen = false; statusStyle = 0; statusHidden = false; hasNavColor = false; navColor = 0; navStyle = 0
-    headerSeen = false; headerFlags = 0; title = null; subtitle = null; backTitle = null
-    hasTint = false; tint = 0; hasBackground = false; background = 0; slotMask = 0
-    slotSeen = false; slot = 0; searchSeen = false; placeholder = null; searchValue = null; searchCount = 0
-    tabsSeen = false; selectedIndex = 0; selectCount = 0; hasTabTint = false; tabTint = 0
-    hasInactiveTint = false; inactiveTint = 0; hasTabBackground = false; tabBackground = 0; labelsHidden = false
-    tabSeen = false; tabKey = null; tabTitle = null; iconUri = null; selectedIconUri = null; iconIsView = false
-    badgeKind = 0; badgeText = null; tabDisabled = false
-    toolbarSeen = false; toolbarFlags = 0; hasToolbarTint = false; toolbarTint = 0; hasToolbarBackground = false
-    toolbarBackground = 0; toolbarSlots = 0
-    itemSeen = false; itemKey = null; itemTitle = null; itemIconUri = null; itemIconIsView = false; itemBadgeKind = 0
-    itemBadgeText = null; itemDisabled = false; itemSpacer = false
+    if (seen) { seen = false; activityState = 2; presentation = 0; gestureEnabled = true; animation = 0; backDismissal = true }
+    if (sheetSeen) { sheetSeen = false; detents = EMPTY_DETENTS; initialDetent = 0; grabber = true; dismissible = true; backdropNone = false }
+    if (barsSeen) { barsSeen = false; statusStyle = 0; statusHidden = false; hasNavColor = false; navColor = 0; navStyle = 0 }
+    if (headerSeen || slotMask != 0) {
+      headerSeen = false; headerFlags = 0; title = null; subtitle = null; backTitle = null
+      hasTint = false; tint = 0; hasBackground = false; background = 0; slotMask = 0
+    }
+    if (slotSeen) { slotSeen = false; slot = 0 }
+    if (searchSeen) { searchSeen = false; placeholder = null; searchValue = null; searchCount = 0 }
+    if (tabsSeen) {
+      tabsSeen = false; selectedIndex = 0; selectCount = 0; hasTabTint = false; tabTint = 0
+      hasInactiveTint = false; inactiveTint = 0; hasTabBackground = false; tabBackground = 0; labelsHidden = false
+    }
+    if (tabSeen) {
+      tabSeen = false; tabKey = null; tabTitle = null; iconUri = null; selectedIconUri = null; iconIsView = false
+      badgeKind = 0; badgeText = null; tabDisabled = false
+    }
+    if (toolbarSeen) {
+      toolbarSeen = false; toolbarFlags = 0; hasToolbarTint = false; toolbarTint = 0; hasToolbarBackground = false
+      toolbarBackground = 0; toolbarSlots = 0
+    }
+    if (itemSeen) {
+      itemSeen = false; itemKey = null; itemTitle = null; itemIconUri = null; itemIconIsView = false; itemBadgeKind = 0
+      itemBadgeText = null; itemDisabled = false; itemSpacer = false
+    }
   }
 
   private companion object {
@@ -124,9 +135,6 @@ class NavProps {
 }
 
 object PropsNav {
-  private fun f(ops: IntArray, i: Int) = Float.fromBits(ops[i])
-  private fun s(ops: IntArray, i: Int, strings: Array<String>): String? = if (ops[i] >= 0) strings[ops[i]] else null
-
   /** Decodes the record [id] (110..139) whose values start at [at]; returns the index after it. */
   fun decode(id: Int, ops: IntArray, at: Int, strings: Array<String>, n: NavProps): Int {
     var i = at
@@ -135,20 +143,19 @@ object PropsNav {
       110 -> {
         n.seen = true
         n.activityState = ops[i]; n.presentation = ops[i + 1]; n.gestureEnabled = ops[i + 2] == 1
-        n.animation = ops[i + 3]; n.backDismissal = ops[i + 4] == 1
-        i += 5
+        n.animation = ops[i + 3]; n.backDismissal = ops[i + 4] == 1; i += 5
       }
       120 -> {
         n.headerSeen = true
-        n.headerFlags = ops[i]; n.title = s(ops, i + 1, strings); n.subtitle = s(ops, i + 2, strings); n.backTitle = s(ops, i + 3, strings)
-        n.hasTint = ops[i + 4] == 1; n.tint = ops[i + 5]; n.hasBackground = ops[i + 6] == 1; n.background = ops[i + 7]
-        i += 8
+        n.headerFlags = ops[i]; n.title = wireOptStr(ops, i + 1, strings); n.subtitle = wireOptStr(ops, i + 2, strings)
+        n.backTitle = wireOptStr(ops, i + 3, strings); n.hasTint = ops[i + 4] == 1; n.tint = ops[i + 5]
+        n.hasBackground = ops[i + 6] == 1; n.background = ops[i + 7]; i += 8
       }
-      121 -> { n.slotMask = ops[i]; i += 1 }
+      121 -> { n.slotMask = ops[i++] }
       122 -> {
         n.sheetSeen = true
         val count = ops[i++]
-        n.detents = FloatArray(count) { f(ops, i + it) }
+        n.detents = FloatArray(count) { wireFloat(ops, i + it) }
         i += count
         n.initialDetent = ops[i]; n.grabber = ops[i + 1] == 1; n.dismissible = ops[i + 2] == 1; n.backdropNone = ops[i + 3] == 1
         i += 4
@@ -159,42 +166,37 @@ object PropsNav {
         n.hasTabTint = ops[i + 2] == 1; n.tabTint = ops[i + 3]
         n.hasInactiveTint = ops[i + 4] == 1; n.inactiveTint = ops[i + 5]
         n.hasTabBackground = ops[i + 6] == 1; n.tabBackground = ops[i + 7]
-        n.labelsHidden = ops[i + 8] == 1
-        i += 9
+        n.labelsHidden = ops[i + 8] == 1; i += 9
       }
       124 -> {
         n.tabSeen = true
-        n.tabKey = s(ops, i, strings); n.tabTitle = s(ops, i + 1, strings)
-        n.iconUri = s(ops, i + 2, strings); n.selectedIconUri = s(ops, i + 3, strings)
-        n.iconIsView = ops[i + 4] == 1; n.badgeKind = ops[i + 5]; n.badgeText = s(ops, i + 6, strings); n.tabDisabled = ops[i + 7] == 1
-        i += 8
+        n.tabKey = wireOptStr(ops, i, strings); n.tabTitle = wireOptStr(ops, i + 1, strings)
+        n.iconUri = wireOptStr(ops, i + 2, strings); n.selectedIconUri = wireOptStr(ops, i + 3, strings)
+        n.iconIsView = ops[i + 4] == 1; n.badgeKind = ops[i + 5]; n.badgeText = wireOptStr(ops, i + 6, strings)
+        n.tabDisabled = ops[i + 7] == 1; i += 8
       }
       125 -> {
         n.barsSeen = true
         n.statusStyle = ops[i]; n.statusHidden = ops[i + 1] == 1
-        n.hasNavColor = ops[i + 2] == 1; n.navColor = ops[i + 3]; n.navStyle = ops[i + 4]
-        i += 5
+        n.hasNavColor = ops[i + 2] == 1; n.navColor = ops[i + 3]; n.navStyle = ops[i + 4]; i += 5
       }
-      126 -> { n.slotSeen = true; n.slot = ops[i]; i += 1 }
+      126 -> { n.slotSeen = true; n.slot = ops[i++] }
       127 -> {
         n.searchSeen = true
-        n.placeholder = s(ops, i, strings); n.searchValue = s(ops, i + 1, strings); n.searchCount = ops[i + 2]
-        i += 3
+        n.placeholder = wireOptStr(ops, i, strings); n.searchValue = wireOptStr(ops, i + 1, strings)
+        n.searchCount = ops[i + 2]; i += 3
       }
       128 -> {
-        n.toolbarSeen = true
-        n.toolbarFlags = ops[i]
+        n.toolbarSeen = true; n.toolbarFlags = ops[i]
         n.hasToolbarTint = ops[i + 1] == 1; n.toolbarTint = ops[i + 2]
         n.hasToolbarBackground = ops[i + 3] == 1; n.toolbarBackground = ops[i + 4]
-        n.toolbarSlots = ops[i + 5]
-        i += 6
+        n.toolbarSlots = ops[i + 5]; i += 6
       }
       129 -> {
         n.itemSeen = true
-        n.itemKey = s(ops, i, strings); n.itemTitle = s(ops, i + 1, strings); n.itemIconUri = s(ops, i + 2, strings)
-        n.itemIconIsView = ops[i + 3] == 1; n.itemBadgeKind = ops[i + 4]; n.itemBadgeText = s(ops, i + 5, strings)
-        n.itemDisabled = ops[i + 6] == 1; n.itemSpacer = ops[i + 7] == 1
-        i += 8
+        n.itemKey = wireOptStr(ops, i, strings); n.itemTitle = wireOptStr(ops, i + 1, strings); n.itemIconUri = wireOptStr(ops, i + 2, strings)
+        n.itemIconIsView = ops[i + 3] == 1; n.itemBadgeKind = ops[i + 4]; n.itemBadgeText = wireOptStr(ops, i + 5, strings)
+        n.itemDisabled = ops[i + 6] == 1; n.itemSpacer = ops[i + 7] == 1; i += 8
       }
       else -> throw IllegalStateException("SvelteEngine: unknown nav prop id $id at ${at - 1}")
     }
@@ -202,7 +204,7 @@ object PropsNav {
   }
 }
 
-/** Events of the navigation views, forwarded to the Fabric event emitters in C++ (PropsEncoderNav.cpp). */
+/** Events of the navigation views, routed into `DirectEventRing` (`InputEvents.cpp`). */
 @DoNotStrip
 object NavEvents {
   /** The user dismissed the screen [tag] (back button, predictive back, edge swipe, sheet drag or scrim) and its transition finished: `topDismissed`. */

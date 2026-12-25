@@ -14,7 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.OverScroller
 import com.swmansion.gesturehandler.core.NativeViewGestureHandler.NativeViewGestureHandlerHook
 import expo.modules.svelteengine.BoxStyle
-import expo.modules.svelteengine.ListAnchorRules
+import expo.modules.svelteengine.ListAnchorCoreJni
 import expo.modules.svelteengine.Props
 import expo.modules.svelteengine.SvelteEngineNative
 import expo.modules.svelteengine.ViewProps
@@ -23,19 +23,15 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Native anchor-based virtualized list view (`Kind.List = 20`) powered by [ListAnchorRules].
+ * Native anchor-based virtualized list view (`Kind.List = 20`) powered by shared C++20
+ * `core/rules/ListAnchorCore.h` via [ListAnchorCoreJni].
  *
- * Native `(anchorKey, anchorOffsetPx)` layout manager:
- * - Lays out mounted children edge-to-edge around the anchor using their exact Yoga heights.
- * - Preserves `anchorKey` and `anchorOffsetPx` across top prepends (0px jump).
- * - Clamps flings at mounted edges while preserving momentum to resume once JS commits `[reqStart, reqEnd]`.
- * - Integrates with `ScrollDrive`, `KeyboardDrive`, and `DirectEngineCore::getBoundingClientRect`.
+ * Uses pre-allocated flat primitive JNI buffers so scroll and fling frames perform zero
+ * Kotlin/JNI heap allocations while preserving exact `(anchorKey, anchorOffsetPx)` invariance.
  */
 class EngineList(context: Context) : EngineView(context), EngineScrollable, NativeViewGestureHandlerHook {
   var native: SvelteEngineNative? = null
 
-  /** Synchronous UI-thread scroll listener for `ScrollDrive` bindings (`scrollX`, `scrollY` px). */
-  var driveListener: ((Int, Int) -> Unit)? = null
   /** Synchronous UI-thread scroll listener for `MotionGraph` bindings (`scrollX`, `scrollY` px). */
   var motionScrollListener: ((Int, Int) -> Unit)? = null
 
@@ -49,7 +45,11 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   private val minFlingVel = vc.scaledMinimumFlingVelocity.toFloat()
   private val maxFlingVel = vc.scaledMaximumFlingVelocity.toFloat()
 
-  val anchor = ListAnchorRules.AnchorState()
+  private var anchorHandle: Long = ListAnchorCoreJni.create()
+  private var totalCount = 0
+  private var estimatedItemPx = 96f
+  private var alignToEnd = false
+  private var keyboardInsetPx = 0
 
   private var horizontal = false
   private var scrollEnabled = true
@@ -64,6 +64,8 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     private set
   var currentIsAtEnd = true
     private set
+  private var lastEdgeClamp = ListAnchorCoreJni.EDGE_CLAMP_NONE
+  private var lastConsumedDeltaPx = 0
   val currentScrollXPx: Int get() = if (horizontal) currentScrollOffsetPx else 0
   val currentScrollYPx: Int get() = if (horizontal) 0 else currentScrollOffsetPx
 
@@ -79,7 +81,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   private var lastScrollerPos = 0
   /** Sticky smoothed travel velocity (px/s) for directional overscan to avoid window oscillation mid-drag and end-of-fling rebalance churn. */
   private var stickyBiasVelocity = 0f
-  private var heldEdgeClamp = ListAnchorRules.EDGE_CLAMP_NONE
+  private var heldEdgeClamp = ListAnchorCoreJni.EDGE_CLAMP_NONE
   private var heldResumeVelocity = 0f
   private var tracker: VelocityTracker? = null
 
@@ -92,8 +94,14 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   private var lastSentTotalCount = -1
   private var lastScrollEventMs = 0L
 
-  // Reusable zero-alloc scratch buffers for layout & DirectEngineCore offset sync
-  private val mountedScratch = ArrayList<ListAnchorRules.MountedItem>(32)
+  // Pre-allocated zero-alloc JNI buffers for ListAnchorCore::layout & DirectEngineCore offset sync
+  private var mountedInts = IntArray(32 * 3)
+  private var mountedKeyHashes = LongArray(32)
+  private var mountedSizes = FloatArray(32)
+  private val summaryInts = IntArray(ListAnchorCoreJni.SUMMARY_INTS)
+  private val summaryFloats = FloatArray(ListAnchorCoreJni.SUMMARY_FLOATS)
+  private var placedSlots = IntArray(32)
+  private var placedStarts = FloatArray(32)
   private var placedMask = BooleanArray(32)
   private var offsetTags = IntArray(32)
   private var offsetXDp = FloatArray(32)
@@ -112,6 +120,18 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   init {
     hidesOverflow = true
     setWillNotDraw(false)
+  }
+
+  /** Releases the underlying C++20 `ListAnchorCore` handle when the list view is deleted or torn down. */
+  fun destroy() {
+    stopFling(emitEnd = false)
+    recycleTracker()
+    removeCallbacks(thumbHideRunnable)
+    val h = anchorHandle
+    if (h != 0L) {
+      anchorHandle = 0L
+      ListAnchorCoreJni.destroy(h)
+    }
   }
 
   private val flingCallback = object : Choreographer.FrameCallback {
@@ -133,16 +153,16 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
       val signedVel = scroller.currVelocity * dirSign
 
       if (delta != 0) {
-        val res = performScrollStep(delta, signedVel) ?: return
-        if (res.edgeClamp != ListAnchorRules.EDGE_CLAMP_NONE) {
+        if (!performScrollStep(delta, signedVel)) return
+        if (lastEdgeClamp != ListAnchorCoreJni.EDGE_CLAMP_NONE) {
           // Hit the edge of JS's mounted window: pause scroller and save velocity to resume on commit.
-          heldEdgeClamp = res.edgeClamp
+          heldEdgeClamp = lastEdgeClamp
           heldResumeVelocity = signedVel
           scroller.abortAnimation()
           flingRunning = false
           return
         }
-        if (res.consumedDeltaPx == 0) {
+        if (lastConsumedDeltaPx == 0) {
           // Reached the true start or true end of the dataset: stop fling cleanly.
           scroller.abortAnimation()
           flingRunning = false
@@ -159,32 +179,45 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   }
 
   fun apply(v: ViewProps, create: Boolean) {
-    val prevTotal = anchor.totalCount
-    anchor.totalCount = v.listTotalCount
-    anchor.estimatedItemPx = max(1, v.listEstimatedItemPx.roundToInt())
-    anchor.updatePadStartPx(v.listPadStartPx.roundToInt())
-    anchor.padEndPx = v.listPadEndPx.roundToInt()
-    anchor.overscan = v.listOverscan
+    val h = anchorHandle
+    if (h == 0L) return
+    val prevTotal = totalCount
+    totalCount = v.listTotalCount
+    estimatedItemPx = max(1f, v.listEstimatedItemPx)
     val flags = v.listFlags
-    horizontal = (flags and ListAnchorRules.FLAG_HORIZONTAL) != 0
-    anchor.alignToEnd = (flags and ListAnchorRules.FLAG_ALIGN_TO_END) != 0
-    showsIndicator = (flags and ListAnchorRules.FLAG_SHOWS_INDICATOR) != 0
-    scrollEnabled = (flags and ListAnchorRules.FLAG_SCROLL_ENABLED) != 0
-    keyboardDismiss = (flags and ListAnchorRules.FLAG_KEYBOARD_DISMISS) != 0
-    overScrollMode = if ((flags and ListAnchorRules.FLAG_OVERSCROLL_NEVER) != 0) OVER_SCROLL_NEVER else OVER_SCROLL_IF_CONTENT_SCROLLS
+    horizontal = (flags and ListAnchorCoreJni.FLAG_HORIZONTAL) != 0
+    alignToEnd = (flags and ListAnchorCoreJni.FLAG_ALIGN_TO_END) != 0
+    showsIndicator = (flags and ListAnchorCoreJni.FLAG_SHOWS_INDICATOR) != 0
+    scrollEnabled = (flags and ListAnchorCoreJni.FLAG_SCROLL_ENABLED) != 0
+    keyboardDismiss = (flags and ListAnchorCoreJni.FLAG_KEYBOARD_DISMISS) != 0
+    overScrollMode = if ((flags and ListAnchorCoreJni.FLAG_OVERSCROLL_NEVER) != 0) OVER_SCROLL_NEVER else OVER_SCROLL_IF_CONTENT_SCROLLS
 
-    if (create) {
-      anchor.pinnedToEnd = anchor.alignToEnd
-    }
-    if ((create || !initialIndexApplied) && v.listInitialIndex >= 0 && v.listInitialIndex < anchor.totalCount) {
-      anchor.pendingJumpIndex = v.listInitialIndex
-      anchor.pendingJumpAlign = if (anchor.alignToEnd && v.listInitialIndex == anchor.totalCount - 1) 1f else 0f
+    var setJump = false
+    var jumpIdx = -1
+    var jumpAlign = 0f
+    if ((create || !initialIndexApplied) && v.listInitialIndex >= 0 && v.listInitialIndex < totalCount) {
+      setJump = true
+      jumpIdx = v.listInitialIndex
+      jumpAlign = if (alignToEnd && v.listInitialIndex == totalCount - 1) 1f else 0f
       initialIndexApplied = true
     }
 
-    if (anchor.totalCount == 0 && prevTotal > 0) {
-      anchor.resetForEmpty()
-    }
+    val resetEmpty = totalCount == 0 && prevTotal > 0
+    ListAnchorCoreJni.configure(
+      handle = h,
+      totalCount = totalCount,
+      estimatedItemPx = estimatedItemPx,
+      padStartPx = v.listPadStartPx,
+      padEndPx = v.listPadEndPx,
+      overscan = v.listOverscan,
+      alignToEnd = alignToEnd,
+      resetEmpty = resetEmpty,
+      setPinnedToEnd = create,
+      pinnedToEnd = alignToEnd,
+      setPendingJump = setJump,
+      pendingJumpIndex = jumpIdx,
+      pendingJumpAlign = jumpAlign,
+    )
     markLayoutDirty()
   }
 
@@ -201,9 +234,12 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   }
 
   fun setKeyboardInsetPx(px: Int) {
+    val h = anchorHandle
+    if (h == 0L) return
     val clamped = max(0, px)
-    if (anchor.keyboardInsetPx == clamped) return
-    anchor.keyboardInsetPx = clamped
+    if (keyboardInsetPx == clamped) return
+    keyboardInsetPx = clamped
+    ListAnchorCoreJni.setKeyboardInset(h, clamped.toFloat())
     relayout(0, 0f, emitEvents = true)
   }
 
@@ -285,68 +321,92 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
 
   private fun viewportPx(): Int = if (horizontal) width else height
 
-  private fun relayout(scrollDeltaPx: Int, velocityPxPerSec: Float, emitEvents: Boolean): ListAnchorRules.LayoutResult? {
+  private fun ensureScratchCapacity(count: Int) {
+    if (mountedKeyHashes.size < count) {
+      val cap = max(count, mountedKeyHashes.size * 2)
+      mountedInts = IntArray(cap * 3)
+      mountedKeyHashes = LongArray(cap)
+      mountedSizes = FloatArray(cap)
+    }
+    if (placedSlots.size < count) {
+      val cap = max(count, placedSlots.size * 2)
+      placedSlots = IntArray(cap)
+      placedStarts = FloatArray(cap)
+    }
+  }
+
+  private fun relayout(scrollDeltaPx: Int, velocityPxPerSec: Float, emitEvents: Boolean): Boolean {
+    val h = anchorHandle
     val vp = viewportPx()
-    if (vp <= 0) return null
-    mountedScratch.clear()
+    if (h == 0L || vp <= 0) return false
     val n = childCount
+    ensureScratchCapacity(max(32, n))
+
+    var mCount = 0
     for (i in 0 until n) {
       val c = getChildAt(i)
       val st = (c as? EngineNode)?.node ?: continue
       if (!st.hasFrame || c.visibility == View.GONE) continue
-      val size = if (horizontal) st.w else st.h
-      mountedScratch.add(
-        ListAnchorRules.MountedItem(
-          slotIndex = i,
-          role = st.listRole,
-          itemIndex = st.listItemIndex,
-          itemKey = st.listItemKey ?: "",
-          sizePx = size,
-        )
-      )
+      val base = mCount * 3
+      mountedInts[base] = i
+      mountedInts[base + 1] = st.listRole
+      mountedInts[base + 2] = st.listItemIndex
+      mountedKeyHashes[mCount] = ListAnchorCoreJni.hashItemKey(st.listItemKey)
+      mountedSizes[mCount] = (if (horizontal) st.w else st.h).toFloat()
+      mCount++
     }
 
-    val res = ListAnchorRules.layout(
-      state = anchor,
-      viewportPx = vp,
-      mounted = mountedScratch,
-      scrollDeltaPx = scrollDeltaPx,
+    val placedCount = ListAnchorCoreJni.layout(
+      handle = h,
+      viewportPx = vp.toFloat(),
+      scrollDeltaPx = scrollDeltaPx.toFloat(),
       velocityPxPerSec = velocityPxPerSec,
       density = density,
+      mountedCount = mCount,
+      mountedInts = mountedInts,
+      mountedKeyHashes = mountedKeyHashes,
+      mountedSizes = mountedSizes,
+      outSummaryInts = summaryInts,
+      outSummaryFloats = summaryFloats,
+      outPlacedSlots = placedSlots,
+      outPlacedStarts = placedStarts,
     )
 
-    applyPlacement(n, res)
-    currentScrollOffsetPx = res.scrollOffsetPx
-    currentContentExtentPx = res.contentExtentPx
-    currentIsAtEnd = res.isAtEnd
+    applyPlacement(n, placedCount)
+    currentScrollOffsetPx = summaryFloats[0].roundToInt()
+    currentContentExtentPx = summaryFloats[1].roundToInt()
+    lastConsumedDeltaPx = summaryFloats[2].roundToInt()
+    val firstVis = summaryInts[1]
+    val lastVis = summaryInts[2]
+    val reqStart = summaryInts[3]
+    val reqEnd = summaryInts[4]
+    currentIsAtEnd = summaryInts[5] != 0
+    lastEdgeClamp = summaryInts[6]
 
-    // Synchronous UI-thread scroll listeners (ScrollDrive + MotionGraph + KeyboardDrive)
+    // Synchronous UI-thread scroll listeners (MotionGraph + KeyboardDrive)
     if (horizontal) {
-      driveListener?.invoke(currentScrollOffsetPx, 0)
       motionScrollListener?.invoke(currentScrollOffsetPx, 0)
     } else {
-      driveListener?.invoke(0, currentScrollOffsetPx)
       motionScrollListener?.invoke(0, currentScrollOffsetPx)
     }
     endWatcher?.invoke()
 
     if (emitEvents) {
-      emitRangeIfNeeded(res, velocityPxPerSec)
+      emitRangeIfNeeded(reqStart, reqEnd, firstVis, lastVis, currentIsAtEnd, lastEdgeClamp, velocityPxPerSec)
       if (scrollDeltaPx != 0) {
         emitScrollThrottled(velocityPxPerSec)
       }
     }
-    return res
+    return true
   }
 
-  private fun applyPlacement(childCountNow: Int, res: ListAnchorRules.LayoutResult) {
+  private fun applyPlacement(childCountNow: Int, placedCount: Int) {
     if (placedMask.size < childCountNow) placedMask = BooleanArray(max(childCountNow, placedMask.size * 2))
     for (i in 0 until childCountNow) placedMask[i] = false
 
-    val placed = res.placed
-    val pCount = placed.size
-    if (offsetTags.size < pCount) {
-      val cap = max(pCount, offsetTags.size * 2)
+    val minTagsCap = max(placedCount, childCountNow)
+    if (offsetTags.size < minTagsCap) {
+      val cap = max(minTagsCap, offsetTags.size * 2)
       offsetTags = IntArray(cap)
       offsetXDp = FloatArray(cap)
       offsetYDp = FloatArray(cap)
@@ -354,17 +414,17 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
 
     var syncCount = 0
     val exact = MeasureSpec.EXACTLY
-    for (k in 0 until pCount) {
-      val item = placed[k]
-      val idx = item.slotIndex
+    for (k in 0 until placedCount) {
+      val idx = placedSlots[k]
       if (idx < 0 || idx >= childCountNow) continue
       placedMask[idx] = true
       val c = getChildAt(idx)
       val st = (c as? EngineNode)?.node ?: continue
       val cw = st.w
       val ch = st.h
-      val l = if (horizontal) item.startPx else st.l
-      val t = if (horizontal) st.t else item.startPx
+      val startPx = placedStarts[k].roundToInt()
+      val l = if (horizontal) startPx else st.l
+      val t = if (horizontal) st.t else startPx
       val r = l + cw
       val b = t + ch
       if (c.isLayoutRequested || c.measuredWidth != cw || c.measuredHeight != ch) {
@@ -418,32 +478,35 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     }
   }
 
-  private fun performScrollStep(deltaPx: Int, velocityPxPerSec: Float): ListAnchorRules.LayoutResult? {
+  private fun performScrollStep(deltaPx: Int, velocityPxPerSec: Float): Boolean {
     awakenThumb()
     updateStickyVelocity(deltaPx, velocityPxPerSec)
     return relayout(deltaPx, stickyBiasVelocity, emitEvents = true)
   }
 
   private fun maybeResumeHeldFling() {
-    if (heldEdgeClamp == ListAnchorRules.EDGE_CLAMP_NONE) return
+    if (heldEdgeClamp == ListAnchorCoreJni.EDGE_CLAMP_NONE) return
+    val h = anchorHandle
+    if (h == 0L) return
     val vel = heldResumeVelocity
     val prevClamp = heldEdgeClamp
     var minIdx = Int.MAX_VALUE
     var maxIdx = Int.MIN_VALUE
     for (i in 0 until childCount) {
       val st = (getChildAt(i) as? EngineNode)?.node ?: continue
-      if (st.listRole == ListAnchorRules.ROLE_ROW && st.listItemIndex >= 0) {
+      if (st.listRole == ListAnchorCoreJni.ROLE_ROW && st.listItemIndex >= 0) {
         if (st.listItemIndex < minIdx) minIdx = st.listItemIndex
         if (st.listItemIndex > maxIdx) maxIdx = st.listItemIndex
       }
     }
+    val anchorIndex = ListAnchorCoreJni.getAnchorIndex(h)
     val canResume = when (prevClamp) {
-      ListAnchorRules.EDGE_CLAMP_TOP_MOUNTED -> minIdx < anchor.anchorIndex || minIdx == 0
-      ListAnchorRules.EDGE_CLAMP_BOTTOM_MOUNTED -> maxIdx > anchor.anchorIndex || maxIdx >= anchor.totalCount - 1
+      ListAnchorCoreJni.EDGE_CLAMP_TOP_MOUNTED -> minIdx < anchorIndex || minIdx == 0
+      ListAnchorCoreJni.EDGE_CLAMP_BOTTOM_MOUNTED -> maxIdx > anchorIndex || maxIdx >= totalCount - 1
       else -> false
     }
     if (!canResume) return
-    heldEdgeClamp = ListAnchorRules.EDGE_CLAMP_NONE
+    heldEdgeClamp = ListAnchorCoreJni.EDGE_CLAMP_NONE
     heldResumeVelocity = 0f
     if (abs(vel) >= minFlingVel) {
       startFling(vel)
@@ -472,7 +535,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   }
 
   private fun stopFling(emitEnd: Boolean) {
-    heldEdgeClamp = ListAnchorRules.EDGE_CLAMP_NONE
+    heldEdgeClamp = ListAnchorCoreJni.EDGE_CLAMP_NONE
     heldResumeVelocity = 0f
     if (flingRunning) {
       flingRunning = false
@@ -596,7 +659,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     dragging = true
     lastAxis = axisPos
     parent?.requestDisallowInterceptTouchEvent(true)
-    findEngineRoot()?.cancelActiveTouch()
+    engineRoot()?.cancelActiveTouch()
     EngineSwipeRow.closeActiveExcept(null)
     if (keyboardDismiss) {
       (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
@@ -606,35 +669,43 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
     emitScrollLifecycle(1, 0f)
   }
 
-  private fun emitRangeIfNeeded(res: ListAnchorRules.LayoutResult, velocityPxPerSec: Float) {
+  private fun emitRangeIfNeeded(
+    reqStart: Int,
+    reqEnd: Int,
+    firstVis: Int,
+    lastVis: Int,
+    isAtEnd: Boolean,
+    edgeClamp: Int,
+    velocityPxPerSec: Float,
+  ) {
     val tag = node.tag
     if (tag == 0) return
-    val changed = res.reqStart != lastSentReqStart ||
-      res.reqEnd != lastSentReqEnd ||
-      res.firstVisibleIndex != lastSentFirstVis ||
-      res.lastVisibleIndex != lastSentLastVis ||
-      res.isAtEnd != lastSentAtEnd ||
-      anchor.totalCount != lastSentTotalCount ||
-      res.edgeClamp != ListAnchorRules.EDGE_CLAMP_NONE
+    val changed = reqStart != lastSentReqStart ||
+      reqEnd != lastSentReqEnd ||
+      firstVis != lastSentFirstVis ||
+      lastVis != lastSentLastVis ||
+      isAtEnd != lastSentAtEnd ||
+      totalCount != lastSentTotalCount ||
+      edgeClamp != ListAnchorCoreJni.EDGE_CLAMP_NONE
     if (!changed) return
-    lastSentReqStart = res.reqStart
-    lastSentReqEnd = res.reqEnd
-    lastSentFirstVis = res.firstVisibleIndex
-    lastSentLastVis = res.lastVisibleIndex
-    lastSentAtEnd = res.isAtEnd
-    lastSentTotalCount = anchor.totalCount
+    lastSentReqStart = reqStart
+    lastSentReqEnd = reqEnd
+    lastSentFirstVis = firstVis
+    lastSentLastVis = lastVis
+    lastSentAtEnd = isAtEnd
+    lastSentTotalCount = totalCount
     native?.dispatchListRange(
       tag = tag,
-      reqStart = res.reqStart,
-      reqEnd = res.reqEnd,
-      firstVisible = res.firstVisibleIndex,
-      lastVisible = res.lastVisibleIndex,
-      scrollOffsetDp = res.scrollOffsetPx * invDensity,
-      contentExtentDp = res.contentExtentPx * invDensity,
+      reqStart = reqStart,
+      reqEnd = reqEnd,
+      firstVisible = firstVis,
+      lastVisible = lastVis,
+      scrollOffsetDp = currentScrollOffsetPx * invDensity,
+      contentExtentDp = currentContentExtentPx * invDensity,
       viewportDp = viewportPx() * invDensity,
       velocityDpPerSec = velocityPxPerSec * invDensity,
-      isAtEnd = res.isAtEnd,
-      totalCount = anchor.totalCount,
+      isAtEnd = isAtEnd,
+      totalCount = totalCount,
     )
   }
 
@@ -666,11 +737,12 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
   fun scrollToIndexPx(index: Int, align: Float, animated: Boolean) {
     stopFling(emitEnd = false)
     stickyBiasVelocity = 0f
-    if (anchor.totalCount <= 0) return
-    val clamped = index.coerceIn(0, anchor.totalCount - 1)
-    anchor.pendingJumpIndex = clamped
-    anchor.pendingJumpAlign = align.coerceIn(0f, 1f)
-    anchor.pinnedToEnd = anchor.alignToEnd && clamped == anchor.totalCount - 1 && align >= 0.9f
+    val h = anchorHandle
+    if (h == 0L || totalCount <= 0) return
+    val clamped = index.coerceIn(0, totalCount - 1)
+    val clampedAlign = align.coerceIn(0f, 1f)
+    val pinned = alignToEnd && clamped == totalCount - 1 && clampedAlign >= 0.9f
+    ListAnchorCoreJni.setPendingJump(h, clamped, clampedAlign, pinned)
     relayout(0, 0f, emitEvents = true)
   }
 
@@ -688,15 +760,15 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable, Nati
       emitScrollLifecycle(0, 0f)
     } else {
       // Far programmatic offset: jump to the estimated index directly.
-      val est = max(1, anchor.estimatedItemPx)
-      val estIdx = (target / est).coerceIn(0, max(0, anchor.totalCount - 1))
+      val est = max(1f, estimatedItemPx)
+      val estIdx = (target / est).toInt().coerceIn(0, max(0, totalCount - 1))
       scrollToIndexPx(estIdx, 0f, animated)
     }
   }
 
   override fun scrollToEndPx(animated: Boolean) {
-    if (anchor.totalCount <= 0) return
-    scrollToIndexPx(anchor.totalCount - 1, 1f, animated)
+    if (totalCount <= 0) return
+    scrollToIndexPx(totalCount - 1, 1f, animated)
   }
 
   override fun adjustScrollOffsetPx(dx: Int, dy: Int) {

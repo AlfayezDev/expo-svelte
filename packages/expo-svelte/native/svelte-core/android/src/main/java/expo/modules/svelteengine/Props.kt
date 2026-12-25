@@ -14,7 +14,7 @@ import expo.modules.svelteengine.views.NodeState
 import kotlin.math.max
 
 class Fragment(
-  val text: String,
+  var text: String,
   val size: Float,
   val color: Int,
   val weight: Int,
@@ -78,15 +78,24 @@ class TextSpec {
   var rtl = false
   var fragments: ArrayList<Fragment>? = null
   var prepared: Any? = null
+
+  fun reset() {
+    align = 0; maxLines = 0; ellipsize = 0; breakStrategy = 1; includeFontPadding = true
+    hyphenation = 0; fit = false; minFontSize = Float.NaN; vAlign = 0; rtl = false
+    fragments = null; prepared = null
+  }
 }
 
-/** Scratch holder for one decoded prop record list; reused across calls. */
-/** Record 15 bits (see PropsEncoder.cpp kViewFlags). */
+internal fun wireFloat(ops: IntArray, i: Int) = Float.fromBits(ops[i])
+internal fun wireOptStr(ops: IntArray, i: Int, strings: Array<String>): String? = if (ops[i] >= 0) strings[ops[i]] else null
+
+/** Record 15 bits (see WireConstants.h). */
 internal const val VIEW_FLAG_OFFSCREEN_ALPHA = 1
 internal const val VIEW_FLAG_HARDWARE_TEXTURE = 2
 /** The node listens for `click` (a Pressable): clickable for accessibility services, see [A11y.setClickable]. */
 internal const val VIEW_FLAG_CLICKABLE = 4
 
+/** Scratch holder for one decoded prop record list; reused across calls. */
 class PropSet {
   var bg = 0
   var opacity = 1f
@@ -112,18 +121,7 @@ class PropSet {
   val a11y = A11yRecords()
 
   var textSeen = false
-  var align = 0
-  var maxLines = 0
-  var ellipsize = 0
-  var breakStrategy = 1
-  var includeFontPadding = true
-  var hyphenation = 0
-  var fit = false
-  var minFontSize = Float.NaN
-  var vAlign = 0
-  var rtl = false
-  var fragments: ArrayList<Fragment>? = null
-  var prepared: Any? = null
+  var text = TextSpec()
 
   var hitSlop: FloatArray? = null
 
@@ -156,6 +154,15 @@ class PropSet {
   /** A scroll record (30..39) was decoded since the last reset. */
   var scrollTouched = false
 
+  /** Transfers ownership of the decoded [TextSpec] to the caller without copying its 12 fields. */
+  fun takeTextSpec(): TextSpec {
+    if (!textSeen) return TextSpec()
+    val out = text
+    text = TextSpec()
+    textSeen = false
+    return out
+  }
+
   /**
    * Called before every op's decode. Only the groups a record of the previous op touched are cleared: the common
    * fields always (every view has them), the text, scroll, view-kind and navigation groups only when one of their
@@ -172,10 +179,7 @@ class PropSet {
     overflow = 0; pointer = 0; zIndex = 0f; elevation = 0f; accessible = 0; viewFlags = 0; role = null; testID = null; label = null
     if (a11y.touched) a11y.reset()
     hitSlop = null
-    if (textSeen) {
-      textSeen = false; align = 0; maxLines = 0; ellipsize = 0; fragments = null; prepared = null
-      breakStrategy = 1; includeFontPadding = true; hyphenation = 0; fit = false; minFontSize = Float.NaN; vAlign = 0; rtl = false
-    }
+    if (textSeen) { textSeen = false; text.reset() }
     if (scrollTouched) {
       scrollTouched = false
       horizontal = 0; indicator = 1; scrollEnabled = 1; scrollThrottle = 0f
@@ -187,7 +191,7 @@ class PropSet {
 }
 
 object Props {
-  private fun f(ops: IntArray, i: Int) = Float.fromBits(ops[i])
+  private val scratchColors = IntArray(4)
 
   /** Decodes `n` records starting at [start] into [out]; returns the index after the last record. */
   fun decode(ops: IntArray, start: Int, n: Int, strings: Array<String>, objects: Array<Any?>, out: PropSet): Int {
@@ -197,14 +201,14 @@ object Props {
       if (id in 30..39) out.scrollTouched = true
       when (id) {
         1 -> out.bg = ops[i++]
-        2 -> out.opacity = f(ops, i++)
-        3 -> { for (k in 0..3) out.radii[k] = f(ops, i + k); i += 4 }
-        4 -> { for (k in 0..3) out.border[k] = f(ops, i + k); i += 4 }
+        2 -> out.opacity = wireFloat(ops, i++)
+        3 -> { for (k in 0..3) out.radii[k] = wireFloat(ops, i + k); i += 4 }
+        4 -> { for (k in 0..3) out.border[k] = wireFloat(ops, i + k); i += 4 }
         5 -> out.borderColor = ops[i++]
-        6 -> { for (k in 0..4) out.transform[k] = f(ops, i + k); i += 5 }
+        6 -> { for (k in 0..4) out.transform[k] = wireFloat(ops, i + k); i += 5 }
         7 -> out.overflow = ops[i++]
         8 -> out.pointer = ops[i++]
-        9 -> { out.zIndex = f(ops, i); out.elevation = f(ops, i + 1); i += 2 }
+        9 -> { out.zIndex = wireFloat(ops, i); out.elevation = wireFloat(ops, i + 1); i += 2 }
         10 -> out.testID = strings[ops[i++]]
         11 -> out.label = strings[ops[i++]]
         12 -> out.accessible = ops[i++]
@@ -213,47 +217,49 @@ object Props {
         16, 17, 18, 19, 25, 26 -> i = out.a11y.decode(id, ops, i, strings)
         14 -> {
           val slop = out.hitSlop ?: FloatArray(4).also { out.hitSlop = it }
-          for (k in 0..3) slop[k] = f(ops, i + k)
+          for (k in 0..3) slop[k] = wireFloat(ops, i + k)
           i += 4
         }
         20 -> {
           out.textSeen = true
-          out.align = ops[i]; out.maxLines = ops[i + 1]; out.ellipsize = ops[i + 2]; i += 3
+          val t = out.text
+          t.align = ops[i]; t.maxLines = ops[i + 1]; t.ellipsize = ops[i + 2]; i += 3
         }
         21 -> {
           out.textSeen = true
-          val frags = out.fragments ?: ArrayList<Fragment>(2).also { out.fragments = it }
-          val familyIdx = ops[i + 5]
+          val t = out.text
+          val frags = t.fragments ?: ArrayList<Fragment>(2).also { t.fragments = it }
           frags.add(
             Fragment(
               text = strings[ops[i]],
-              size = f(ops, i + 1),
+              size = wireFloat(ops, i + 1),
               color = ops[i + 2],
               weight = ops[i + 3],
               italic = ops[i + 4] == 1,
-              family = if (familyIdx >= 0) strings[familyIdx] else null,
-              letterSpacing = f(ops, i + 6),
-              lineHeight = f(ops, i + 7),
+              family = wireOptStr(ops, i + 5, strings),
+              letterSpacing = wireFloat(ops, i + 6),
+              lineHeight = wireFloat(ops, i + 7),
             )
           )
           i += 8
         }
-        22 -> { out.textSeen = true; out.prepared = objects[ops[i++]] }
+        22 -> { out.textSeen = true; out.text.prepared = objects[ops[i++]] }
         23 -> {
           out.textSeen = true
-          out.breakStrategy = ops[i]; out.includeFontPadding = ops[i + 1] == 1; out.hyphenation = ops[i + 2]
-          out.fit = ops[i + 3] == 1; out.minFontSize = f(ops, i + 4); out.vAlign = ops[i + 5]; out.rtl = ops[i + 6] == 1
+          val t = out.text
+          t.breakStrategy = ops[i]; t.includeFontPadding = ops[i + 1] == 1; t.hyphenation = ops[i + 2]
+          t.fit = ops[i + 3] == 1; t.minFontSize = wireFloat(ops, i + 4); t.vAlign = ops[i + 5]; t.rtl = ops[i + 6] == 1
           i += 7
         }
         24 -> {
-          val fr = out.fragments?.lastOrNull() ?: throw IllegalStateException("SvelteEngine: fragment extra without fragment")
-          fr.flags = ops[i]; fr.transform = ops[i + 1]; fr.background = ops[i + 2]; fr.opacity = f(ops, i + 3)
-          fr.shadowDx = f(ops, i + 4); fr.shadowDy = f(ops, i + 5); fr.shadowRadius = f(ops, i + 6); fr.shadowColor = ops[i + 7]
+          val fr = out.text.fragments?.lastOrNull() ?: throw IllegalStateException("SvelteEngine: fragment extra without fragment")
+          fr.flags = ops[i]; fr.transform = ops[i + 1]; fr.background = ops[i + 2]; fr.opacity = wireFloat(ops, i + 3)
+          fr.shadowDx = wireFloat(ops, i + 4); fr.shadowDy = wireFloat(ops, i + 5); fr.shadowRadius = wireFloat(ops, i + 6); fr.shadowColor = ops[i + 7]
           fr.variant = ops[i + 8]
           i += 9
         }
         FragmentWire.TARGET -> {
-          val fr = out.fragments?.lastOrNull() ?: throw IllegalStateException("SvelteEngine: fragment target without fragment")
+          val fr = out.text.fragments?.lastOrNull() ?: throw IllegalStateException("SvelteEngine: fragment target without fragment")
           fr.tag = FragmentWire.tag(ops, i); fr.link = FragmentWire.isLink(ops, i)
           i += FragmentWire.TARGET_INTS
         }
@@ -263,19 +269,19 @@ object Props {
         30 -> out.horizontal = ops[i++]
         31 -> out.indicator = ops[i++]
         32 -> out.scrollEnabled = ops[i++]
-        33 -> out.scrollThrottle = f(ops, i++)
-        34 -> { out.contentOffsetX = f(ops, i); out.contentOffsetY = f(ops, i + 1); i += 2 }
+        33 -> out.scrollThrottle = wireFloat(ops, i++)
+        34 -> { out.contentOffsetX = wireFloat(ops, i); out.contentOffsetY = wireFloat(ops, i + 1); i += 2 }
         35 -> {
-          out.paging = ops[i] == 1; out.snapInterval = f(ops, i + 1); out.snapAlignment = ops[i + 2]
+          out.paging = ops[i] == 1; out.snapInterval = wireFloat(ops, i + 1); out.snapAlignment = ops[i + 2]
           out.disableIntervalMomentum = ops[i + 3] == 1; out.snapToStart = ops[i + 4] == 1; out.snapToEnd = ops[i + 5] == 1
           i += 6
         }
         36 -> {
-          val n = ops[i++]
-          out.snapOffsets = FloatArray(n) { f(ops, i + it) }
-          i += n
+          val cnt = ops[i++]
+          out.snapOffsets = FloatArray(cnt) { wireFloat(ops, i + it) }
+          i += cnt
         }
-        37 -> out.decelerationRate = f(ops, i++)
+        37 -> out.decelerationRate = wireFloat(ops, i++)
         38 -> out.keyboardDismiss = ops[i++]
         39 -> out.overScroll = ops[i++]
         else -> throw IllegalStateException("SvelteEngine: unknown prop id $id at ${i - 1}")
@@ -336,14 +342,17 @@ object Props {
     st.baseBorderColor = p.borderColor
     st.baseOpacity = p.opacity
     // A screen's translation and alpha belong to its stack transitions (EngineStack).
-    if (view !is EngineScreen && view.alpha != p.opacity) view.alpha = p.opacity
-    if (st.scrollOverlay != null) ScrollDrive.reapplyOpacity(view, st)
+    if (view !is EngineScreen && !st.swipeOverridesAlpha && view.alpha != p.opacity) view.alpha = p.opacity
 
     // transform, about the origin (the centre unless `transformOrigin` says otherwise)
     if (st.style != null || p.style.touched) st.rememberStyle(p.style)
+    st.baseOriginXUnit = p.style.originXUnit
+    st.baseOriginX = p.style.originX
+    st.baseOriginYUnit = p.style.originYUnit
+    st.baseOriginY = p.style.originY
     val t = p.transform
     st.baseTx = t[0]; st.baseTy = t[1]; st.baseSx = t[2]; st.baseSy = t[3]; st.baseRot = t[4]
-    if (view !is EngineScreen) setTransform(view, st, t[0], t[1], t[2], t[3], t[4])
+    if (view !is EngineScreen && !st.swipeOverridesTransform) setTransform(view, st, t[0], t[1], t[2], t[3], t[4])
 
     // overflow and outline clip
     st.overflow = p.overflow
@@ -358,19 +367,7 @@ object Props {
     // outline would cut that shadow off. Another kind of view (an input) keeps the outline clip unless a shadow of it is outset.
     val boxed = st.boxStyle || st.engineBox != null
     val clipsItself = boxed && (view is EngineView || view is EngineText || view is EngineImage || view is EngineScrollable)
-    if (hidden && maxRadius > 0f && !clipsItself && !(boxed && st.boxOutset)) {
-      if (!st.outlineClip) {
-        st.outlineClip = true
-        view.outlineProvider = RoundedOutline(st)
-        view.clipToOutline = true
-      } else if (radiiChanged) {
-        view.invalidateOutline()
-      }
-    } else if (st.outlineClip) {
-      st.outlineClip = false
-      view.clipToOutline = false
-      view.outlineProvider = ViewOutlineProvider.BACKGROUND
-    }
+    syncOutlineClip(view, st, hidden && maxRadius > 0f && !clipsItself && !(boxed && st.boxOutset), radiiChanged)
 
     st.basePointer = p.pointer
     st.pointer = p.pointer
@@ -402,7 +399,6 @@ object Props {
     }
     A11y.apply(view, st, p)
     if (p.style.filters != null || st.appliedFilters != null) FilterStyle.apply(view, st, p.style.filters)
-    if (st.interactive != null) InteractiveVisual.onBaseCommon(view, st, p)
     st.reanimated?.reapply(view, st)
   }
 
@@ -421,7 +417,78 @@ object Props {
       st.transformed = !identity
       if (!identity) applyPivot(view, st)
     }
-    if (st.scrollOverlay != null) ScrollDrive.reapplyTransform(view, st)
+  }
+
+  internal fun writeBackground(view: View, st: NodeState, color: Int) {
+    if (st.bg == color) return
+    st.engineBox?.let { return BoxStyle.setEngineBackground(it, st, color) }
+    if (st.boxStyle) return BoxStyle.setBackground(view, st, color)
+    st.bg = color
+    var d = st.drawable
+    if (d == null) {
+      if ((color ushr 24) == 0) return
+      d = GradientDrawable()
+      st.drawable = d
+      view.background = d
+      applyRadii(d, st.radii)
+      st.drawableRadius = if (st.radii[0] == st.radii[1] && st.radii[1] == st.radii[2] && st.radii[2] == st.radii[3]) st.radii[0] else Float.NaN
+    }
+    d.setColor(color)
+    st.drawableBg = color
+  }
+
+  internal fun writeBorderColor(view: View, st: NodeState, color: Int) {
+    val hasPerSide = st.style?.hasSides == true && st.style?.sideMask != 0
+    if (st.borderColor == color && !hasPerSide) return
+    st.engineBox?.let { return BoxStyle.setEngineBorderColor(it, st, color) }
+    if (st.boxStyle) return BoxStyle.setBorderColor(view, st, color)
+    st.borderColor = color
+  }
+
+  internal fun restoreBorderColor(view: View, st: NodeState) {
+    val s = st.style
+    if (s != null && s.hasSides && s.sideMask != 0) {
+      for (k in 0..3) scratchColors[k] = if (s.sideMask and (1 shl k) != 0) s.sideColors[k] else st.baseBorderColor
+      st.engineBox?.let { return BoxStyle.setEngineBorderColors(view, it, st, scratchColors) }
+      if (st.boxStyle) return BoxStyle.setBorderColors(view, st, st.baseBorderColor, scratchColors)
+    }
+    writeBorderColor(view, st, st.baseBorderColor)
+  }
+
+  /** Corner radii in px: top-left, top-right, bottom-right, bottom-left. */
+  internal fun writeRadii(view: View, st: NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
+    val r = st.radii
+    if (r[0] == tl && r[1] == tr && r[2] == br && r[3] == bl) return
+    if (BoxStyle.radiiMoveBox(st, tl, tr, br, bl)) return Commands.restyle(view, st, tl, tr, br, bl)
+    st.engineBox?.let { return BoxStyle.setEngineRadii(view, it, st, tl, tr, br, bl) }
+    if (st.boxStyle) return BoxStyle.setRadii(view, st, tl, tr, br, bl)
+    r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
+    st.drawable?.let {
+      applyRadii(it, r)
+      st.drawableRadius = if (tl == tr && tr == br && br == bl) tl else Float.NaN
+    }
+    syncOutlineClip(view, st, st.overflow == 1 && max(max(tl, tr), max(br, bl)) > 0f, invalidate = true)
+  }
+
+  private fun syncOutlineClip(view: View, st: NodeState, enable: Boolean, invalidate: Boolean) {
+    if (enable) {
+      if (!st.outlineClip) {
+        st.outlineClip = true
+        view.outlineProvider = RoundedOutline(st)
+        view.clipToOutline = true
+      } else if (invalidate) {
+        view.invalidateOutline()
+      }
+    } else if (st.outlineClip) {
+      st.outlineClip = false
+      view.clipToOutline = false
+      view.outlineProvider = ViewOutlineProvider.BACKGROUND
+    }
+  }
+
+  private fun applyRadii(d: GradientDrawable, r: FloatArray) {
+    if (r[0] == r[1] && r[1] == r[2] && r[2] == r[3]) d.cornerRadius = r[0]
+    else d.cornerRadii = floatArrayOf(r[0], r[0], r[1], r[1], r[2], r[2], r[3], r[3])
   }
 
   /** The pivot the transform turns about: the transform origin (record 142) resolved against the view's frame, the centre where the origin gives an axis nothing. */
@@ -447,21 +514,6 @@ object Props {
     st.elevation = elevation
     if (view.elevation != elevation) view.elevation = elevation
     (view.parent as? EngineView)?.stackingChanged(wasStacked, zIndex != 0f || elevation != 0f)
-  }
-
-  fun textSpecFrom(p: PropSet): TextSpec = TextSpec().also {
-    it.align = p.align
-    it.maxLines = p.maxLines
-    it.ellipsize = p.ellipsize
-    it.breakStrategy = p.breakStrategy
-    it.includeFontPadding = p.includeFontPadding
-    it.hyphenation = p.hyphenation
-    it.fit = p.fit
-    it.minFontSize = p.minFontSize
-    it.vAlign = p.vAlign
-    it.rtl = p.rtl
-    it.fragments = p.fragments
-    it.prepared = p.prepared
   }
 }
 

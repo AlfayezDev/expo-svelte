@@ -83,10 +83,6 @@ fi
 SOURCES=(
   # Production Kotlin files under direct VOPR fuzzing
   "$MAIN/svelteengine/TransactionOrder.kt"
-  "$MAIN/svelteengine/AnimRules.kt"
-  "$MAIN/svelteengine/ScrollRules.kt"
-  "$MAIN/svelteengine/ViewportHoldRules.kt"
-  "$MAIN/svelteengine/AnimatedWire.kt"
   "$MAIN/svelteengine/A11yRules.kt"
   "$MAIN/svelteengine/A11yWire.kt"
   "$MAIN/svelteengine/StyleWire.kt"

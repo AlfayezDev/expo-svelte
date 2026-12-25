@@ -1,4 +1,5 @@
 #import "SvelteRulesBridge.h"
+#include "DirectEngineJsi.h"
 
 #include "rules/SvelteScreensCore.h"
 #include "rules/GestureArenaCore.h"
@@ -7,14 +8,30 @@
 #include "rules/SwipeRowCore.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <string_view>
 #include <vector>
+
+// Zero-copy ABI verification for numeric-only ObjC/C++ list placement structs (never used for `BOOL` structs).
+static_assert(sizeof(SvelteMountedListItem) == sizeof(expo::sveltecore::list::MountedItem), "SvelteMountedListItem size mismatch");
+static_assert(alignof(SvelteMountedListItem) == alignof(expo::sveltecore::list::MountedItem), "SvelteMountedListItem align mismatch");
+static_assert(offsetof(SvelteMountedListItem, slotIndex) == offsetof(expo::sveltecore::list::MountedItem, slotIndex), "slotIndex offset");
+static_assert(offsetof(SvelteMountedListItem, role) == offsetof(expo::sveltecore::list::MountedItem, role), "role offset");
+static_assert(offsetof(SvelteMountedListItem, itemIndex) == offsetof(expo::sveltecore::list::MountedItem, itemIndex), "itemIndex offset");
+static_assert(offsetof(SvelteMountedListItem, keyHash) == offsetof(expo::sveltecore::list::MountedItem, keyHash), "keyHash offset");
+static_assert(offsetof(SvelteMountedListItem, size) == offsetof(expo::sveltecore::list::MountedItem, size), "size offset");
+
+static_assert(sizeof(SveltePlacedListItem) == sizeof(expo::sveltecore::list::PlacedItem), "SveltePlacedListItem size mismatch");
+static_assert(alignof(SveltePlacedListItem) == alignof(expo::sveltecore::list::PlacedItem), "SveltePlacedListItem align mismatch");
+static_assert(offsetof(SveltePlacedListItem, slotIndex) == offsetof(expo::sveltecore::list::PlacedItem, slotIndex), "placed slotIndex offset");
+static_assert(offsetof(SveltePlacedListItem, start) == offsetof(expo::sveltecore::list::PlacedItem, start), "placed start offset");
+static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::list::PlacedItem, end), "placed end offset");
 
 // MARK: - ListAnchorCore Bridge
 
 @implementation SvelteListAnchorBridge {
   expo::sveltecore::list::AnchorState _state;
-  std::vector<expo::sveltecore::list::MountedItem> _scratchMounted;
 }
 
 + (uint64_t)hashItemKey:(nullable NSString *)key {
@@ -28,7 +45,7 @@
 - (void)setTotalCount:(int32_t)v { _state.totalCount = v; }
 
 - (float)estimatedItem { return _state.estimatedItem; }
-- (void)setEstimatedItem:(float)v { _state.estimatedItem = v; }
+- (void)setEstimatedItem:(float)v { _state.estimatedItem = std::max(1.f, v); }
 
 - (float)padStart { return _state.padStart; }
 - (void)setPadStart:(float)v { _state.padStart = v; }
@@ -37,7 +54,7 @@
 - (void)setPadEnd:(float)v { _state.padEnd = v; }
 
 - (float)keyboardInset { return _state.keyboardInset; }
-- (void)setKeyboardInset:(float)v { _state.keyboardInset = v; }
+- (void)setKeyboardInset:(float)v { _state.keyboardInset = std::max(0.f, v); }
 
 - (int32_t)overscan { return _state.overscan; }
 - (void)setOverscan:(int32_t)v { _state.overscan = v; }
@@ -74,30 +91,20 @@
                                velocityPtPerS:(float)velocityPtPerS
                                     outPlaced:(SveltePlacedListItem *)outPlaced
                                  outPlacedCap:(int32_t)outPlacedCap {
-  const int32_t safeCount = std::max<int32_t>(0, mountedCount);
-  _scratchMounted.resize(static_cast<size_t>(safeCount));
-  for (int32_t i = 0; i < safeCount; ++i) {
-    _scratchMounted[static_cast<size_t>(i)] = {
-        mounted[i].slotIndex,
-        mounted[i].role,
-        mounted[i].itemIndex,
-        mounted[i].keyHash,
-        mounted[i].size,
-    };
-  }
+  const int32_t safeCount = (mounted != nullptr && mountedCount > 0) ? mountedCount : 0;
   const auto res = _state.layout(
       viewport,
-      _scratchMounted.empty() ? nullptr : _scratchMounted.data(),
+      safeCount > 0 ? reinterpret_cast<const expo::sveltecore::list::MountedItem *>(mounted) : nullptr,
       safeCount,
       scrollDelta,
       velocityPtPerS,
       /*scaleForTolerance=*/1.0f);
 
-  const int32_t copyCount = std::min<int32_t>(res.placedCount, std::max<int32_t>(0, outPlacedCap));
-  for (int32_t i = 0; i < copyCount; ++i) {
-    outPlaced[i].slotIndex = res.placed[i].slotIndex;
-    outPlaced[i].start = res.placed[i].start;
-    outPlaced[i].end = res.placed[i].end;
+  const int32_t copyCount = (outPlaced != nullptr && outPlacedCap > 0)
+      ? std::min<int32_t>(res.placedCount, outPlacedCap)
+      : 0;
+  if (copyCount > 0) {
+    std::memcpy(outPlaced, res.placed, static_cast<size_t>(copyCount) * sizeof(SveltePlacedListItem));
   }
 
   SvelteListLayoutSummary summary{};
@@ -211,16 +218,21 @@
 @implementation SvelteMotionGraphBridge {
   expo::sveltecore::motion::GraphState _graph;
   std::vector<SvelteMotionPropWrite> _scratchWrites;
+  std::vector<expo::sveltecore::motion::FinishEvent> _scratchFinishes;
   float _lastKbHeightPt;
   float _lastKbProgress;
 }
 
 - (int32_t)activeAnimCount {
-  return _graph.activeAnimCount;
+  return _graph.runnableWorkCount();
 }
 
 - (BOOL)hasKeyboardLinks {
   return _graph.keyboardLinkCount > 0 ? YES : NO;
+}
+
+- (BOOL)hasFlipArms {
+  return _graph.flipArmCount > 0 ? YES : NO;
 }
 
 - (void)applyBatchInts:(const int32_t *)ints
@@ -236,9 +248,10 @@
       static_cast<uint32_t>(std::max<int32_t>(0, floatCount)),
       _lastKbHeightPt,
       _lastKbProgress);
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
   if (handler == nil) return;
-  SvelteMotionScrollLink links[32]{};
-  const int32_t linkCnt = std::min<int32_t>(fx.addedScrollCount, 32);
+  SvelteMotionScrollLink links[expo::sveltecore::motion::kMaxScrollLinks]{};
+  const int32_t linkCnt = std::min<int32_t>(fx.addedScrollCount, expo::sveltecore::motion::kMaxScrollLinks);
   for (int32_t i = 0; i < linkCnt; ++i) {
     links[i].scrollTag = fx.addedScrollLinks[i].scrollTag;
     links[i].valueId = fx.addedScrollLinks[i].valueId;
@@ -258,7 +271,9 @@
 }
 
 - (BOOL)stepWithDtSec:(float)dtSec {
-  return _graph.step(dtSec) ? YES : NO;
+  const bool moved = _graph.step(dtSec);
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
+  return moved ? YES : NO;
 }
 
 - (void)evaluateGraph {
@@ -266,32 +281,78 @@
 }
 
 - (BOOL)setValue:(float)value forNodeId:(int32_t)nodeId {
-  return _graph.setValue(nodeId, value) ? YES : NO;
+  return _graph.setValueIfLive(nodeId, value) ? YES : NO;
 }
 
 - (float)valueForNodeId:(int32_t)nodeId {
-  if (!expo::sveltecore::motion::GraphState::validId(nodeId)) return 0.f;
-  return _graph.nodes[nodeId].value;
+  return _graph.readValue(nodeId);
 }
 
 - (void)updateKeyboardHeight:(float)heightPt progress:(float)progress {
   _lastKbHeightPt = heightPt;
   _lastKbProgress = progress;
-  bool any = false;
-  for (int32_t i = 0; i < _graph.keyboardLinkCount; ++i) {
-    const auto &lnk = _graph.keyboardLinks[i];
-    if (lnk.heightId > 0 && _graph.setValue(lnk.heightId, heightPt)) any = true;
-    if (lnk.progressId > 0 && _graph.setValue(lnk.progressId, progress)) any = true;
-  }
-  if (any) _graph.evaluateGraph();
+  (void)_graph.applyKeyboardFrame(heightPt, progress);
 }
 
-- (void)unbindTag:(int32_t)tag {
-  _graph.unbindTag(tag);
+- (void)releaseOwnedByTag:(int32_t)tag {
+  (void)_graph.releaseOwnedByTag(tag);
+}
+
+- (BOOL)setTagVisibility:(int32_t)tag visibility:(int32_t)visibility {
+  const uint8_t vis = static_cast<uint8_t>(std::clamp(visibility, 0, 3));
+  const bool runnable = _graph.setTagVisibility(tag, vis);
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
+  return runnable ? YES : NO;
 }
 
 - (void)clear {
   _graph.clear();
+  expo::sveltecore::ios::directCoreSingleton().publishMotionTelemetry(_graph.telemetry());
+}
+
+- (BOOL)onLayoutChangedForTag:(int32_t)tag
+                         oldL:(float)oldL
+                         oldT:(float)oldT
+                         oldW:(float)oldW
+                         oldH:(float)oldH
+                         newL:(float)newL
+                         newT:(float)newT
+                         newW:(float)newW
+                         newH:(float)newH
+                        curTx:(float)curTx
+                        curTy:(float)curTy
+                        curSx:(float)curSx
+                        curSy:(float)curSy {
+  return _graph.onLayoutChanged(tag, oldL, oldT, oldW, oldH, newL, newT, newW, newH, curTx, curTy, curSx, curSy, 1.0f) ? YES : NO;
+}
+
+- (void)fillWritesForTag:(int32_t)tag {
+  _scratchWrites.clear();
+  _graph.forEachTagWrite(tag, [self, tag](int32_t propCode, bool isColor, float fVal, int32_t colorArgb) {
+    _scratchWrites.push_back({tag, propCode, isColor ? YES : NO, fVal, colorArgb});
+  });
+}
+
+- (BOOL)hasTargetBindingsForTag:(int32_t)tag {
+  return _graph.hasTargetBindings(tag) ? YES : NO;
+}
+
+- (void)collectWritesForTag:(int32_t)tag
+                 usingBlock:(void (^)(const SvelteMotionPropWrite *writes, int32_t count))block {
+  if (block == nil) return;
+  [self fillWritesForTag:tag];
+  if (!_scratchWrites.empty()) {
+    block(_scratchWrites.data(), static_cast<int32_t>(_scratchWrites.size()));
+  }
+}
+
+- (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block {
+  const int32_t n = _graph.collectRestoredTags();
+  if (block == nil || n <= 0) return;
+  std::vector<int32_t> snapshot(_graph.restoredTags, _graph.restoredTags + n);
+  for (int32_t tag : snapshot) {
+    block(tag);
+  }
 }
 
 - (void)drainDirtyTargetsUsingBlock:(void (^)(int32_t tag, const SvelteMotionPropWrite *writes, int32_t count))block {
@@ -302,33 +363,49 @@
   const int32_t nTags = _graph.collectDirtyTags();
   for (int32_t ti = 0; ti < nTags; ++ti) {
     const int32_t tag = _graph.dirtyTags[ti];
-    _scratchWrites.clear();
-    for (int32_t bi = 0; bi < _graph.bindingCount; ++bi) {
-      const auto &b = _graph.bindings[bi];
-      if (!b.active || b.targetTag != tag) continue;
-      SvelteMotionPropWrite w{};
-      w.targetTag = tag;
-      w.propCode = b.propCode;
-      w.isColor = expo::sveltecore::motion::isColorProp(b.propCode) ? YES : NO;
-      if (w.isColor) {
-        w.colorArgb = _graph.evaluateBindingColor(b);
-      } else {
-        w.floatValue = _graph.evaluateBindingFloat(b);
-      }
-      _scratchWrites.push_back(w);
-    }
+    [self fillWritesForTag:tag];
     if (!_scratchWrites.empty()) {
       block(tag, _scratchWrites.data(), static_cast<int32_t>(_scratchWrites.size()));
     }
   }
 }
 
+- (void)drainDirtyTextWritesUsingBlock:(void (^)(int32_t tag, const char *utf8, int32_t length))block {
+  expo::sveltecore::motion::DirtyTextWrite buf[64]{};
+  for (int32_t iter = 0; iter < 8; ++iter) {
+    const int32_t n = _graph.collectDirtyTextWrites(buf, 64);
+    if (n <= 0) break;
+    if (block != nil) {
+      for (int32_t i = 0; i < n; ++i) {
+        block(buf[i].targetTag, buf[i].utf8, static_cast<int32_t>(buf[i].len));
+      }
+    }
+    if (n < 64) break;
+  }
+}
+
+- (void)collectTextWritesForTag:(int32_t)tag
+                     usingBlock:(void (^)(const char *utf8, int32_t length))block {
+  if (block == nil) return;
+  expo::sveltecore::motion::DirtyTextWrite w{};
+  const int32_t n = _graph.collectTagTextWrites(tag, &w, 1);
+  if (n > 0) {
+    block(w.utf8, static_cast<int32_t>(w.len));
+  }
+}
+
 - (void)drainFinishesUsingBlock:(void (^)(SvelteMotionFinish finish))block {
   const int32_t n = _graph.finishCount;
-  _graph.finishCount = 0;
-  if (block == nil) return;
-  for (int32_t i = 0; i < n; ++i) {
-    const auto &e = _graph.finishes[i];
+  if (n <= 0) return;
+  if (block == nil) {
+    _graph.clearFinishes();
+    return;
+  }
+  const int32_t safeN = std::min<int32_t>(n, static_cast<int32_t>(_graph.finishes.size()));
+  _scratchFinishes.assign(_graph.finishes.begin(), _graph.finishes.begin() + safeN);
+  _graph.clearFinishes();
+  for (int32_t i = 0; i < safeN; ++i) {
+    const auto &e = _scratchFinishes[i];
     SvelteMotionFinish f{e.id, e.seq, e.finished ? YES : NO, e.value};
     block(f);
   }

@@ -26,6 +26,8 @@ target_compile_options(svelte_yoga PRIVATE
 set(SVELTE_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../core")
 add_library(svelte_core STATIC
   "${SVELTE_CORE_DIR}/DirectEngineCore.cpp"
+  "${SVELTE_CORE_DIR}/CoreProps.cpp"
+  "${SVELTE_CORE_DIR}/CoreLayout.cpp"
 )
 target_include_directories(svelte_core PUBLIC "${SVELTE_CORE_DIR}" "${YOGA_ROOT}")
 target_compile_options(svelte_core PRIVATE

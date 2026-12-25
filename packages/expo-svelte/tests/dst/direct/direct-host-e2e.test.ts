@@ -20,7 +20,10 @@ import * as readline from 'node:readline';
 
 import { NativeNode } from '../../../src/renderer.ts';
 import { CommandWriter } from '../../../src/direct/command-wire.ts';
-import { encodeStyleDiff } from '../../../src/direct/style-atoms.ts';
+import { CANVAS_MAX_FLOATS, CANVAS_OP_SCRUB_SERIES, createCanvasCommands } from '../../../src/direct/canvas.ts';
+import { createLazyMotionPress, MOTION_CMD_BIND_TEXT_FORMAT, motionBindText } from '../../../src/direct/motion.ts';
+import { encodeStyleDiff, styleUsesCurrentColor } from '../../../src/direct/style-atoms.ts';
+import { floatToBits } from '../../../src/direct/wire-constants.ts';
 import type { DirectCoreTransport } from '../../../src/direct/host-context.ts';
 import {
 	DirectHost,
@@ -1608,5 +1611,601 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			resetMotionJsStateForTest();
 			resetGestureJsStateForTest();
 		}
+	});
+
+	test('prop unset, tri-state accessible, currentColor refresh, motion cancel/unbind-restore/kb-unbind, and gesture mirror parity', () => {
+		// Single-object style={{ prop: undefined }} emits UnsetProp cleanly.
+		const cwStyle = new CommandWriter(128);
+		encodeStyleDiff(
+			cwStyle,
+			200,
+			{ backgroundColor: '#ff0000', opacity: 0.4, visibility: 'hidden', borderRadius: 12 },
+			{ backgroundColor: undefined, opacity: undefined, visibility: undefined, borderRadius: undefined },
+			null,
+			null,
+			null,
+		);
+		const styleSnap = cwStyle.snapshot();
+		const styleOps = Array.from(styleSnap.cmds.subarray(0, styleSnap.cmdCount));
+		const unsetIds = new Set<number>();
+		for (let i = 0; i + 2 < styleOps.length; i++) {
+			if (styleOps[i] === CmdOp.UnsetProp && styleOps[i + 1] === 200) unsetIds.add(styleOps[i + 2]!);
+		}
+		expect(unsetIds.has(StylePropId.BackgroundColor)).toBe(true);
+		expect(unsetIds.has(StylePropId.Opacity)).toBe(true);
+		expect(unsetIds.has(StylePropId.BorderRadiusEdge)).toBe(true);
+
+		// Prop-encoder clear-to-default + tri-state accessible (true=1 -> false=2 -> unset) + currentColor refresh on Kind.View.
+		const batches: number[][] = [];
+		const transport: DirectCoreTransport = {
+			submitBatch(batch) {
+				batches.push(Array.from(batch.cmds.subarray(0, batch.cmdCount)));
+				return { status: CoreStatus.Ok, opCount: batch.cmdCount };
+			},
+			getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+			getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+			drainEvents: () => [],
+		};
+		const host = new DirectHost(createHostContext({ transport }));
+		const root = el('native-view', { nativeHtml: true, style: { color: '#112233' } });
+		const card = el('native-view', {
+			testID: 'card-1',
+			accessible: true,
+			accessibilityLabel: 'Card',
+			accessibilityHint: 'Opens card',
+			style: { borderColor: 'currentColor', borderWidth: 1 },
+		});
+		const themeCard = el('native-view', {
+			style: { borderColor: 'currentColor', borderWidth: 1 },
+		});
+		const inp = el('native-input', {
+			selection: { start: 1, end: 3 },
+			autoCorrect: false,
+			showSoftInputOnFocus: false,
+		});
+		const outer = el('native-view', {});
+		appendChild(root, card);
+		appendChild(root, inp);
+		appendChild(outer, root);
+		appendChild(outer, themeCard);
+		host.startSurface(61, outer, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		const cardTag = host.tagOf(card)!;
+		const themeCardTag = host.tagOf(themeCard)!;
+		const inpTag = host.tagOf(inp)!;
+
+		// Flip accessible: true -> false (must emit SetProp Accessible=2), and clear testID/hint/label/selection/autoCorrect/showSoftInputOnFocus.
+		batches.length = 0;
+		card.setProp('accessible', false);
+		card.setProp('testID', undefined);
+		card.setProp('accessibilityLabel', undefined);
+		card.setProp('accessibilityHint', undefined);
+		inp.setProp('selection', undefined);
+		inp.setProp('autoCorrect', undefined);
+		inp.setProp('showSoftInputOnFocus', undefined);
+		host.onInvalidate(card, 'props');
+		host.onInvalidate(inp, 'props');
+		host.flushSurface(61);
+		const updateOps = batches[0] ?? [];
+		let sawAccessibleFalse = false;
+		let sawUnsetTestId = false;
+		let sawUnsetHint = false;
+		let sawClearedSelection = false;
+		let sawClearedAutoCorrect = false;
+		let sawClearedSoftInput = false;
+		for (let i = 0; i + 3 < updateOps.length; i++) {
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === cardTag && updateOps[i + 2] === StylePropId.Accessible && updateOps[i + 3] === 2) {
+				sawAccessibleFalse = true;
+			}
+			if (updateOps[i] === CmdOp.UnsetProp && updateOps[i + 1] === cardTag && updateOps[i + 2] === StylePropId.TestId) sawUnsetTestId = true;
+			if (updateOps[i] === CmdOp.UnsetProp && updateOps[i + 1] === cardTag && updateOps[i + 2] === StylePropId.A11yHint) sawUnsetHint = true;
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === inpTag && updateOps[i + 2] === StylePropId.InputSelection && updateOps[i + 3] === 0) sawClearedSelection = true;
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === inpTag && updateOps[i + 2] === StylePropId.InputKeyboard && updateOps[i + 5] === 0) sawClearedAutoCorrect = true;
+			if (updateOps[i] === CmdOp.SetProp && updateOps[i + 1] === inpTag && updateOps[i + 2] === StylePropId.InputAutofill && updateOps[i + 5] === 0) sawClearedSoftInput = true;
+		}
+		expect(sawAccessibleFalse).toBe(true);
+		expect(sawUnsetTestId).toBe(true);
+		expect(sawUnsetHint).toBe(true);
+		expect(sawClearedSelection).toBe(true);
+		expect(sawClearedAutoCorrect).toBe(true);
+		expect(sawClearedSoftInput).toBe(true);
+
+		// Flip HTML ancestor color -> Kind.View child using `currentColor` re-emits BorderColorEdge with new color.
+		batches.length = 0;
+		root.setProp('style', { color: '#445566' });
+		host.onInvalidate(root, 'props');
+		host.flushSurface(61);
+		const htmlColorOps = batches[0] ?? [];
+		let sawRefreshedBorderColor = false;
+		for (let i = 0; i + 4 < htmlColorOps.length; i++) {
+			if (htmlColorOps[i] === CmdOp.SetProp && htmlColorOps[i + 1] === cardTag && htmlColorOps[i + 2] === StylePropId.BorderColorEdge) {
+				sawRefreshedBorderColor = true;
+			}
+		}
+		expect(sawRefreshedBorderColor).toBe(true);
+
+		// Flip global colorScheme light -> dark -> Kind.View using `currentColor` refreshes too.
+		batches.length = 0;
+		host.setColorScheme('dark');
+		host.flushSurface(61);
+		const schemeOps = batches[0] ?? [];
+		let sawThemeRefreshedBorderColor = false;
+		for (let i = 0; i + 4 < schemeOps.length; i++) {
+			if (schemeOps[i] === CmdOp.SetProp && schemeOps[i + 1] === themeCardTag && schemeOps[i + 2] === StylePropId.BorderColorEdge) {
+				sawThemeRefreshedBorderColor = true;
+			}
+		}
+		expect(sawThemeRefreshedBorderColor).toBe(true);
+		host.stopSurface(61);
+
+		// Motion: cancel() preserves mid-flight finish value via cancelledSeq; dispose(true) emits UNBIND_PROP_RESTORE (20);
+		//    motionBindKeyboard cleanup emits UNBIND_KEYBOARD (19); rubber-band & pinch focal mirrors match C++ core.
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		const motionIntBatches: number[][] = [];
+		try {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+				submitBatch: () => ({ status: CoreStatus.Ok, opCount: 0 }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: (ints) => {
+					motionIntBatches.push(Array.from(ints));
+					return true;
+				},
+				gestureBatch: () => true,
+			};
+			const mv = createMotionValue(0);
+			mv.timing(100, { duration: 300 });
+			mv.cancel();
+			// Native reports cancelled mid-flight value 42.5 for seq 1; JS mirror adopts 42.5.
+			dispatchMotionFinishEvent(mv.id, 1, false, 42.5);
+			expect(mv.value).toBe(42.5);
+
+			const bind = motionBind(701, { opacity: mv });
+			const unbindKb = motionBindKeyboard({ height: mv });
+			flushMotion();
+			motionIntBatches.length = 0;
+			bind.dispose(true);
+			unbindKb();
+			flushMotion();
+			const flat = motionIntBatches.flat();
+			expect(flat).toContain(20); // MOTION_CMD_UNBIND_PROP_RESTORE
+			expect(flat).not.toContain(10); // MUST NOT use tag-wide MOTION_CMD_UNBIND_TAG
+			expect(flat).toContain(19); // MOTION_CMD_UNBIND_KEYBOARD
+
+			// Gesture rubber-band mirror matches C++ mapPanDrive (`startVal + linearEnd + (scaled - linearEnd)*factor*0.72`).
+			const rubVal = createMotionValue(10);
+			const panRub = attachPanGesture(702, {
+				driveY: { value: rubVal, mode: 'rubber', scale: 1, min: 0, max: 200, rubberLinearEnd: 40, rubberFactor: 0.28 },
+			});
+			dispatchNativeGestureEvent({ target: 702, gestureId: panRub.gestureId, phase: 1, state: 0, translationX: 0, translationY: 0 });
+			dispatchNativeGestureEvent({ target: 702, gestureId: panRub.gestureId, phase: 3, state: 0, translationX: 0, translationY: 140 });
+			const expectedRub = 10 + 40 * 0.72 + (140 - 40) * 0.28;
+			expect(Math.abs(rubVal.value - expectedRub)).toBeLessThan(1e-4);
+
+			// Pinch focalXValue & focalYValue mirrors update alongside scaleValue.
+			const scVal = createMotionValue(1);
+			const fxVal = createMotionValue(0);
+			const fyVal = createMotionValue(0);
+			const pinch = attachPinchGesture(703, { scaleValue: scVal, focalXValue: fxVal, focalYValue: fyVal, minScale: 1, maxScale: 4 });
+			dispatchNativeGestureEvent({ target: 703, gestureId: pinch.gestureId, phase: 2, state: 0, x: 88, y: 124, scale: 2.25 });
+			expect(scVal.value).toBe(2.25);
+			expect(fxVal.value).toBe(88);
+			expect(fyVal.value).toBe(124);
+
+			panRub.dispose();
+			pinch.dispose();
+			rubVal.dispose();
+			scVal.dispose();
+			fxVal.dispose();
+			fyVal.dispose();
+			mv.dispose();
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
+
+	test('setSurfaceConfig (fontScale / Dynamic Type & RTL) always commits on flush even with zero dirty JS nodes', () => {
+		const batches: number[][] = [];
+		let flushQueue: Array<() => void> = [];
+		const ctx = createHostContext({
+			scheduler: {
+				scheduleMicrotask: (fn) => {
+					flushQueue.push(fn);
+				},
+				setTimeout: () => 0,
+				clearTimeout: () => {},
+			},
+			transport: {
+				submitBatch: (slice) => {
+					batches.push(Array.from(slice.cmds.subarray(0, slice.cmdCount)));
+					return { status: CoreStatus.Ok };
+				},
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 390, height: 844 }),
+			},
+		});
+		const host = new DirectHost(ctx);
+		const root = new NativeNode('fragment');
+		const row = el('native-view', {});
+		const label = el('native-text', {});
+		const textLeaf = new NativeNode('text');
+		textLeaf.text = 'Hello';
+		appendChild(label, textLeaf);
+		appendChild(row, label);
+		appendChild(root, row);
+		host.startSurface(71, root, { widthDp: 390, heightDp: 844, density: 3, fontScale: 1, rtl: false });
+
+		const drainScheduled = () => {
+			while (flushQueue.length > 0) {
+				const pending = flushQueue;
+				flushQueue = [];
+				for (const fn of pending) fn();
+			}
+		};
+		drainScheduled();
+		batches.length = 0;
+
+		// Dynamic Type / fontScale update with no JS node mutations defers SetSurfaceConfig + Commit into one scheduled batch.
+		host.setSurfaceConfig(71, { fontScale: 1.55 });
+		expect(batches.length).toBe(0);
+		drainScheduled();
+		expect(batches.length).toBe(1);
+		expect(batches[0]![0]).toBe(CmdOp.SetSurfaceConfig);
+		expect(batches[0]).toContain(CmdOp.Commit);
+
+		// Native surfaceConfig RTL change marks nodes dirty + commits; subsequent duplicate setDirection(true) is idempotent.
+		batches.length = 0;
+		host.setSurfaceConfig(71, { rtl: true });
+		host.setDirection(true);
+		drainScheduled();
+		const rtlOps = batches.flat();
+		expect(batches.filter((b) => b[0] === CmdOp.SetSurfaceConfig).length).toBe(1);
+		expect(rtlOps).toContain(CmdOp.Commit);
+		expect(rtlOps).toContain(CmdOp.SetTextFragments);
+
+		host.stopSurface(71);
+	});
+
+	test('motion cancel->set staleness guard, currentColor atom override, rubber clamp parity, transformOrigin, setNativeProps, and Press clickable bit', () => {
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		try {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = {
+				submitBatch: () => ({ status: CoreStatus.Ok, opCount: 0 }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				getLayoutFrame: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: () => true,
+				gestureBatch: () => true,
+			};
+
+			// mv.cancel() followed by mv.set(42) must not be clobbered by stale cancelledSeq finish.
+			const mv = createMotionValue(0);
+			mv.timing(100, { duration: 300 });
+			mv.cancel();
+			mv.set(42);
+			dispatchMotionFinishEvent(mv.id, 1, false, 17.5);
+			expect(mv.value).toBe(42);
+			mv.dispose();
+
+			// currentColor atom override emits resolved non-black color on first commit & matches lowercase currentcolor.
+			expect(styleUsesCurrentColor({ borderColor: 'currentcolor' })).toBe(true);
+			const pool = new DirectStyleAtomPool();
+			const atom = pool.bake({ borderColor: 'currentColor', borderWidth: 1 });
+			const cw = new CommandWriter(64);
+			encodeStyleDiff(cw, 300, null, { borderColor: 'currentColor', borderWidth: 1 }, null, atom.atomId, pool, 0xff112233 | 0, false);
+			const ops = Array.from(cw.snapshot().cmds.subarray(0, cw.snapshot().cmdCount));
+			let sawResolvedColor = false;
+			for (let i = 0; i + 4 < ops.length; i++) {
+				if (ops[i] === CmdOp.SetProp && ops[i + 1] === 300 && ops[i + 2] === StylePropId.BorderColorEdge && ops[i + 4] === (0xff112233 | 0)) {
+					sawResolvedColor = true;
+				}
+			}
+			expect(sawResolvedColor).toBe(true);
+
+			// Gesture rubber-band JS mirror clamps rubberFactor=0 to 0.05 matching C++ GestureArenaCore.
+			const rv = createMotionValue(0);
+			const pan = attachPanGesture(710, {
+				driveY: { value: rv, mode: 'rubber', scale: 1, min: 0, max: 500, rubberLinearEnd: 20, rubberFactor: 0 },
+			});
+			dispatchNativeGestureEvent({ target: 710, gestureId: pan.gestureId, phase: 1, state: 0, translationX: 0, translationY: 0 });
+			dispatchNativeGestureEvent({ target: 710, gestureId: pan.gestureId, phase: 3, state: 0, translationX: 0, translationY: 120 });
+			expect(Math.abs(rv.value - (20 * 0.72 + 100 * 0.05))).toBeLessThan(1e-4);
+			pan.dispose();
+			rv.dispose();
+
+			// CSS transformOrigin vertical-first keywords ("top left", "bottom right", "top") encode X/Y axes accurately.
+			const cwOrigin = new CommandWriter(64);
+			encodeStyleDiff(cwOrigin, 301, null, { transformOrigin: 'bottom right' }, null, null);
+			const originOps = Array.from(cwOrigin.snapshot().cmds.subarray(0, cwOrigin.snapshot().cmdCount));
+			const f32 = (bits: number) => {
+				const buf = new ArrayBuffer(4);
+				new Int32Array(buf)[0] = bits;
+				return new Float32Array(buf)[0]!;
+			};
+			let sawBottomRight = false;
+			for (let i = 0; i + 6 < originOps.length; i++) {
+				if (originOps[i] === CmdOp.SetProp && originOps[i + 1] === 301 && originOps[i + 2] === StylePropId.TransformOrigin) {
+					if (originOps[i + 3] === 2 && f32(originOps[i + 4]!) === 100 && originOps[i + 5] === 2 && f32(originOps[i + 6]!) === 100) {
+						sawBottomRight = true;
+					}
+				}
+			}
+			expect(sawBottomRight).toBe(true);
+
+			// DirectHost handle.setNativeProps normalizes CSS boxShadow & transformOrigin strings for native Commands.kt.
+			const capturedNativeProps: Array<Record<string, unknown>> = [];
+			const npHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: () => ({ status: CoreStatus.Ok }),
+						getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+						setNativeProps: (_tag, props) => {
+							capturedNativeProps.push(props);
+						},
+					},
+				}),
+			);
+			let npHandle: { setNativeProps(props: Record<string, unknown>): void } | null = null;
+			const npRoot = el('native-view', { ref: (h: unknown) => { npHandle = h as typeof npHandle; } });
+			npHost.startSurface(72, npRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			expect(npHandle).not.toBeNull();
+			npHandle!.setNativeProps({ boxShadow: '0 4px 8px rgba(0,0,0,0.3)', transformOrigin: 'top left' });
+			expect(capturedNativeProps.length).toBe(1);
+			expect(Array.isArray(capturedNativeProps[0]!.boxShadow)).toBe(true);
+			expect((capturedNativeProps[0]!.boxShadow as Array<{ offsetY: number; blurRadius: number }>)[0]!.blurRadius).toBe(8);
+			expect(capturedNativeProps[0]!.transformOrigin).toEqual(['0%', '0%', 0]);
+			npHost.stopSurface(72);
+
+			// Capitalized Svelte 5 `Press` / `LongPress` listeners set `ViewFlags.clickable` (bit 4) for VoiceOver/TalkBack.
+			const pressOps: number[] = [];
+			const pressHost = new DirectHost(
+				createHostContext({
+					transport: {
+						submitBatch: (batch) => {
+							for (let i = 0; i < batch.cmdCount; i++) pressOps.push(batch.cmds[i]!);
+							return { status: CoreStatus.Ok };
+						},
+					},
+				}),
+			);
+			const pressChild = el('native-pressable', { accessibilityRole: 'button' });
+			pressChild.listeners = new Map([['Press', new Set([() => {}])]]);
+			const pressRoot = el('native-view', {}, [pressChild]);
+			pressHost.startSurface(73, pressRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+			const pressTag = pressHost.tagOf(pressChild)!;
+			let sawClickable = false;
+			for (let i = 0; i + 3 < pressOps.length; i++) {
+				if (pressOps[i] === CmdOp.SetProp && pressOps[i + 1] === pressTag && pressOps[i + 2] === StylePropId.ViewFlags) {
+					if ((pressOps[i + 3]! & 4) !== 0) sawClickable = true;
+				}
+			}
+			expect(sawClickable).toBe(true);
+			pressHost.stopSurface(73);
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
+
+	test('kind flip inside flattened native-slot dirties native parent children', () => {
+		const kindBatches: number[][] = [];
+		const kindHost = new DirectHost(
+			createHostContext({
+				transport: {
+					submitBatch: (slice) => {
+						kindBatches.push(Array.from(slice.cmds.subarray(0, slice.cmdCount)));
+						return { status: CoreStatus.Ok };
+					},
+				},
+			}),
+		);
+		const textEl = el('native-text', {}, [txt('plain text')]);
+		const slot = el('native-slot', {}, [textEl]);
+		const outer = el('native-view', {}, [slot]);
+		kindHost.startSurface(81, outer, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		const oldTag = kindHost.tagOf(textEl);
+		const outerTag = kindHost.tagOf(outer);
+		expect(oldTag).toBeGreaterThan(0);
+		kindBatches.length = 0;
+		appendChild(textEl, el('native-view', { style: { width: 10, height: 10 } }));
+		kindHost.onInvalidate(textEl, 'children');
+		kindHost.flushSurface(81);
+		const newTag = kindHost.tagOf(textEl);
+		expect(newTag).not.toBe(oldTag);
+		const flatKindOps = kindBatches.flat();
+		let sawOuterUpdatedChildren = false;
+		for (let i = 0; i + 3 < flatKindOps.length; i++) {
+			if (flatKindOps[i] === CmdOp.SetChildren && flatKindOps[i + 1] === outerTag && flatKindOps[i + 3] === newTag) {
+				sawOuterUpdatedChildren = true;
+			}
+		}
+		expect(sawOuterUpdatedChildren).toBe(true);
+		kindHost.stopSurface(81);
+	});
+
+	test('uncontrolled input clamps NaN maxLength and skips InputTextProp re-emit after edits', () => {
+		const inputBatches: number[][] = [];
+		const inputHost = new DirectHost(
+			createHostContext({
+				transport: {
+					submitBatch: (slice) => {
+						inputBatches.push(Array.from(slice.cmds.subarray(0, slice.cmdCount)));
+						return { status: CoreStatus.Ok };
+					},
+				},
+			}),
+		);
+		const inp = el('native-input', { defaultValue: 'abc', maxLength: Number.NaN });
+		const inpRoot = el('native-view', {}, [inp]);
+		inputHost.startSurface(82, inpRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		const inpTag = inputHost.tagOf(inp)!;
+		const mountOps = inputBatches.flat();
+		let encodedMaxLength = 0;
+		for (let i = 0; i + 6 < mountOps.length; i++) {
+			if (mountOps[i] === CmdOp.SetProp && mountOps[i + 1] === inpTag && mountOps[i + 2] === StylePropId.InputBehavior) {
+				encodedMaxLength = mountOps[i + 6];
+			}
+		}
+		expect(encodedMaxLength).toBe(-1);
+		inputHost.dispatchNativeEvent(inpTag, 'change', { text: 'abcdef', eventCount: 4 });
+		inputBatches.length = 0;
+		inp.setProp('style', { opacity: 0.8 });
+		inputHost.onInvalidate(inp, 'props');
+		inputHost.flushSurface(82);
+		const inpOps = inputBatches.flat();
+		let sawInputTextReemit = false;
+		for (let i = 0; i + 2 < inpOps.length; i++) {
+			if (inpOps[i] === CmdOp.SetProp && inpOps[i + 1] === inpTag && inpOps[i + 2] === StylePropId.InputTextProp) {
+				sawInputTextReemit = true;
+			}
+		}
+		expect(sawInputTextReemit).toBe(false);
+		inputHost.stopSurface(82);
+	});
+
+	test('recoverSurfaceAfterFlushFailure releases all slots with zero leak', () => {
+		let failNextSubmit = false;
+		const recoverHost = new DirectHost(
+			createHostContext({
+				transport: {
+					submitBatch: () => ({ status: failNextSubmit ? CoreStatus.InvalidStateTransition : CoreStatus.Ok }),
+				},
+			}),
+		);
+		const recChild = el('native-view', {}, [el('native-text', {}, [txt('hi')])]);
+		const recRoot = el('native-view', {}, [recChild]);
+		recoverHost.startSurface(83, recRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		expect(recoverHost.auditSlotArena().liveRecords).toBeGreaterThanOrEqual(3);
+		failNextSubmit = true;
+		recChild.setProp('style', { opacity: 0.5 });
+		recoverHost.onInvalidate(recChild, 'props');
+		expect(() => recoverHost.flushSurface(83)).toThrow();
+		expect(recoverHost.auditSlotArena().liveRecords).toBe(0);
+		expect(recoverHost.auditSlotArena().nonNullSlots).toBe(0);
+		failNextSubmit = false;
+		recoverHost.flushSurface(83);
+		expect(recoverHost.auditSlotArena().liveRecords).toBeGreaterThanOrEqual(3);
+		recoverHost.stopSurface(83);
+		expect(recoverHost.auditSlotArena().liveRecords).toBe(0);
+	});
+
+	test('styleUsesCurrentColor and encodeStyleDiff unset atom keys nulled by inline overrides', () => {
+		expect(styleUsesCurrentColor({ backgroundColor: 'currentcolor' })).toBe(true);
+		expect(styleUsesCurrentColor({ boxShadow: [{ offsetX: 0, offsetY: 2, color: 'currentColor' }] })).toBe(true);
+		expect(styleUsesCurrentColor({ filter: [{ dropShadow: { offsetX: 0, offsetY: 2, color: 'currentcolor' } }] })).toBe(true);
+		const atomPool = new DirectStyleAtomPool();
+		const baseAtom = atomPool.bake({ backgroundColor: '#112233', opacity: 0.5 });
+
+		const hasBgUnset = (ops: number[]): boolean => {
+			for (let i = 0; i + 2 < ops.length; i++) {
+				if (ops[i] === CmdOp.UnsetProp && ops[i + 1] === 401 && ops[i + 2] === StylePropId.BackgroundColor) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// Inline null transition without re-applying the atom.
+		const cwNull = new CommandWriter(64);
+		encodeStyleDiff(cwNull, 401, { backgroundColor: '#112233', opacity: 0.5 }, { backgroundColor: null, opacity: 0.5 }, baseAtom.atomId, baseAtom.atomId, atomPool);
+		expect(hasBgUnset(Array.from(cwNull.snapshot().cmds.subarray(0, cwNull.snapshot().cmdCount)))).toBe(true);
+
+		// First-time atom application where flattenStyle dropped an inline-nulled key from nextStyle.
+		const cwAtom = new CommandWriter(64);
+		encodeStyleDiff(cwAtom, 401, null, { opacity: 0.5 }, null, baseAtom.atomId, atomPool);
+		expect(hasBgUnset(Array.from(cwAtom.snapshot().cmds.subarray(0, cwAtom.snapshot().cmdCount)))).toBe(true);
+	});
+
+	test('ARIA string booleans and Kind.Progress SpinnerProgress encode exact wire payloads', () => {
+		const propOps: number[] = [];
+		const propHost = new DirectHost(
+			createHostContext({
+				transport: {
+					submitBatch: (slice) => {
+						for (let i = 0; i < slice.cmdCount; i++) propOps.push(slice.cmds[i]);
+						return { status: CoreStatus.Ok };
+					},
+				},
+			}),
+		);
+		const ariaBtn = el('native-view', { 'aria-disabled': 'false', 'aria-selected': 'true' });
+		const prog = el('native-progress', { progress: 0.65 });
+		const propRoot = el('native-view', {}, [ariaBtn, prog]);
+		propHost.startSurface(84, propRoot, { widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: false });
+		const ariaTag = propHost.tagOf(ariaBtn);
+		const progTag = propHost.tagOf(prog);
+		let ariaMask = -1;
+		let spinnerProgressBits: number | null = null;
+		for (let i = 0; i + 3 < propOps.length; i++) {
+			if (propOps[i] === CmdOp.SetProp && propOps[i + 1] === ariaTag && propOps[i + 2] === StylePropId.A11yState) {
+				ariaMask = propOps[i + 3];
+			}
+			if (propOps[i] === CmdOp.SetProp && propOps[i + 1] === progTag && propOps[i + 2] === StylePropId.SpinnerProgress) {
+				spinnerProgressBits = propOps[i + 3];
+			}
+		}
+		expect(ariaMask).toBe(2);
+		expect(spinnerProgressBits).toBe(floatToBits(0.65));
+		propHost.stopSurface(84);
+	});
+
+	test('motion queue retains ops across backend disconnect and encodes Arabic separators', () => {
+		const prev = (globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine;
+		resetMotionJsStateForTest();
+		resetGestureJsStateForTest();
+		try {
+			const capturedMotionInts: number[][] = [];
+			const mockJsiWithMotion: GlobalDirectEngineJsi = {
+				submitBatch: () => ({ status: CoreStatus.Ok }),
+				drainEvents: () => [],
+				getBoundingClientRect: () => ({ x: 0, y: 0, width: 100, height: 40 }),
+				motionBatch: (ints) => {
+					capturedMotionInts.push(Array.from(ints));
+					return true;
+				},
+			};
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = mockJsiWithMotion;
+			const queuedVal = createMotionValue(1234.5);
+			const textBind = motionBindText(777, queuedVal, { grouping: true, groupingChar: '٬', decimalChar: '٫' });
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = undefined;
+			expect(flushMotion()).toBe(false);
+			expect(capturedMotionInts.length).toBe(0);
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = mockJsiWithMotion;
+			expect(flushMotion()).toBe(true);
+			const flatMotion = capturedMotionInts.flat();
+			const bindIdx = flatMotion.indexOf(MOTION_CMD_BIND_TEXT_FORMAT);
+			expect(bindIdx).toBeGreaterThanOrEqual(0);
+			expect(flatMotion[bindIdx + 6]).toBe(0x066c);
+			expect(flatMotion[bindIdx + 7]).toBe(0x066b);
+			const nullLazy = createLazyMotionPress(() => null);
+			nullLazy.pressIn();
+			expect(nullLazy.active).toBe(false);
+			nullLazy.pressOut();
+			nullLazy.dispose();
+			textBind.dispose();
+			queuedVal.dispose();
+		} finally {
+			(globalThis as { __svelteDirectEngine?: GlobalDirectEngineJsi }).__svelteDirectEngine = prev;
+			resetMotionJsStateForTest();
+			resetGestureJsStateForTest();
+		}
+	});
+
+	test('CanvasCommandBuilder downsamples scrubSeries to CANVAS_MAX_FLOATS preserving endpoints', () => {
+		const hugePts: Array<readonly [number, number]> = [];
+		for (let i = 0; i < 6000; i++) hugePts.push([i, i * 2]);
+		const built = createCanvasCommands().scrubSeries(hugePts).build();
+		expect(built.ops[0]).toBe(CANVAS_OP_SCRUB_SERIES);
+		const emittedCount = built.ops[1];
+		expect(emittedCount).toBe((CANVAS_MAX_FLOATS - 2) / 2);
+		expect(built.floats.length).toBe(CANVAS_MAX_FLOATS);
+		expect(built.floats[2]).toBe(0);
+		expect(built.floats[built.floats.length - 2]).toBe(5999);
 	});
 });

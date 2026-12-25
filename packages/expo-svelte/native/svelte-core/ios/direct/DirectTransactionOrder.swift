@@ -1,7 +1,7 @@
 import Foundation
 import QuartzCore
 
-/// Strict causal FIFO queue ordering mounting transactions, commands, viewport holds, motion batches,
+/// Strict causal FIFO queue ordering mounting transactions, commands, motion batches,
 /// and gesture batches on the UIKit main thread (parity with Android `TransactionOrder`).
 ///
 /// Supports `holdMounts()` / `releaseMounts()` atomic bracketing with a 100 ms fail-safe timeout
@@ -10,7 +10,6 @@ public final class DirectTransactionOrder {
   public enum Item {
     case transaction(surfaceId: Int32, ops: [Int32], strings: [String], preparedObjects: [Any])
     case command(tag: Int32, name: String, args: [Any])
-    case viewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32, clear: Bool)
     case motionBatch(ints: [Int32], floats: [Float])
     case gestureBatch(ints: [Int32], floats: [Float])
   }
@@ -18,7 +17,7 @@ public final class DirectTransactionOrder {
   private let lock = NSLock()
   private var queue: [Item] = []
   private var head = 0
-  private var held = false
+  private var holdDepth = 0
   private var drainScheduled = false
   private var holdTimerWorkItem: DispatchWorkItem?
   private let executeItem: (Item) -> Void
@@ -33,7 +32,7 @@ public final class DirectTransactionOrder {
     var shouldSchedule = false
     lock.lock()
     queue.append(item)
-    if !held && !drainScheduled {
+    if holdDepth == 0 && !drainScheduled {
       drainScheduled = true
       shouldSchedule = true
     }
@@ -48,10 +47,10 @@ public final class DirectTransactionOrder {
 
   public func holdMounts() {
     lock.lock()
-    held = true
+    holdDepth += 1
     holdTimerWorkItem?.cancel()
     let work = DispatchWorkItem { [weak self] in
-      self?.releaseMounts()
+      self?.releaseAll()
     }
     holdTimerWorkItem = work
     lock.unlock()
@@ -59,14 +58,24 @@ public final class DirectTransactionOrder {
   }
 
   public func releaseMounts() {
+    releaseHold(all: false)
+  }
+
+  public func releaseAll() {
+    releaseHold(all: true)
+  }
+
+  private func releaseHold(all: Bool) {
     var shouldSchedule = false
     lock.lock()
-    holdTimerWorkItem?.cancel()
-    holdTimerWorkItem = nil
-    held = false
-    if head < queue.count && !drainScheduled {
-      drainScheduled = true
-      shouldSchedule = true
+    holdDepth = all ? 0 : max(0, holdDepth - 1)
+    if holdDepth == 0 {
+      holdTimerWorkItem?.cancel()
+      holdTimerWorkItem = nil
+      if head < queue.count && !drainScheduled {
+        drainScheduled = true
+        shouldSchedule = true
+      }
     }
     lock.unlock()
 
@@ -88,7 +97,7 @@ public final class DirectTransactionOrder {
     lock.lock()
     holdTimerWorkItem?.cancel()
     holdTimerWorkItem = nil
-    held = false
+    holdDepth = 0
     lock.unlock()
     drainOnMain(respectBudget: false)
   }
@@ -97,7 +106,7 @@ public final class DirectTransactionOrder {
     lock.lock()
     holdTimerWorkItem?.cancel()
     holdTimerWorkItem = nil
-    held = false
+    holdDepth = 0
     drainScheduled = false
     queue.removeAll(keepingCapacity: false)
     head = 0
@@ -105,7 +114,7 @@ public final class DirectTransactionOrder {
   }
 
   private func drainOnMain(respectBudget: Bool) {
-    // Adversarial #9: ProMotion 120 Hz budget cap (4 ms) so unheld bursts never starve touch/scroll frames;
+    // ProMotion 120 Hz budget cap (4 ms) so unheld bursts do not starve touch/scroll frames;
     // atomic `releaseMounts` drains all bracketed items in a single main-thread message.
     let deadline = respectBudget ? (CACurrentMediaTime() + 0.004) : Double.greatestFiniteMagnitude
     var executed = 0
@@ -115,7 +124,7 @@ public final class DirectTransactionOrder {
       var reschedule = false
 
       lock.lock()
-      if held || head >= queue.count {
+      if holdDepth > 0 || head >= queue.count {
         if head >= queue.count {
           queue.removeAll(keepingCapacity: true)
           head = 0

@@ -7,14 +7,16 @@
 // Fixes prior Android (128) vs iOS (512) capacity drift by unifying `kMaxGestures = 512`.
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 
 namespace expo::sveltecore::gesture {
 
 constexpr int32_t kMaxGestures = 512;
-static_assert((kMaxGestures & (kMaxGestures - 1)) == 0, "kMaxGestures must be power of two");
+static_assert(kMaxGestures > 0 && kMaxGestures <= 4096, "kMaxGestures within bounded arena");
 
 // Recognizer types
 constexpr int32_t kTypePan = 1;
@@ -160,26 +162,34 @@ inline float mapPanDrive(
     float maxVal,
     float rubberLinearEndDp,
     float rubberFactor) noexcept {
+  const float safeStart = std::isfinite(startValue) ? startValue : 0.f;
+  const float safeDelta = std::isfinite(deltaDp) ? deltaDp : 0.f;
+  const float safeScale = std::isfinite(scale) ? scale : 1.f;
   float raw = 0.f;
   if (mode == kDriveAddStart) {
-    raw = startValue + deltaDp * scale;
+    raw = safeStart + safeDelta * safeScale;
   } else if (mode == kDriveRubber) {
-    const float scaled = deltaDp * scale;
+    const float scaled = safeDelta * safeScale;
     if (scaled <= 0.f) {
-      raw = startValue;
+      raw = safeStart;
     } else {
-      const float lin = std::max(1.f, rubberLinearEndDp);
-      const float rf = rubberFactor < 0.05f ? 0.05f : (rubberFactor > 1.f ? 1.f : rubberFactor);
+      const float lin = std::isfinite(rubberLinearEndDp) ? std::max(1.f, rubberLinearEndDp) : 44.f;
+      const float rfRaw = std::isfinite(rubberFactor) ? rubberFactor : 0.28f;
+      const float rf = rfRaw < 0.05f ? 0.05f : (rfRaw > 1.f ? 1.f : rfRaw);
       const float mapped = scaled <= lin ? (scaled * 0.72f) : (lin * 0.72f + (scaled - lin) * rf);
-      raw = startValue + mapped;
+      raw = safeStart + mapped;
     }
   } else {
-    raw = deltaDp * scale;
+    raw = safeDelta * safeScale;
   }
   const float lo = std::isfinite(minVal) ? minVal : -std::numeric_limits<float>::infinity();
   const float hi = std::isfinite(maxVal) ? maxVal : std::numeric_limits<float>::infinity();
   const float mn = std::min(lo, hi);
   const float mx = std::max(lo, hi);
+  if (!std::isfinite(raw)) {
+    const float fallback = safeStart < mn ? mn : (safeStart > mx ? mx : safeStart);
+    return std::isfinite(fallback) ? fallback : 0.f;
+  }
   return raw < mn ? mn : (raw > mx ? mx : raw);
 }
 
@@ -222,12 +232,16 @@ inline float clampPinchScale(
     float spanRatio,
     float minScale,
     float maxScale) noexcept {
-  const float lo = std::min(minScale, maxScale);
-  const float hi = std::max(minScale, maxScale);
+  const float safeMin = std::isfinite(minScale) ? minScale : 1.f;
+  const float safeMax = std::isfinite(maxScale) ? maxScale : 4.f;
+  const float lo = std::min(safeMin, safeMax);
+  const float hi = std::max(safeMin, safeMax);
+  const float safeStart = std::isfinite(startScale) ? startScale : lo;
   if (!std::isfinite(spanRatio) || spanRatio <= 0.f) {
-    return startScale < lo ? lo : (startScale > hi ? hi : startScale);
+    return safeStart < lo ? lo : (safeStart > hi ? hi : safeStart);
   }
-  const float s = startScale * spanRatio;
+  const float s = safeStart * spanRatio;
+  if (!std::isfinite(s)) return s > 0.f ? hi : lo;
   return s < lo ? lo : (s > hi ? hi : s);
 }
 
@@ -279,6 +293,8 @@ class SpecStore {
     for (int32_t i = 0; i < specCount; ++i) specs[i].reset();
     specCount = 0;
   }
+
+  int32_t liveGestureCount() const noexcept { return specCount; }
 
   /** Decodes `__svelteDirectEngine.gestureBatch(ints, floats)` identically on Android & iOS. */
   bool applyBatch(const int32_t *ints, uint32_t iLen, const float *floats, uint32_t fLen) noexcept {
@@ -380,12 +396,36 @@ class SpecStore {
   uint64_t stateDigest64() const noexcept {
     uint64_t h = 0xcbf29ce484222325ULL;
     auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
+    auto fbits = [](float f) noexcept -> uint32_t {
+      uint32_t b = 0u;
+      const float norm = (f == 0.f) ? 0.f : f;
+      std::memcpy(&b, &norm, 4);
+      return b;
+    };
+    assert(specCount >= 0 && specCount <= kMaxGestures);
     mix(static_cast<uint64_t>(specCount));
     for (int32_t i = 0; i < specCount; ++i) {
-      if (!specs[i].active) continue;
-      mix((static_cast<uint64_t>(static_cast<uint32_t>(specs[i].gestureId)) << 32) |
-          static_cast<uint32_t>(specs[i].tag));
-      mix(static_cast<uint64_t>((specs[i].type << 16) | (specs[i].flags & 0xFFFF)));
+      const GestureSpec &s = specs[i];
+      if (!s.active) continue;
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.gestureId)) << 32) | static_cast<uint32_t>(s.tag));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.type)) << 32) | static_cast<uint32_t>(s.flags));
+      mix((static_cast<uint64_t>(fbits(s.activeXMinDp)) << 32) | fbits(s.activeXMaxDp));
+      mix((static_cast<uint64_t>(fbits(s.activeYMinDp)) << 32) | fbits(s.activeYMaxDp));
+      mix((static_cast<uint64_t>(fbits(s.failXMinDp)) << 32) | fbits(s.failXMaxDp));
+      mix((static_cast<uint64_t>(fbits(s.failYMinDp)) << 32) | fbits(s.failYMaxDp));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.maxPointers)) << 32) | fbits(s.minDistDp));
+      mix((static_cast<uint64_t>(fbits(s.edgeZoneDp)) << 32) | fbits(s.rubberLinearEndDp));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.driveTxId)) << 32) | static_cast<uint32_t>(s.driveTyId));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.driveTxMode)) << 32) | static_cast<uint32_t>(s.driveTyMode));
+      mix((static_cast<uint64_t>(fbits(s.txScale)) << 32) | fbits(s.tyScale));
+      mix((static_cast<uint64_t>(fbits(s.txMin)) << 32) | fbits(s.txMax));
+      mix((static_cast<uint64_t>(fbits(s.tyMin)) << 32) | fbits(s.tyMax));
+      mix((static_cast<uint64_t>(fbits(s.rubberFactor)) << 32) | fbits(s.armThreshold));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.armMotionId)) << 32) | fbits(s.disarmThreshold));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.numberOfTaps)) << 32) | static_cast<uint32_t>(s.durationMs));
+      mix((static_cast<uint64_t>(fbits(s.maxDistDp)) << 32) | static_cast<uint32_t>(s.pinchScaleId));
+      mix((static_cast<uint64_t>(static_cast<uint32_t>(s.pinchFocalXId)) << 32) | static_cast<uint32_t>(s.pinchFocalYId));
+      mix((static_cast<uint64_t>(fbits(s.pinchMinScale)) << 32) | fbits(s.pinchMaxScale));
     }
     return h;
   }

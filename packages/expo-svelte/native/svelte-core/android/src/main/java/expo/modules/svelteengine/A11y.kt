@@ -88,6 +88,19 @@ object A11y {
     val desc = st.description
     if (view.contentDescription != desc) view.contentDescription = desc
 
+    // Install or remove the accessibility delegate BEFORE updating `importantForAccessibility`,
+    // because AndroidX `ViewCompat.setAccessibilityDelegate` automatically upgrades `AUTO` (0) to `YES` (1).
+    st.testID = p.testID
+    st.role = p.role
+    val need = p.testID != null || p.role != null || !a.isEmpty
+    if (need && !st.a11yDelegate) {
+      st.a11yDelegate = true
+      ViewCompat.setAccessibilityDelegate(view, EngineDelegate(st))
+    } else if (!need && st.a11yDelegate) {
+      st.a11yDelegate = false
+      ViewCompat.setAccessibilityDelegate(view, null)
+    }
+
     val accessible = p.accessible == 1
     // `accessible` only adds focusability; inputs, switches and buttons keep their own (never force it off).
     if (accessible && !view.isFocusable) view.isFocusable = true
@@ -129,17 +142,6 @@ object A11y {
         held.copyFrom(a)
         st.expandedLocal = 0
       }
-    }
-
-    st.testID = p.testID
-    st.role = p.role
-    val need = p.testID != null || p.role != null || !a.isEmpty
-    if (need && !st.a11yDelegate) {
-      st.a11yDelegate = true
-      ViewCompat.setAccessibilityDelegate(view, EngineDelegate(st))
-    } else if (!need && st.a11yDelegate) {
-      st.a11yDelegate = false
-      ViewCompat.setAccessibilityDelegate(view, null)
     }
   }
 

@@ -2,13 +2,9 @@ import QuartzCore
 import UIKit
 
 /// Direct Engine scroll view (`Kind::kScroll`), named `SvelteEngineScrollView` for QA parity.
-///
-/// Hard Invariants (Adversarial #2 / Mutant #11):
-/// - `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly).
-/// - Depth-counted `suppressScrollDelegateDepth` (NEVER a boolean!), preventing nested
-///   contentSize / prepend adjustments from firing re-entrant `scrollViewDidScroll`.
-/// - ViewportHold clamps via `bounds.origin` (NEVER `setContentOffset(_, animated: false)`, which
-///   cancels UIKit fling deceleration!).
+/// `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly), and
+/// `suppressScrollDelegateDepth` is depth-counted so nested contentSize/prepend adjustments
+/// do not fire re-entrant `scrollViewDidScroll`.
 @objc(SvelteEngineScrollView)
 public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegate {
   public let directState: DirectNodeState
@@ -23,13 +19,6 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   private var snapOffsets: [CGFloat]? = nil
   private var suppressScrollDelegateDepth = 0
   private var appliedInitialOffset = false
-
-  // ViewportHold state (clamped via `bounds.origin` to preserve fling momentum!)
-  private var holdActive = false
-  private var holdMinPt: CGFloat = -1
-  private var holdMaxPt: CGFloat = -1
-  private var holdGeneration: Int32 = 0
-  private var holdDeadlineSec: CFTimeInterval = 0
 
   public init(tag: Int32, kind: DirectKind = .scroll) {
     self.directState = DirectNodeState(tag: tag, kind: kind)
@@ -86,6 +75,37 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     updateContentSizeFromChildren()
   }
 
+  public func prepareForDirectPoolReuse() {
+    onScrollDidChange = nil
+    // Remove only Direct node children so UIKit's private scroll indicator subviews remain intact.
+    for child in subviews where child is DirectNodeView { child.removeFromSuperview() }
+    horizontal = false
+    scrollThrottleMs = 0
+    lastScrollEmitMs = 0
+    snapInterval = 0
+    snapAlignment = 0
+    disableIntervalMomentum = false
+    snapOffsets = nil
+    appliedInitialOffset = false
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    clipsToBounds = true
+    isScrollEnabled = true
+    isPagingEnabled = false
+    showsHorizontalScrollIndicator = false
+    showsVerticalScrollIndicator = true
+    bounces = true
+    keyboardDismissMode = .none
+    decelerationRate = .normal
+    contentInsetAdjustmentBehavior = .never
+    delaysContentTouches = false
+    delegate = self
+    withSuppressedScrollDelegate {
+      contentInset = .zero
+      contentSize = .zero
+      bounds.origin = .zero
+    }
+  }
+
   public func updateContentSizeFromChildren() {
     var maxX: CGFloat = bounds.width
     var maxY: CGFloat = bounds.height
@@ -102,24 +122,6 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
         contentSize = next
       }
     }
-  }
-
-  // MARK: - ViewportHold (bounds.origin clamp preserving fling momentum)
-
-  public func setViewportHold(minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32) {
-    if generation < holdGeneration { return }
-    holdGeneration = generation
-    holdMinPt = CGFloat(minPt)
-    holdMaxPt = CGFloat(maxPt)
-    holdActive = (holdMinPt >= 0 || holdMaxPt >= 0)
-    let timeoutSec = max(0.016, min(0.5, Double(timeoutMs) / 1000.0))
-    holdDeadlineSec = CACurrentMediaTime() + timeoutSec
-  }
-
-  public func clearViewportHold() {
-    holdActive = false
-    holdMinPt = -1
-    holdMaxPt = -1
   }
 
   // MARK: - Imperative Commands
@@ -148,27 +150,6 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard suppressScrollDelegateDepth == 0 else { return }
 
-    // Apply bounded ViewportHold via `bounds.origin` (never cancels active deceleration!).
-    if holdActive {
-      if CACurrentMediaTime() >= holdDeadlineSec {
-        clearViewportHold()
-      } else {
-        var o = bounds.origin
-        if horizontal {
-          if holdMinPt >= 0 && o.x < holdMinPt { o.x = holdMinPt }
-          if holdMaxPt >= 0 && o.x > holdMaxPt { o.x = holdMaxPt }
-        } else {
-          if holdMinPt >= 0 && o.y < holdMinPt { o.y = holdMinPt }
-          if holdMaxPt >= 0 && o.y > holdMaxPt { o.y = holdMaxPt }
-        }
-        if o != bounds.origin {
-          withSuppressedScrollDelegate {
-            bounds.origin = o
-          }
-        }
-      }
-    }
-
     let ox = bounds.origin.x
     let oy = bounds.origin.y
     // Leaf-locked L0 update for `getBoundingClientRect` accuracy on every scroll frame.
@@ -180,7 +161,8 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
       return
     }
     lastScrollEmitMs = nowMs
-    emitScrollEvent(kind: 0, velocity: panGestureRecognizer.velocity(in: self))
+    let vPtPerS = panGestureRecognizer.velocity(in: self)
+    emitScrollEvent(kind: 0, velocity: CGPoint(x: vPtPerS.x / 1000.0, y: vPtPerS.y / 1000.0))
   }
 
   public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -221,11 +203,18 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   }
 
   public func scrollViewWillBeginDecelerating(_ scrollView: UIScrollView) {
-    emitScrollEvent(kind: 3, velocity: panGestureRecognizer.velocity(in: self))
+    let vPtPerS = panGestureRecognizer.velocity(in: self)
+    emitScrollEvent(kind: 3, velocity: CGPoint(x: vPtPerS.x / 1000.0, y: vPtPerS.y / 1000.0))
   }
 
   public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
     emitScrollEvent(kind: 4, velocity: .zero)
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
   }
 
   internal func emitScrollEvent(kind: Int32, velocity: CGPoint) {
@@ -395,7 +384,7 @@ public final class DirectListView: DirectScrollView {
       placedScratch.withUnsafeMutableBufferPointer { pPtr in
         anchor.layout(
           withViewport: viewport,
-          mountedItems: mPtr.baseAddress ?? UnsafePointer<SvelteMountedListItem>(bitPattern: 1)!,
+          mountedItems: mPtr.baseAddress,
           mountedCount: Int32(mountedScratch.count),
           scrollDelta: scrollDelta,
           velocityPtPerS: velocity,
@@ -420,7 +409,7 @@ public final class DirectListView: DirectScrollView {
       }
     }
 
-    // Place each mounted row strictly via `bounds.size + center` (Mutant #12) and sync live offsets to C++ core.
+    // Place each mounted row via `bounds.size + center` and sync live offsets to C++ core.
     offsetTagsScratch.removeAll(keepingCapacity: true)
     offsetXScratch.removeAll(keepingCapacity: true)
     offsetYScratch.removeAll(keepingCapacity: true)
@@ -527,12 +516,9 @@ public final class DirectListView: DirectScrollView {
   }
 }
 
-/// Native UI-thread SwipeRow (`Kind::kSwipeRow`) powered by C++20 `SwipeRowCore` (`SvelteSwipeRowBridge`).
-///
-/// Features:
-/// - Coordinates fail-before-active with `UINavigationController.interactivePopGestureRecognizer` (Adversarial #3).
-/// - Runs spring settle on ProMotion `.common` (`NSRunLoopCommonModes`) `CADisplayLink` (Mutant #15).
-/// - Triggers `UIImpactFeedbackGenerator` haptics on arm/disarm and emits zero-JSON `SwipeEvent`.
+/// Native UI-thread SwipeRow (`Kind::kSwipeRow`) backed by C++20 `SwipeRowCore` (`SvelteSwipeRowBridge`).
+/// Coordinates fail-before-active with `UINavigationController.interactivePopGestureRecognizer`,
+/// runs spring settle on `.common` `CADisplayLink`, and triggers haptics on arm/disarm.
 public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecognizerDelegate {
   public let directState: DirectNodeState
 
@@ -595,7 +581,9 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     pullDisarmPt = v.swipePullDisarmPt
     reduceMotion = v.swipeReduceMotion
     panRecognizer.isEnabled = enabled
-    if v.swipeResetKey != resetKey {
+    if !enabled && (latchedSide != 0 || offsetPt != 0) {
+      snapClosed(animated: false)
+    } else if v.swipeResetKey != resetKey {
       resetKey = v.swipeResetKey
       snapClosed(animated: false)
     } else {
@@ -608,11 +596,28 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     applyVisuals()
   }
 
-  public func directDidUpdateLayout() {
-    applyVisuals()
+  public override func willRemoveSubview(_ subview: UIView) {
+    super.willRemoveSubview(subview)
+    if let node = subview as? DirectNodeView {
+      let st = node.directState
+      if st.swipeOverridesTransform || st.swipeOverridesAlpha {
+        st.swipeOverridesTransform = false
+        st.swipeOverrideTransform = .identity
+        st.swipeOverridesAlpha = false
+        let effOpacity = st.hasMotion(DirectMotionBit.opacity) ? st.motionOpacity : st.opacity
+        subview.alpha = CGFloat(max(0, min(1, effOpacity)))
+        DirectStyleApplier.applyEffectiveTransform(to: node)
+      }
+    }
   }
 
-  public func refreshSwipeChildVisuals() {
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
+  }
+
+  public func directDidUpdateLayout() {
     applyVisuals()
   }
 
@@ -660,16 +665,9 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
 
   public func gestureRecognizer(
     _ gestureRecognizer: UIGestureRecognizer,
-    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-  ) -> Bool {
-    false
-  }
-
-  public func gestureRecognizer(
-    _ gestureRecognizer: UIGestureRecognizer,
     shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
   ) -> Bool {
-    // Adversarial #3: yield edge interactive-pop to UINavigationController in LTR & RTL!
+    // Yield edge interactive-pop to UINavigationController in LTR and RTL.
     if let nav = nearestNavController(), otherGestureRecognizer === nav.interactivePopGestureRecognizer {
       return true
     }
@@ -759,7 +757,7 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     if #available(iOS 15.0, *) {
       link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     }
-    // Hard Invariant (Mutant #15): ALWAYS attach to `.common` (`NSRunLoopCommonModes`)!
+    // Attach to `.common` (`NSRunLoopCommonModes`) so spring settle continues during scroll tracking.
     link.add(to: .main, forMode: .common)
     lastTickSec = CACurrentMediaTime()
     displayLink = link
@@ -787,7 +785,7 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
     }
   }
 
-  private func applyVisuals() {
+  public func applyVisuals() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -797,12 +795,28 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
       let st = node.directState
       switch st.swipeRole {
       case 0: // content
-        let t = offsetPt == 0 ? .identity : CGAffineTransform(translationX: CGFloat(offsetPt), y: 0)
-        st.swipeOverridesTransform = true
-        st.swipeOverrideTransform = t
-        st.hasNonIdentityTransform = !t.isIdentity
-        sub.transform = t
+        if st.swipeOverridesAlpha {
+          st.swipeOverridesAlpha = false
+          let effOpacity = st.hasMotion(DirectMotionBit.opacity) ? st.motionOpacity : st.opacity
+          sub.alpha = CGFloat(max(0, min(1, effOpacity)))
+        }
+        if offsetPt != 0 {
+          let t = CGAffineTransform(translationX: CGFloat(offsetPt), y: 0)
+          st.swipeOverridesTransform = true
+          st.swipeOverrideTransform = t
+          st.hasNonIdentityTransform = true
+          sub.transform = t
+        } else if st.swipeOverridesTransform {
+          st.swipeOverridesTransform = false
+          st.swipeOverrideTransform = .identity
+          DirectStyleApplier.applyEffectiveTransform(to: node)
+        }
       case 1: // leftTray
+        if st.swipeOverridesTransform {
+          st.swipeOverridesTransform = false
+          st.swipeOverrideTransform = .identity
+          DirectStyleApplier.applyEffectiveTransform(to: node)
+        }
         let a: CGFloat = (mode == 0 && offsetPt > 0.5)
           ? CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(offsetPt, trayWidth: leftWidthPt))
           : 0
@@ -810,6 +824,11 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
         st.swipeOverrideAlpha = a
         sub.alpha = a
       case 2: // rightTray
+        if st.swipeOverridesTransform {
+          st.swipeOverridesTransform = false
+          st.swipeOverrideTransform = .identity
+          DirectStyleApplier.applyEffectiveTransform(to: node)
+        }
         let a: CGFloat = (mode == 0 && offsetPt < -0.5)
           ? CGFloat(SvelteSwipeRowBridge.trayAlphaAbsOffset(-offsetPt, trayWidth: rightWidthPt))
           : 0
@@ -834,6 +853,11 @@ public final class DirectSwipeRowView: UIView, DirectNodeView, UIGestureRecogniz
           sub.alpha = a
           sub.transform = t
         } else {
+          if st.swipeOverridesTransform {
+            st.swipeOverridesTransform = false
+            st.swipeOverrideTransform = .identity
+            DirectStyleApplier.applyEffectiveTransform(to: node)
+          }
           st.swipeOverridesAlpha = true
           st.swipeOverrideAlpha = 0
           sub.alpha = 0

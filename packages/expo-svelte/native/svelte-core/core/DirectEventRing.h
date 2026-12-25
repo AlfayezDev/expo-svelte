@@ -6,7 +6,8 @@
 //   1. At most ONE wake notification is in flight toward JS at any time (`wakeArmed_`), across ALL
 //      event kinds combined (touch, scroll, input, switch, image, modal, a11y, nav, surfaceConfig).
 //   2. Strict FIFO causal ordering across all events. Coalescable events (`isCoalescableEventKind`)
-//      overwrite in place only when no lifecycle barrier for the same `tag` sits after them.
+//      overwrite in place only when no lifecycle barrier sits after them (scroll/gesture barriers
+//      match `tag`; touch barriers block `TouchMove` across all tags for multi-touch ordering).
 //   3. Zero heap allocations on the UI thread for numeric/touch/scroll/focus/click/modal/switch/config
 //      events; string payloads live in a pre-reserved bounded pool cleared on drain.
 //   4. Bounded capacity (`kMaxQueuedDirectEvents = 256`, power of 2): overflow evicts the oldest
@@ -28,6 +29,8 @@ static_assert(kMaxQueuedDirectEvents > 0u && (kMaxQueuedDirectEvents & (kMaxQueu
 constexpr uint32_t kDirectEventRingMask = kMaxQueuedDirectEvents - 1u;
 constexpr uint32_t kMaxDirectTouchPoints = 16u;
 constexpr uint32_t kMaxDirectEventStrings = 256u;
+static_assert(kMaxDirectEventStrings >= kMaxQueuedDirectEvents,
+              "kMaxDirectEventStrings must cover at least one string per queued event");
 
 enum class DirectEventKind : uint8_t {
   Scroll = 0,
@@ -172,6 +175,10 @@ class DirectEventRing {
       for (uint32_t rev = 0u; rev < count_; ++rev) {
         const uint32_t idx = (head_ + count_ - 1u - rev) & kDirectEventRingMask;
         DirectEventRecord &cur = ring_[idx];
+        // Multi-touch TouchStart/TouchEnd/TouchCancel on any tag blocks coalescing TouchMove across it.
+        if (dstMutant_ != 2u && ev.kind == DirectEventKind::TouchMove && isTouchLifecycleBarrier(cur.kind)) {
+          break;
+        }
         if (cur.tag != ev.tag) continue;
         if (cur.kind == ev.kind && (ev.kind != DirectEventKind::GestureUpdate || cur.i0 == ev.i0)) {
           if (strPayload != nullptr) {
@@ -196,7 +203,6 @@ class DirectEventRing {
         // Respect causal ordering barriers (mutant #2 bypasses barriers so VOPR catches illegal reorder).
         if (dstMutant_ != 2u) {
           if (ev.kind == DirectEventKind::Scroll && isScrollLifecycleBarrier(cur.kind)) break;
-          if (ev.kind == DirectEventKind::TouchMove && isTouchLifecycleBarrier(cur.kind)) break;
           if (ev.kind == DirectEventKind::GestureUpdate && isGestureLifecycleBarrier(cur.kind)) break;
         }
       }
@@ -298,12 +304,25 @@ class DirectEventRing {
     return out;
   }
 
+  void compactStrings() {
+    std::vector<std::string> compacted;
+    compacted.reserve(std::min<size_t>(strings_.size(), kMaxDirectEventStrings));
+    for (uint32_t i = 0u; i < count_; ++i) {
+      DirectEventRecord &e = ring_[(head_ + i) & kDirectEventRingMask];
+      if (e.strIndex >= 0 && static_cast<uint32_t>(e.strIndex) < strings_.size()) {
+        const int32_t nextIdx = static_cast<int32_t>(compacted.size());
+        compacted.push_back(std::move(strings_[static_cast<uint32_t>(e.strIndex)]));
+        e.strIndex = nextIdx;
+      }
+    }
+    strings_.swap(compacted);
+  }
+
   int32_t appendString(const std::string &s) {
     if (strings_.size() >= kMaxDirectEventStrings) {
-      // Fail closed without clobbering an earlier queued event's string payload.
-      ++droppedCount_;
-      return -1;
+      compactStrings();
     }
+    assert(strings_.size() < kMaxDirectEventStrings);
     strings_.push_back(s);
     return static_cast<int32_t>(strings_.size() - 1u);
   }

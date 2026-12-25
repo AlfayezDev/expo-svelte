@@ -4,6 +4,17 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+### Added
+
+- **O(dirty) commits, `RelayoutBoundary`, and `display: none` lazy culling.** Paint-only prop updates and fixed-box text edits skip Yoga layout, and subtrees hidden with `display: none` stay uncreated on native until shown.
+- **`motionBindText`, `createLazyMotionPress`, and larger `MotionGraph` pools.** `MotionGraph` grows on demand to 2,048 nodes and 4,096 bindings. `motionBindText` formats numbers and Eastern Arabic-Indic digits (including `٬` and `٫` separators) into native text on the UI thread without JS commits. `createLazyMotionPress` holds zero native nodes while idle.
+- **`<native-canvas>`, `<native-plugin>`, and engine telemetry.** Added `createCanvasCommands()` (with `scrubSeries` and `canvasScrubX` chart scrubbing), `packPluginProps()` for `DirectViewRegistry` views, `inspectEngineTelemetry()`, `enablePerfTripwires()`, and `pnpm check:wire` (`scripts/gen-wire.ts`) to keep wire constants identical across TS, C++20, Kotlin, and Swift.
+
+### Fixed
+
+- **Motion-formatted text stays intact across Dark Mode and Dynamic Type commits (iOS and Android).** `DirectTextView` and `EngineText` rebuild active `motionBindText` overlays with the updated font and colour instead of falling back to the initial static label.
+- **iOS tab bar icons, header bar centering, circular corners, and opaque modal occlusion.** Wired URI and snippet tab icons into `UITabBarItem` on a single flush per commit with visual-key bitmap caching and item diffing, recovering `tabs-8` to 60.0 FPS (0.00% dropped frames). Centered custom header and toolbar views inside `DirectBarContainerView`, switched circular views to `.circular` `cornerCurve`, and moved opaque `DirectModalView` to `.overFullScreen` with ref-counted root occlusion so Appearance and Dynamic Type still reach the root while covered animations pause.
+- **Core, rules, native, and host edge cases.** Fixed cross-commit prepared-text handle reuse, nested `RelayoutBoundary` origin drift, modal culling under `display: none` ancestors, `ListAnchorCore` clamped `consumedDelta` and `estimatedPrefix` scaling, `SwipeRowCore` closing-flick latch guard, multi-hop diamond occlusion reachability, UTF-8 prefix truncation at exact codepoint boundaries, fail-closed cycle DFS stack bounds, out-of-order `ScrollThreshold` evaluation, `DirectEventRing` multi-touch barrier ordering, uncontrolled `TextInput` `defaultValue` echoes, flush-failure slot reclamation, and inline-null unsets over applied style atoms.
 ### Changed
 
 - **Native builds and the development server run on [`@alfayez-dev/vite-native`](https://github.com/AlfayezDev/vite-native).** The bundler that was part of this package is a package of its own, which React Native apps without Svelte use as well. Commands, options and output files are the same.

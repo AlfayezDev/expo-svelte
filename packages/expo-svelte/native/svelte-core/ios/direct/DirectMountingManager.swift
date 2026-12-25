@@ -1,62 +1,11 @@
 import Foundation
 import UIKit
 
-/// Pluggable sink protocol implemented by `DirectMountingManager`.
-/// Keeps `SvelteDirectModule` decoupled from UIKit view details during bootstrap and teardown.
-public protocol SvelteDirectMountingSink: AnyObject {
-  func onTransaction(
-    surfaceId: Int32,
-    ops: [Int32],
-    strings: [String],
-    preparedObjects: [Any]
-  )
-  func drainReclaimedDirectSlots() -> [NSNumber]
-  func submitMotionBatch(ints: [Int32], floats: [Float])
-  func submitGestureBatch(ints: [Int32], floats: [Float])
-  func holdMounts()
-  func releaseMounts()
-  func dispatchCommand(tag: Int32, name: String, args: [Any])
-  func setViewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32)
-  func clearViewportHold(scrollTag: Int32)
-  func measure(tag: Int32) -> [String: Double]?
-  func invalidate()
-}
-
-/// Process-global registry allowing `DirectMountingManager` (and XCTest harnesses) to attach
-/// a mounting sink to `SvelteDirectModule`.
-public final class SvelteDirectSinkRegistry {
-  public static let shared = SvelteDirectSinkRegistry()
-
-  private let lock = NSLock()
-  private weak var sink: SvelteDirectMountingSink?
-
-  private init() {}
-
-  public func register(_ newSink: SvelteDirectMountingSink?) {
-    lock.lock()
-    sink = newSink
-    lock.unlock()
-  }
-
-  public func current() -> SvelteDirectMountingSink? {
-    lock.lock()
-    let value = sink
-    lock.unlock()
-    return value
-  }
-}
-
 /// Main-thread UIKit mounting engine for the Direct Svelte Engine on iOS (parity with Android `MountingManager.kt`).
-///
-/// Law 3 & Law 5 invariants:
-/// - O(1) generational slot table (`directViews`, `directTags`) matching `NodeArena`.
-/// - Explicit `EXITING` pinning for dismissing modals/screens (`heldDirectSlots`) before returning
-///   reclaimed slot indices to `DirectEngineCore` (`drainReclaimedDirectSlots`).
-/// - Strict `bounds.size + center` layout (NEVER `.frame` under transform).
-/// - Strict `directChildContainer` subview routing (`DirectBlurView` -> `effectView.contentView`,
-///   dual shadow+clip `DirectView` -> `clipContainer`).
-/// - Law 4: Pure UIKit + CoreText + C++20 core (zero legacy RN host view/surface dependencies).
-public final class DirectMountingManager: SvelteDirectMountingSink {
+/// Uses an O(1) generational slot table, pins dismissing modals/screens before returning reclaimed
+/// slots to `DirectEngineCore`, applies layout via `bounds.size + center` (never `.frame` under
+/// transform), and routes subviews through `directChildContainer`.
+public final class DirectMountingManager {
   public static let shared = DirectMountingManager()
 
   public let rootView = DirectRootView(frame: .zero)
@@ -73,7 +22,18 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
   // Thread-safe reclaimed slot queue drained on JS thread by `DirectEngineJsi.mm`.
   private let reclaimLock = NSLock()
   private var reclaimedSlots: [Int32] = []
-  private var heldSlots: [Int32: DirectNodeView] = [:]
+  private var heldViews: [DirectNodeView] = []
+
+  // Bounded per-Kind UIKit view recycle pool (`View=64, Text=64, Image=32, Scroll=8`, parity with Android `ViewPool`).
+  private var viewPool: [DirectView] = []
+  private var textPool: [DirectTextView] = []
+  private var imagePool: [DirectImageView] = []
+  private var scrollPool: [DirectScrollView] = []
+  private static let kMaxViewPool = 64
+  private static let kMaxTextPool = 64
+  private static let kMaxImagePool = 32
+  private static let kMaxScrollPool = 8
+  private var memWarningObserver: NSObjectProtocol?
 
   // Reusable per-op prop decoder scratch (0 allocations on steady-state batches)
   private let scratch = DirectPropSet()
@@ -86,6 +46,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
 
   public var onFirstCommit: ((Int32) -> Void)?
   private var hasCommittedOnce = false
+  private var opaqueModalCount = 0
 
   public init() {
     self.motionHost = DirectMotionHost { [weak self] tag in
@@ -94,10 +55,37 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     self.gestureHost = DirectGestureHost(motion: motionHost) { [weak self] tag in
       self?.view(forTag: tag)
     }
+    self.gestureHost.onGestureActivated = { [weak self] in
+      self?.rootView.cancelActiveObservedTouches()
+    }
     self.rootView.gestureHost = self.gestureHost
     self.transactionOrder = DirectTransactionOrder { [weak self] item in
       self?.execute(item)
     }
+    self.memWarningObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didReceiveMemoryWarningNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.clearViewPools()
+    }
+  }
+
+  deinit {
+    if let obs = memWarningObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+  }
+
+  public func clearViewPools() {
+    viewPool.removeAll(keepingCapacity: false)
+    textPool.removeAll(keepingCapacity: false)
+    imagePool.removeAll(keepingCapacity: false)
+    scrollPool.removeAll(keepingCapacity: false)
+  }
+
+  private var totalPooledViews: Int {
+    viewPool.count + textPool.count + imagePool.count + scrollPool.count
   }
 
   public func attach(to container: UIView, surfaceId: Int32 = 1) {
@@ -138,12 +126,13 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     reclaimLock.unlock()
     return [
       "liveViews": directCount,
-      "heldExiting": heldSlots.count,
+      "pooledViews": totalPooledViews,
+      "heldExiting": heldViews.count,
       "pendingReclaim": pendingReclaim,
     ]
   }
 
-  // MARK: - SvelteDirectMountingSink
+  // MARK: - Bridge Entry Points
 
   public func onTransaction(surfaceId: Int32, ops: [Int32], strings: [String], preparedObjects: [Any]) {
     transactionOrder.enqueue(.transaction(
@@ -182,17 +171,6 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     transactionOrder.enqueue(.command(tag: tag, name: name, args: args))
   }
 
-  public func setViewportHold(scrollTag: Int32, minPt: Float, maxPt: Float, generation: Int32, timeoutMs: Int32) {
-    transactionOrder.enqueue(.viewportHold(
-      scrollTag: scrollTag, minPt: minPt, maxPt: maxPt,
-      generation: generation, timeoutMs: timeoutMs, clear: false))
-  }
-
-  public func clearViewportHold(scrollTag: Int32) {
-    transactionOrder.enqueue(.viewportHold(
-      scrollTag: scrollTag, minPt: -1, maxPt: -1, generation: 0, timeoutMs: 0, clear: true))
-  }
-
   public func measure(tag: Int32) -> [String: Double]? {
     let perform: () -> [String: Double]? = { [weak self] in
       guard let self else { return nil }
@@ -222,6 +200,9 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       self.gestureHost.clear()
       for idx in 0..<self.directViews.count {
         if let v = self.directViews[idx] {
+          if let pluginHost = v as? DirectPluginHostView {
+            pluginHost.onDestroy()
+          }
           v.directWillUnmount()
           v.removeFromSuperview()
           self.directViews[idx] = nil
@@ -229,29 +210,20 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         }
       }
       self.directCount = 0
-      self.heldSlots.removeAll()
+      self.heldViews.removeAll()
       self.dirtyStacks.removeAll()
       self.dirtyTabs.removeAll()
       self.dirtyLists.removeAll()
       self.dirtyScrolls.removeAll()
+      self.clearViewPools()
       self.hasCommittedOnce = false
+      self.opaqueModalCount = 0
       self.reclaimLock.lock()
       self.reclaimedSlots.removeAll()
       self.reclaimLock.unlock()
     }
     if Thread.isMainThread { cleanup() }
     else { DispatchQueue.main.async(execute: cleanup) }
-  }
-
-  /// Synchronously executes a transaction on the main thread (used directly by XCTest / Simulator host checks).
-  public func applyTransactionSynchronouslyOnMain(
-    surfaceId: Int32,
-    ops: [Int32],
-    strings: [String],
-    preparedObjects: [Any]
-  ) {
-    precondition(Thread.isMainThread, "applyTransactionSynchronouslyOnMain must run on main thread")
-    applyTransaction(surfaceId: surfaceId, ops: ops, strings: strings, preparedObjects: preparedObjects)
   }
 
   // MARK: - Causal Queue Execution (Main Thread)
@@ -262,11 +234,6 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       applyTransaction(surfaceId: surfaceId, ops: ops, strings: strings, preparedObjects: preparedObjects)
     case let .command(tag, name, args):
       executeCommand(tag: tag, name: name, args: args)
-    case let .viewportHold(scrollTag, minPt, maxPt, generation, timeoutMs, clear):
-      if let sv = view(forTag: scrollTag) as? DirectScrollView {
-        if clear { sv.clearViewportHold() }
-        else { sv.setViewportHold(minPt: minPt, maxPt: maxPt, generation: generation, timeoutMs: timeoutMs) }
-      }
     case let .motionBatch(ints, floats):
       motionHost.applyBatch(ints: ints, floats: floats)
     case let .gestureBatch(ints, floats):
@@ -307,6 +274,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         let created = makeView(tag: tag, kind: kind)
         putView(tag: tag, view: created)
         applyAllProps(to: created, kind: kind, props: scratch)
+        motionHost.onViewCreated(tag: tag)
 
       case .delete:
         guard i < n else { return }
@@ -361,9 +329,17 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         let displayNone = ops[i + 9] != 0
         i += 10
         if let v = view(forTag: tag) {
+          let st = v.directState
+          let oldX = st.x, oldY = st.y, oldW = st.width, oldH = st.height
           DirectStyleApplier.applyLayout(
             to: v, x: x, y: y, width: w, height: h,
             padL: pL, padT: pT, padR: pR, padB: pB, displayNone: displayNone)
+          if motionHost.hasFlipArms {
+            motionHost.onLayoutChanged(
+              tag: tag, view: v,
+              oldX: oldX, oldY: oldY, oldW: oldW, oldH: oldH,
+              newX: x, newY: y, newW: w, newH: h)
+          }
           if let list = v.superview as? DirectListView {
             markDirtyList(list)
           } else if let sv = v.superview as? DirectScrollView {
@@ -372,6 +348,19 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
           if let list = v as? DirectListView {
             markDirtyList(list)
           }
+          markEnclosingTabIconDirtyIfNeeded(v)
+        }
+
+      case .setVisibility:
+        guard i + 2 <= n else { return }
+        let tag = ops[i]
+        let visRaw = ops[i + 1]
+        i += 2
+        let vis = DirectVisibility(rawValue: visRaw) ?? .visible
+        if let v = view(forTag: tag) {
+          propagateSubtreeVisibility(rootView: v, visibility: vis)
+        } else {
+          motionHost.setTagVisibility(tag: tag, visibility: visRaw)
         }
 
       case .end:
@@ -403,17 +392,39 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     }
   }
 
-  // MARK: - View Factory (All 21 Kinds)
+  // MARK: - View Factory
 
   private func makeView(tag: Int32, kind: DirectKind) -> DirectNodeView {
     switch kind {
-    case .view, .skip, .foreign: return DirectView(tag: tag, kind: kind)
-    case .text: return DirectTextView(tag: tag)
-    case .scroll: return DirectScrollView(tag: tag)
+    case .view:
+      if let reused = viewPool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .view)
+        return reused
+      }
+      return DirectView(tag: tag, kind: .view)
+    case .skip, .foreign:
+      return DirectView(tag: tag, kind: kind)
+    case .text:
+      if let reused = textPool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .text)
+        return reused
+      }
+      return DirectTextView(tag: tag)
+    case .scroll:
+      if let reused = scrollPool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .scroll)
+        return reused
+      }
+      return DirectScrollView(tag: tag)
     case .input: return DirectInputView(tag: tag)
     case .switchControl: return DirectSwitchView(tag: tag)
     case .progress: return DirectSpinnerView(tag: tag)
-    case .image: return DirectImageView(tag: tag)
+    case .image:
+      if let reused = imagePool.popLast() {
+        reused.directState.resetForPoolReuse(tag: tag, kind: .image)
+        return reused
+      }
+      return DirectImageView(tag: tag)
     case .modal: return DirectModalView(tag: tag)
     case .stack: return DirectStackView(tag: tag)
     case .screen: return DirectScreenView(tag: tag)
@@ -427,6 +438,47 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     case .list: return DirectListView(tag: tag)
     case .swipeRow: return DirectSwipeRowView(tag: tag)
     case .blur: return DirectBlurView(tag: tag)
+    case .directPlugin: return DirectPluginHostView(tag: tag, kind: .directPlugin)
+    case .canvas: return DirectCanvasView(tag: tag, kind: .canvas)
+    }
+  }
+
+  /// Marks the root surface occluded/visible when an opaque `DirectModalView` presents or dismisses
+  /// so covered `MotionGraph` animations auto-pause (matching Android `EngineRoot.syncModalOcclusion`).
+  public func setRootOccludedByModal(_ occluded: Bool) {
+    let prev = opaqueModalCount > 0
+    if occluded {
+      opaqueModalCount += 1
+    } else if opaqueModalCount > 0 {
+      opaqueModalCount -= 1
+    }
+    let now = opaqueModalCount > 0
+    if now == prev { return }
+    let vis: DirectVisibility = now ? .occluded : .visible
+    for sub in rootView.subviews {
+      if let node = sub as? DirectNodeView {
+        propagateSubtreeVisibility(rootView: node, visibility: vis)
+      }
+    }
+  }
+
+  private func propagateSubtreeVisibility(rootView: DirectNodeView, visibility: DirectVisibility) {
+    let visRaw = visibility.rawValue
+    var stack: [UIView] = [rootView]
+    while let cur = stack.popLast() {
+      if let node = cur as? DirectNodeView {
+        node.directState.visibility = visibility
+        let tag = node.directState.tag
+        if tag > 0 && (cur === rootView || motionHost.hasTargetBindings(tag: tag)) {
+          motionHost.setTagVisibility(tag: tag, visibility: visRaw)
+        }
+        if let pluginHost = node as? DirectPluginHostView {
+          pluginHost.notifyVisibility(visibility)
+        }
+      }
+      for sub in cur.subviews {
+        stack.append(sub)
+      }
     }
   }
 
@@ -435,7 +487,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     switch kind {
     case .text:
       if props.textSeen, let tv = view as? DirectTextView {
-        tv.applyText(from: props)
+        tv.applyText(from: props, hasContent: true)
       }
     case .input:
       if let iv = view as? DirectInputView {
@@ -456,19 +508,43 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       view.directState.listItemIndex = props.views.listItemIndex
       view.directState.listItemKey = props.views.listItemKey
       if let list = view.superview as? DirectListView { markDirtyList(list) }
+    } else if view.directState.hasListItem {
+      view.directState.hasListItem = false
+      view.directState.listRole = 0
+      view.directState.listItemIndex = -1
+      view.directState.listItemKey = nil
+      if let list = view.superview as? DirectListView { markDirtyList(list) }
     }
     if props.views.hasSwipeRole {
       let prevRole = view.directState.swipeRole
       view.directState.swipeRole = props.views.swipeRole
       if prevRole != props.views.swipeRole, let swipe = view.superview as? DirectSwipeRowView {
-        swipe.refreshSwipeChildVisuals()
+        swipe.applyVisuals()
+      }
+    } else if view.directState.swipeRole != 0 {
+      view.directState.swipeRole = 0
+      if view.directState.swipeOverridesAlpha || view.directState.swipeOverridesTransform {
+        view.directState.swipeOverridesAlpha = false
+        view.directState.swipeOverridesTransform = false
+        view.directState.swipeOverrideTransform = .identity
+        let effOpacity = view.directState.hasMotion(DirectMotionBit.opacity)
+          ? view.directState.motionOpacity
+          : view.directState.opacity
+        view.alpha = CGFloat(max(0, min(1, effOpacity)))
+        DirectStyleApplier.applyEffectiveTransform(to: view)
+      }
+      if let swipe = view.superview as? DirectSwipeRowView {
+        swipe.applyVisuals()
       }
     }
 
     switch kind {
     case .text:
       if props.textSeen, let tv = view as? DirectTextView {
-        tv.applyText(from: props)
+        // `OP_UPDATE_PROPS` sends paragraph config without fragments (`prepared == nil && fragments.isEmpty`);
+        // preserve existing attributed content unless this op carries actual text content.
+        let hasContent = props.prepared != nil || !props.fragments.isEmpty
+        tv.applyText(from: props, hasContent: hasContent)
       }
     case .scroll:
       if props.scrollTouched, let sv = view as? DirectScrollView {
@@ -502,6 +578,19 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
     case .blur:
       if props.views.blurSeen, let blur = view as? DirectBlurView {
         blur.applyBlurProps(from: props)
+      }
+    case .directPlugin:
+      if props.views.pluginSeen, let host = view as? DirectPluginHostView {
+        host.applyPluginProps(
+          typeId: props.views.pluginType,
+          ints: props.views.pluginInts,
+          floats: props.views.pluginFloats,
+          strings: props.views.pluginStrings
+        )
+      }
+    case .canvas:
+      if props.views.canvasSeen, let canvas = view as? DirectCanvasView {
+        canvas.applyCommands(ops: props.views.canvasOps, floats: props.views.canvasFloats)
       }
     case .modal:
       if props.views.modalSeen, let modal = view as? DirectModalView {
@@ -540,6 +629,21 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       }
     default:
       break
+    }
+    markEnclosingTabIconDirtyIfNeeded(view)
+  }
+
+  private func markEnclosingTabIconDirtyIfNeeded(_ view: UIView) {
+    if view.window != nil { return }
+    var cur: UIView? = view
+    for _ in 0..<5 {
+      guard let node = cur else { break }
+      if let iconView = node as? DirectTabIconView {
+        iconView.tab?.snippetIconDirty = true
+        if let tabs = iconView.tab?.tabs { markDirtyTabs(tabs) }
+        return
+      }
+      cur = node.superview
     }
   }
 
@@ -584,12 +688,21 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
       markDirtyTabs(tabs)
       return
     }
+    if let tab = parent as? DirectTabView, let iconView = child as? DirectTabIconView {
+      tab.registerIconView(iconView)
+      if let tabs = tab.tabs { markDirtyTabs(tabs) }
+      return
+    }
     if let toolbar = parent as? SvelteToolbarDirectView, let item = child as? SvelteToolbarDirectItemView {
       toolbar.addItem(item, at: index)
       return
     }
+    if let toolbar = parent as? SvelteToolbarDirectView, let slot = child as? DirectHeaderSlotView {
+      toolbar.setCenterSlot(slot)
+      return
+    }
 
-    // Standard UIView hierarchy routed through `directChildContainer` (Mutant #14 & #18 safe!)
+    // Standard UIView hierarchy routed through `directChildContainer`.
     let container = parent.directChildContainer
     if child.superview !== container {
       child.removeFromSuperview()
@@ -599,6 +712,7 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
 
     if let list = parent as? DirectListView { markDirtyList(list) }
     else if let sv = parent as? DirectScrollView { markDirtyScroll(sv) }
+    markEnclosingTabIconDirtyIfNeeded(parent)
   }
 
   private func removeChild(parentTag: Int32, childTag: Int32) {
@@ -627,12 +741,22 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
         markDirtyTabs(tabs)
         return
       }
+      if let tab = parent as? DirectTabView, let iconView = child as? DirectTabIconView {
+        tab.unregisterIconView(iconView)
+        if let tabs = tab.tabs { markDirtyTabs(tabs) }
+        return
+      }
       if let toolbar = parent as? SvelteToolbarDirectView, let item = child as? SvelteToolbarDirectItemView {
         toolbar.removeItem(item)
         return
       }
+      if let toolbar = parent as? SvelteToolbarDirectView, let slot = child as? DirectHeaderSlotView {
+        if slot.toolbar === toolbar { toolbar.setCenterSlot(nil) }
+        return
+      }
       if let list = parent as? DirectListView { markDirtyList(list) }
       else if let sv = parent as? DirectScrollView { markDirtyScroll(sv) }
+      markEnclosingTabIconDirtyIfNeeded(parent)
     }
 
     child.removeFromSuperview()
@@ -651,25 +775,69 @@ public final class DirectMountingManager: SvelteDirectMountingSink {
 
     let slot = Int32(DirectHandle.slotOf(tag))
     v.directState.exiting = true
-    // Hard Invariant (Mutant #16): hide EXITING view immediately from VoiceOver!
+    // Hide exiting view immediately from VoiceOver.
     v.accessibilityElementsHidden = true
+    if let sv = v as? DirectScrollView { dirtyScrolls.removeAll { $0 === sv } }
+    if let lv = v as? DirectListView { dirtyLists.removeAll { $0 === lv } }
+    if let sk = v as? DirectStackView { dirtyStacks.removeAll { $0 === sk } }
+    if let tb = v as? DirectTabsView { dirtyTabs.removeAll { $0 === tb } }
 
-    // Hard Invariant (Mutant #13): pin presenting/dismissing modal in `heldSlots` until UIKit dismiss completes!
+    // Pin presenting/dismissing modal via inline `exitingSlot` until UIKit dismiss completes.
     if let modal = v as? DirectModalView, modal.needsExitPinning {
-      heldSlots[slot] = modal
+      modal.directState.exitingSlot = slot
+      heldViews.append(modal)
       modal.beginDeleteDismissal { [weak self] in
         guard let self else { return }
-        self.heldSlots.removeValue(forKey: slot)
+        if let idx = self.heldViews.firstIndex(where: { $0 === modal }) {
+          self.heldViews.remove(at: idx)
+        }
+        let heldSlot = modal.directState.exitingSlot
+        modal.directState.exitingSlot = -1
         modal.removeFromSuperview()
-        self.enqueueReclaim(slot: slot)
+        if heldSlot >= 0 {
+          self.enqueueReclaim(slot: heldSlot)
+        }
       }
       return
     }
 
+    if let pluginHost = v as? DirectPluginHostView {
+      pluginHost.onDestroy()
+    }
     v.directWillUnmount()
     v.removeFromSuperview()
-    if DirectHandle.isDirectTag(tag) {
-      enqueueReclaim(slot: slot)
+    tryPoolView(v)
+    enqueueReclaim(slot: slot)
+  }
+
+  private func tryPoolView(_ v: DirectNodeView) {
+    let kind = v.directState.kind
+    switch kind {
+    case .view:
+      guard let dv = v as? DirectView, viewPool.count < Self.kMaxViewPool else { return }
+      dv.prepareForDirectPoolReuse()
+      dv.directState.resetForPoolReuse(tag: 0, kind: .view)
+      viewPool.append(dv)
+    case .text:
+      guard let tv = v as? DirectTextView, textPool.count < Self.kMaxTextPool else { return }
+      tv.prepareForDirectPoolReuse()
+      tv.directState.resetForPoolReuse(tag: 0, kind: .text)
+      textPool.append(tv)
+    case .image:
+      guard let iv = v as? DirectImageView, imagePool.count < Self.kMaxImagePool else { return }
+      iv.prepareForDirectPoolReuse()
+      iv.directState.resetForPoolReuse(tag: 0, kind: .image)
+      imagePool.append(iv)
+    case .scroll:
+      guard type(of: v) == DirectScrollView.self,
+            let sv = v as? DirectScrollView,
+            !sv.isDragging && !sv.isDecelerating,
+            scrollPool.count < Self.kMaxScrollPool else { return }
+      sv.prepareForDirectPoolReuse()
+      sv.directState.resetForPoolReuse(tag: 0, kind: .scroll)
+      scrollPool.append(sv)
+    default:
+      break
     }
   }
 

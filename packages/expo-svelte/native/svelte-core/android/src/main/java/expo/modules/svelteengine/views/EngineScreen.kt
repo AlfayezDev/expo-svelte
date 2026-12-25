@@ -18,6 +18,7 @@ import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.NavProps
 import expo.modules.svelteengine.SystemBarsRules
 import expo.modules.svelteengine.TransitionRules
+import expo.modules.svelteengine.core.DirectHandle
 import java.lang.ref.WeakReference
 import kotlin.math.max
 
@@ -105,6 +106,10 @@ open class EngineScreen(context: Context) : EngineView(context) {
       alpha = 1f
     }
     applyA11y()
+    engineRoot()?.notifySubtreeVisibility(
+      this,
+      if (hidden) DirectHandle.VIS_OCCLUDED else DirectHandle.VIS_VISIBLE,
+    )
   }
 
   private var layerHolds = 0

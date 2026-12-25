@@ -1,8 +1,7 @@
 /**
  * Canonical Direct Svelte Engine wire, handle, state-machine, and capacity constants.
  * Mirrors `native/svelte-core/core/WireConstants.h` and `DirectEngineCore.h` bit-for-bit.
- *
- * ZERO imports from `src/fabric/`, `src/fabric-bridge/`, `react`, or `react-reconciler`.
+ * Verified against `scripts/wire-schema.ts` via `node scripts/gen-wire.ts --check`.
  */
 export declare const Kind: {
     readonly Skip: 0;
@@ -27,6 +26,8 @@ export declare const Kind: {
     readonly List: 20;
     readonly SwipeRow: 21;
     readonly Blur: 22;
+    readonly DirectPlugin: 23;
+    readonly Canvas: 24;
 };
 export type KindValue = (typeof Kind)[keyof typeof Kind];
 export declare const CmdOp: {
@@ -44,7 +45,15 @@ export declare const CmdOp: {
     readonly SetModalSize: 12;
     readonly ReclaimSlots: 13;
     readonly Commit: 14;
+    readonly SetVisibility: 15;
 };
+export declare const VisibilityState: {
+    readonly Visible: 0;
+    readonly Offscreen: 1;
+    readonly Occluded: 2;
+    readonly Background: 3;
+};
+export type VisibilityStateValue = (typeof VisibilityState)[keyof typeof VisibilityState];
 export declare const StylePropId: {
     readonly BackgroundColor: 1;
     readonly Opacity: 2;
@@ -113,6 +122,8 @@ export declare const StylePropId: {
     readonly SwipeConfig: 89;
     readonly SwipeRole: 90;
     readonly BlurConfig: 91;
+    readonly PluginProps: 92;
+    readonly CanvasCommands: 93;
     readonly ModalProps: 100;
     readonly Width: 1000;
     readonly Height: 1001;
@@ -190,4 +201,5 @@ export declare const MAX_ATOMS_IN_POOL = 65536;
 export declare const MAX_TEXT_FRAGMENTS_PER_NODE = 4096;
 export declare function packDirectTag(slot: number, fullGen: number): number;
 export declare function isDirectTag(tag: number): boolean;
+export declare function slotOf(tag: number): number;
 export declare function floatToBits(v: number): number;

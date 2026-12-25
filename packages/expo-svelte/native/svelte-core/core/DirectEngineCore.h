@@ -7,18 +7,21 @@
 #include "CoreStyleWire.h"
 #include "NavBinaryWire.h"
 #include "NodeArena.h"
+#include "SlabPool.h"
 #include "StyleAtomPool.h"
 #include "TextMeasurer.h"
 #include "WireConstants.h"
+#include "rules/GestureArenaCore.h"
+#include "rules/MotionGraphCore.h"
 
 #include <yoga/Yoga.h>
 
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace expo::sveltecore {
@@ -97,6 +100,8 @@ enum StylePropId : int32_t {
   kPropSwipeConfig = 89,          // mode, enabled, leftW, rightW, arm, hyst, pullDir, linEnd, maxPull, pullArm, pullDisarm, reduceMotion, resetKeyStrIdx
   kPropSwipeRole = 90,            // role (0=content, 1=leftTray, 2=rightTray, 3=pullBadge)
   kPropBlurConfig = 91,           // intensityFloat (0..100), tintStrIdx
+  kPropPluginProps = 92,          // typeStrIdx, intCount, int32[], floatCount, floatBits[], strCount, strIdx[]
+  kPropCanvasCommands = 93,       // intCount, opInt32[], floatCount, floatBits[]
   kPropModalProps = 100,          // anim, transparent, statusBarTrans, navBarTrans, hwAccel, visible
 
   // Yoga layout props (1000..1050)
@@ -157,6 +162,33 @@ struct AnimatedLayoutOp {
   float val = 0.f;
 };
 
+// Per-commit and cumulative observability counters (`DirectEngineCore::lastCommitTelemetry()`).
+// Timing fields (`*Us`) are excluded from `stateDigest64()` so deterministic simulation remains bit-exact.
+struct CommitTelemetry {
+  uint64_t commitSeq = 0;
+  uint64_t totalCommits = 0;
+  uint32_t liveSlots = 0;
+  uint32_t visitedSlots = 0;
+  uint32_t dirtySlots = 0;
+  uint32_t layoutRootsRun = 0;
+  uint32_t layoutBoundariesHit = 0;
+  uint32_t textMeasures = 0;
+  uint32_t paintOnlyTextUpdates = 0;
+  uint32_t lazyCulledSlots = 0;
+  uint32_t emittedOps = 0;
+  uint32_t decodeUs = 0;
+  uint32_t yogaUs = 0;
+  uint32_t diffUs = 0;
+  uint32_t totalCommitUs = 0;
+  uint32_t maxCommitUs = 0;
+  uint32_t maxYogaUs = 0;
+  uint64_t totalVisitedSlots = 0;
+  uint64_t totalLayoutRootsRun = 0;
+  uint64_t totalTextMeasures = 0;
+  uint64_t totalPaintOnlyTextUpdates = 0;
+};
+static_assert(std::is_trivially_copyable_v<CommitTelemetry>, "CommitTelemetry must be POD / trivially copyable");
+
 // Platform-neutral outbound transaction matching `MountingManager.onTransaction(surfaceId, ops, strings, objects)`.
 struct OutBatch {
   int32_t surfaceId = 0;
@@ -205,6 +237,25 @@ struct ScrollState {
   float decelerationRate = 0.998f;
   int32_t keyboardDismissMode = 0;
   int32_t overScrollMode = 0;
+
+  void resetForReuse() noexcept {
+    horizontal = false;
+    showsIndicator = true;
+    scrollEnabled = true;
+    eventThrottle = 0.f;
+    contentOffsetX = 0.f;
+    contentOffsetY = 0.f;
+    pagingEnabled = false;
+    snapToInterval = 0.f;
+    snapToAlignment = 0;
+    disableIntervalMomentum = false;
+    snapToStart = true;
+    snapToEnd = true;
+    snapToOffsets.clear();
+    decelerationRate = 0.998f;
+    keyboardDismissMode = 0;
+    overScrollMode = 0;
+  }
 };
 
 struct InputState {
@@ -251,6 +302,52 @@ struct InputState {
   int32_t onScrollCode = -1;
   int32_t textAlignVertical = 0;
   int32_t writingDirection = 0;
+
+  void resetForReuse() noexcept {
+    fontSizeDp = 14.f;
+    hasColor = false;
+    color = 0;
+    fontWeight = 0;
+    italic = false;
+    fontFamily.clear();
+    letterSpacingDp = 0.f;
+    lineHeightDp = 0.f;
+    textAlign = 0;
+    allowFontScaling = true;
+    maxFontSizeMultiplier = std::numeric_limits<float>::quiet_NaN();
+    text.clear();
+    mostRecentEventCount = 0;
+    placeholder.clear();
+    hasPlaceholderColor = false;
+    placeholderColor = 0;
+    secure = false;
+    multiline = false;
+    editable = true;
+    maxLength = -1;
+    includeFontPadding = true;
+    keyboardType = 0;
+    autoCapitalize = 3;
+    autoCorrect = -1;
+    returnKeyType = 0;
+    submitBehavior = 0;
+    hasSelectionColor = false;
+    selectionColor = 0;
+    hasCursorColor = false;
+    cursorColor = 0;
+    autoFocus = false;
+    selectTextOnFocus = false;
+    caretHidden = false;
+    selectionCode = -1;
+    selectionStart = -1;
+    selectionEnd = -1;
+    autoComplete.clear();
+    importantForAutofill = 0;
+    showSoftInputOnFocus = -1;
+    onContentSizeChangeCode = -1;
+    onScrollCode = -1;
+    textAlignVertical = 0;
+    writingDirection = 0;
+  }
 };
 
 struct SwitchState {
@@ -289,6 +386,22 @@ struct ImageState {
   int32_t cachePolicy = 0;   // 0=memory-disk, 1=memory, 2=disk, 3=none
   int32_t decodeFormat = 0;  // 0=argb8888, 1=rgb565
   int32_t transitionMs = 0;
+
+  void resetForReuse() noexcept {
+    uri.clear();
+    widthDp = 0.f;
+    heightDp = 0.f;
+    scale = 1.f;
+    resizeMode = 0;
+    hasTint = false;
+    tintColor = 0;
+    headers.clear();
+    cacheKey.clear();
+    recyclingKey.clear();
+    cachePolicy = 0;
+    decodeFormat = 0;
+    transitionMs = 0;
+  }
 };
 
 struct ModalState {
@@ -326,112 +439,197 @@ struct SwipeState {
   float pullDisarmDp = 42.f;
   bool reduceMotion = false;
   std::string resetKey;
+
+  void resetForReuse() noexcept {
+    mode = 0;
+    enabled = true;
+    leftWidthDp = 0.f;
+    rightWidthDp = 0.f;
+    armDp = 0.f;
+    hysteresisDp = 12.f;
+    pullDir = -1;
+    linearEndDp = 56.f;
+    maxPullDp = 76.f;
+    pullArmDp = 50.f;
+    pullDisarmDp = 42.f;
+    reduceMotion = false;
+    resetKey.clear();
+  }
 };
 
 struct BlurState {
   float intensity = 50.f;
   std::string tint;
+
+  void resetForReuse() noexcept {
+    intensity = 50.f;
+    tint.clear();
+  }
 };
 
-struct NodeProps {
-  // Common paint props
-  int32_t backgroundColor = 0;
-  float opacity = 1.f;
-  // Border radii: all, tl, tr, br, bl, ts, te, bs, be (bit i in radiusPercentMask => % of min(w,h))
-  float radiusAll = 0.f;
-  uint16_t radiusPercentMask = 0;
+constexpr uint32_t kMaxPluginInts = 64u;
+constexpr uint32_t kMaxPluginFloats = 64u;
+constexpr uint32_t kMaxPluginStrings = 32u;
+constexpr uint32_t kMaxCanvasInts = 4096u;
+constexpr uint32_t kMaxCanvasFloats = 8192u;
+
+struct PluginState {
+  std::string pluginType;
+  std::vector<int32_t> ints;
+  std::vector<float> floats;
+  std::vector<std::string> strings;
+
+  void resetForReuse() noexcept {
+    pluginType.clear();
+    ints.clear();
+    floats.clear();
+    strings.clear();
+  }
+};
+
+struct CanvasState {
+  std::vector<int32_t> ops;
+  std::vector<float> floats;
+
+  void resetForReuse() noexcept {
+    ops.clear();
+    if (ops.capacity() > 512u) ops.shrink_to_fit();
+    floats.clear();
+    if (floats.capacity() > 1024u) floats.shrink_to_fit();
+  }
+};
+
+struct EdgePropsAux {
   std::optional<float> radiusTL, radiusTR, radiusBR, radiusBL;
   std::optional<float> radiusTS, radiusTE, radiusBS, radiusBE;
-  // Border widths (dp): all, L, T, R, B, Start, End
   std::optional<float> borderAll, borderL, borderT, borderR, borderB, borderStart, borderEnd;
-  // Border colors (ARGB): all, L, T, R, B, Start, End
   std::optional<int32_t> borderColorAll, borderColorL, borderColorT, borderColorR, borderColorB, borderColorStart, borderColorEnd;
-  int32_t borderStyle = 0;  // 0 solid, 1 dashed, 2 dotted
-  // 2D affine transform & origin
-  float txDp = 0.f, tyDp = 0.f, sx = 1.f, sy = 1.f, rotDeg = 0.f;
+};
+
+struct DecorAux {
   expo::svelteengine::stylewire::Origin transformOrigin{};
   std::vector<expo::svelteengine::stylewire::Shadow> shadows;
   std::vector<expo::svelteengine::stylewire::FilterItem> filters;
-  std::unique_ptr<expo::svelteengine::stylewire::LinearGradient> linearGradient;
-  bool clipsToBounds = false;
-  int32_t pointerEvents = 0;
-  float zIndex = 0.f;
-  float elevationDp = 0.f;
-  float hitSlopL = 0.f, hitSlopT = 0.f, hitSlopR = 0.f, hitSlopB = 0.f;
-  bool accessible = false;
-  int32_t viewFlags = 0;
+  bool hasLinearGradient = false;
+  expo::svelteengine::stylewire::LinearGradient linearGradient{};
+
+  void resetForReuse() noexcept {
+    transformOrigin = expo::svelteengine::stylewire::Origin{};
+    shadows.clear();
+    filters.clear();
+    hasLinearGradient = false;
+    linearGradient = expo::svelteengine::stylewire::LinearGradient{};
+  }
+};
+
+struct A11yAux {
   std::string testId;
   std::string accessibilityLabel;
   std::string accessibilityRole;
-  a11y::Fields a11y{};
-  bool hasExplicitWidth = false;
-  bool hasExplicitHeight = false;
-  bool propsTouched = false;
-  // Direct child metadata for `kList` (record 88) and `kSwipeRow` (record 90).
-  bool hasListItem = false;
-  int32_t listRole = 0;
-  int32_t listItemIndex = -1;
   std::string listItemKey;
-  int32_t swipeRole = 0;
-  // Optional kind-specific state (reset selectively by `reset(prevKind)` so kView recycles skip heavy structs)
-  ScrollState scroll{};
-  InputState input{};
-  SwitchState sw{};
-  SpinnerState spinner{};
-  ImageState image{};
-  ModalState modal{};
-  ListState list{};
-  SwipeState swipe{};
-  BlurState blur{};
+  a11y::Fields a11y{};
 
-  void reset(Kind prevKind) {
-    if (!propsTouched) return;
-    backgroundColor = 0;
-    opacity = 1.f;
-    radiusAll = 0.f;
-    radiusPercentMask = 0;
-    radiusTL.reset(); radiusTR.reset(); radiusBR.reset(); radiusBL.reset();
-    radiusTS.reset(); radiusTE.reset(); radiusBS.reset(); radiusBE.reset();
-    borderAll.reset(); borderL.reset(); borderT.reset(); borderR.reset();
-    borderB.reset(); borderStart.reset(); borderEnd.reset();
-    borderColorAll.reset(); borderColorL.reset(); borderColorT.reset(); borderColorR.reset();
-    borderColorB.reset(); borderColorStart.reset(); borderColorEnd.reset();
-    borderStyle = 0;
-    txDp = 0.f; tyDp = 0.f; sx = 1.f; sy = 1.f; rotDeg = 0.f;
-    transformOrigin = expo::svelteengine::stylewire::Origin{};
-    if (!shadows.empty()) shadows.clear();
-    if (!filters.empty()) filters.clear();
-    if (linearGradient) linearGradient.reset();
-    clipsToBounds = false;
-    pointerEvents = 0;
-    zIndex = 0.f;
-    elevationDp = 0.f;
-    hitSlopL = 0.f; hitSlopT = 0.f; hitSlopR = 0.f; hitSlopB = 0.f;
-    accessible = false;
-    viewFlags = 0;
-    if (!testId.empty()) testId.clear();
-    if (!accessibilityLabel.empty()) accessibilityLabel.clear();
-    if (!accessibilityRole.empty()) accessibilityRole.clear();
-    a11y = a11y::Fields{};
-    hasExplicitWidth = false;
-    hasExplicitHeight = false;
-    hasListItem = false;
-    listRole = 0;
-    listItemIndex = -1;
-    if (!listItemKey.empty()) listItemKey.clear();
-    swipeRole = 0;
-    if (prevKind == kScroll) scroll = ScrollState{};
-    else if (prevKind == kInput) input = InputState{};
-    else if (prevKind == kSwitch) sw = SwitchState{};
-    else if (prevKind == kProgress) spinner = SpinnerState{};
-    else if (prevKind == kImage) image = ImageState{};
-    else if (prevKind == kModal) modal = ModalState{};
-    else if (prevKind == kList) list = ListState{};
-    else if (prevKind == kSwipeRow) swipe = SwipeState{};
-    else if (prevKind == kBlur) blur = BlurState{};
-    propsTouched = false;
+  void resetForReuse() noexcept {
+    testId.clear();
+    accessibilityLabel.clear();
+    accessibilityRole.clear();
+    listItemKey.clear();
+    a11y.state.reset();
+    a11y.value.mask = 0u;
+    a11y.value.min = 0;
+    a11y.value.max = 0;
+    a11y.value.now = 0;
+    a11y.value.text.clear();
+    a11y.hint.clear();
+    a11y.actions.clear();
+    a11y.liveRegion = a11y::LiveRegion::None;
+    a11y.important = a11y::Important::Auto;
+    a11y.viewIsModal = false;
+    a11y.roleOrdinal = -1;
   }
 };
+
+struct TextAux {
+  ParagraphSpec spec{};
+
+  void resetForReuse() noexcept {
+    spec.alignment = 0;
+    spec.maxLines = 0;
+    spec.ellipsize = 0;
+    spec.breakStrategy = 1;
+    spec.includeFontPadding = true;
+    spec.hyphenation = 0;
+    spec.adjustsFontSizeToFit = false;
+    spec.minimumFontSizePx = std::numeric_limits<float>::quiet_NaN();
+    spec.textAlignVertical = 0;
+    spec.baseWritingDirection = -1;
+    spec.fragments.clear();
+  }
+};
+
+// Compact 80-byte trivially-destructible per-slot base properties (Tier 2).
+// All rare per-edge, decor, accessibility, and kind-specific states live in companion `SlabPool<T>`s.
+struct NodeProps {
+  static constexpr uint8_t kFlagClipsToBounds = 1u << 0;
+  static constexpr uint8_t kFlagAccessible = 1u << 1;
+  static constexpr uint8_t kFlagHasExplicitWidth = 1u << 2;
+  static constexpr uint8_t kFlagHasExplicitHeight = 1u << 3;
+  static constexpr uint8_t kFlagPropsTouched = 1u << 4;
+  static constexpr uint8_t kFlagHasListItem = 1u << 5;
+  static constexpr uint8_t kFlagAccessibleFalse = 1u << 6;
+
+  int32_t backgroundColor = 0;
+  float opacity = 1.f;
+  float radiusAll = 0.f;
+  float txDp = 0.f;
+  float tyDp = 0.f;
+  float sx = 1.f;
+  float sy = 1.f;
+  float rotDeg = 0.f;
+  float zIndex = 0.f;
+  float elevationDp = 0.f;
+  float hitSlopL = 0.f;
+  float hitSlopT = 0.f;
+  float hitSlopR = 0.f;
+  float hitSlopB = 0.f;
+  int32_t viewFlags = 0;
+  int32_t listItemIndex = -1;
+  uint16_t radiusPercentMask = 0u;
+  uint16_t kindSlab = kNoSlab;
+  uint16_t edgeSlab = kNoSlab;
+  uint16_t decorSlab = kNoSlab;
+  uint16_t a11ySlab = kNoSlab;
+  uint8_t pointerEvents = 0u;
+  uint8_t borderStyle = 0u;
+  uint8_t listRole = 0u;
+  uint8_t swipeRole = 0u;
+  uint8_t flags = 0u;
+
+  bool clipsToBounds() const noexcept { return (flags & kFlagClipsToBounds) != 0u; }
+  void setClipsToBounds(bool v) noexcept { flags = v ? (flags | kFlagClipsToBounds) : (flags & ~kFlagClipsToBounds); }
+  uint8_t accessibleMode() const noexcept {
+    if ((flags & kFlagAccessible) != 0u) return 1u;
+    if ((flags & kFlagAccessibleFalse) != 0u) return 2u;
+    return 0u;
+  }
+  void setAccessibleMode(uint8_t mode) noexcept {
+    flags &= static_cast<uint8_t>(~(kFlagAccessible | kFlagAccessibleFalse));
+    if (mode == 1u) flags |= kFlagAccessible;
+    else if (mode == 2u) flags |= kFlagAccessibleFalse;
+  }
+  bool hasExplicitWidth() const noexcept { return (flags & kFlagHasExplicitWidth) != 0u; }
+  void setHasExplicitWidth(bool v) noexcept { flags = v ? (flags | kFlagHasExplicitWidth) : (flags & ~kFlagHasExplicitWidth); }
+  bool hasExplicitHeight() const noexcept { return (flags & kFlagHasExplicitHeight) != 0u; }
+  void setHasExplicitHeight(bool v) noexcept { flags = v ? (flags | kFlagHasExplicitHeight) : (flags & ~kFlagHasExplicitHeight); }
+  bool propsTouched() const noexcept { return (flags & kFlagPropsTouched) != 0u; }
+  void setPropsTouched(bool v) noexcept { flags = v ? (flags | kFlagPropsTouched) : (flags & ~kFlagPropsTouched); }
+  bool hasListItem() const noexcept { return (flags & kFlagHasListItem) != 0u; }
+  void setHasListItem(bool v) noexcept { flags = v ? (flags | kFlagHasListItem) : (flags & ~kFlagHasListItem); }
+};
+
+static_assert(std::is_trivially_destructible_v<NodeProps>, "NodeProps must be trivially destructible");
+static_assert(std::is_trivially_copyable_v<NodeProps>, "NodeProps must be trivially copyable");
+static_assert(sizeof(NodeProps) <= 96, "NodeProps must stay compact (<= 96 B)");
 
 struct CommittedLayout {
   bool valid = false;
@@ -470,6 +668,45 @@ class DirectEngineCore {
   const NodeArena &arena() const noexcept { return arena_; }
   uint32_t yogaAllocatedCount() const noexcept { return yogaAllocatedCount_; }
   StyleAtomPool &atomPool() noexcept { return atomPool_; }
+  const CommitTelemetry &lastCommitTelemetry() const noexcept { return telemetry_; }
+  void resetTelemetry() noexcept {
+    telemetry_ = CommitTelemetry{};
+    pendingDecodeUs_ = 0u;
+    commitTextMeasures_ = 0u;
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    publishedMotionTelemetry_ = motion::MotionTelemetry{};
+    hasPublishedMotionTelemetry_ = false;
+  }
+  // Thread-safe (L0 `scrollMutex_`) telemetry snapshot published by UI-thread MotionGraph hosts
+  // (Android `SvelteRulesJni.cpp` / iOS `SvelteRulesBridge.mm`) so JS `getTelemetry()` sees real data.
+  void publishMotionTelemetry(const motion::MotionTelemetry &mt) noexcept {
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    publishedMotionTelemetry_ = mt;
+    hasPublishedMotionTelemetry_ = true;
+  }
+  bool readMotionTelemetry(motion::MotionTelemetry &out) const noexcept {
+    if (motionCore_ != nullptr) {
+      out = motionCore_->telemetry();
+      return true;
+    }
+    std::lock_guard<std::mutex> lock(scrollMutex_);
+    if (!hasPublishedMotionTelemetry_) return false;
+    out = publishedMotionTelemetry_;
+    return true;
+  }
+  // Owner-cascading rule engine hooks (Tier 2 lifetime teardown on `reclaimSlots` / `destroySurface`).
+  void attachMotionCore(motion::GraphState *motion) noexcept { motionCore_ = motion; }
+  void attachGestureCore(gesture::SpecStore *gesture) noexcept { gestureCore_ = gesture; }
+  uint32_t liveKindSlabCount() const noexcept {
+    return scrollPool_.liveCount() + inputPool_.liveCount() + switchPool_.liveCount() +
+           spinnerPool_.liveCount() + imagePool_.liveCount() + modalPool_.liveCount() +
+           listPool_.liveCount() + swipePool_.liveCount() + blurPool_.liveCount() +
+           pluginPool_.liveCount() + canvasPool_.liveCount();
+  }
+  uint32_t liveAuxSlabCount() const noexcept {
+    return edgePool_.liveCount() + decorPool_.liveCount() + a11yPool_.liveCount() +
+           textPool_.liveCount() + navPool_.liveCount() + overridePool_.liveCount();
+  }
   // Android emits physical pixels (`true`); iOS UIKit operates in points (`false`) while Yoga still snaps to Retina scale.
   void setEmitPixels(bool emitPixels) noexcept { emitPixels_ = emitPixels; }
   bool emitPixels() const noexcept { return emitPixels_; }
@@ -504,6 +741,10 @@ class DirectEngineCore {
   [[nodiscard]] CoreStatus setTextParagraph(int32_t tag, ParagraphSpec spec);
   [[nodiscard]] CoreStatus setNavSpec(int32_t tag, nav::NavSpec spec);
   [[nodiscard]] CoreStatus setModalSize(int32_t tag, float widthDp, float heightDp);
+  [[nodiscard]] CoreStatus setNodeVisibility(int32_t tag, uint8_t vis);
+  [[nodiscard]] CoreStatus setSurfaceVisibility(int32_t surfaceId, uint8_t vis);
+  uint8_t nodeVisibility(int32_t tag) const noexcept;
+  void drainImmediateReclaimedSlots(std::vector<uint16_t> &out) noexcept;
   [[nodiscard]] CoreStatus reclaimSlots(const uint16_t *slots, uint32_t count);
   // Best-effort reclaim for native-confirmed slots: skips any non-PendingReclaim slot instead of
   // aborting early, and appends ONLY the actually reclaimed slots to `reclaimedOut` so JS stays synced.
@@ -560,27 +801,104 @@ class DirectEngineCore {
   void setDstMutant(uint32_t mutantId) noexcept { dstMutant_ = mutantId; }
 
  private:
-  struct YogaMeasureCtx {
-    DirectEngineCore *core = nullptr;
-    uint16_t slot = 0;
-  };
-
   struct SlotAux {
     bool propsDirty = true;
     bool stateDirty = false;
     bool childrenDirty = false;
     bool modalLayoutDirty = false;
+    bool inDirtyList = false;
+    bool layoutMutated = false;
+    bool boundaryOriginValid = false;
     bool createdOnWire = false;
     bool insertedOnWire = false;
     bool pendingDeleteOnWire = false;
+    bool visibilityDirty = false;
+    bool hasCulledChildren = false;
+    uint8_t visibility = kVisVisible;
     uint32_t emittedMask = 0;
     uint32_t committedParent = kNoSlot;
     std::vector<uint16_t> committedChildren;
     CommittedLayout committedLayout{};
+    float boundaryLeftDp = 0.f;
+    float boundaryTopDp = 0.f;
     int32_t lastPreparedHandle = -1;
-    std::unique_ptr<ParagraphSpec> textSpec;
-    std::unique_ptr<nav::NavSpec> navSpec;
+    uint16_t textSlab = kNoSlab;
+    uint16_t navSlab = kNoSlab;
+    uint16_t overrideSlab = kNoSlab;
   };
+
+  static constexpr uint32_t kMaxBoundaryDirtySlots = 16u;
+
+  struct SurfaceDirtyState {
+    bool structuralDirty = true;
+    bool layoutDirty = true;
+    bool fullLayoutDirty = true;
+    uint32_t committedRootSlot = kNoSlot;
+    std::vector<uint16_t> dirtySlots;
+    std::vector<uint16_t> layoutDirtySlots;
+    std::vector<uint16_t> preparedTextSlots;
+    uint32_t pendingPaintOnlyTextUpdates = 0u;
+
+    void clearForCommit() noexcept {
+      structuralDirty = false;
+      layoutDirty = false;
+      fullLayoutDirty = false;
+      dirtySlots.clear();
+      layoutDirtySlots.clear();
+      preparedTextSlots.clear();
+      pendingPaintOnlyTextUpdates = 0u;
+    }
+
+    void resetAll() noexcept {
+      clearForCommit();
+      committedRootSlot = kNoSlot;
+      structuralDirty = true;
+      layoutDirty = true;
+      fullLayoutDirty = true;
+    }
+  };
+
+  struct AnimatedLayoutOverride {
+    AnimatedLayoutOp op{};
+    int32_t baseUnit = kUnitUndefined;
+    float baseVal = 0.f;
+  };
+
+  struct OverrideBucket {
+    std::vector<AnimatedLayoutOverride> ops;
+    void resetForReuse() noexcept { ops.clear(); }
+  };
+
+  template <typename T>
+  T &ensureSlab(uint16_t &idx, SlabPool<T> &pool) {
+    if (idx == kNoSlab) idx = pool.alloc();
+    assert(idx != kNoSlab);
+    return pool.at(idx);
+  }
+
+  template <Kind K, typename T>
+  T &ensureKindSlab(uint16_t slot, SlabPool<T> &pool) {
+    assert(arena_.kindOf(slot) == K);
+    return ensureSlab(props_[slot].kindSlab, pool);
+  }
+
+  EdgePropsAux &ensureEdgeAux(uint16_t slot) { return ensureSlab(props_[slot].edgeSlab, edgePool_); }
+  DecorAux &ensureDecorAux(uint16_t slot) { return ensureSlab(props_[slot].decorSlab, decorPool_); }
+  A11yAux &ensureA11yAux(uint16_t slot) { return ensureSlab(props_[slot].a11ySlab, a11yPool_); }
+  ScrollState &ensureScrollState(uint16_t slot) { return ensureKindSlab<kScroll>(slot, scrollPool_); }
+  InputState &ensureInputState(uint16_t slot) { return ensureKindSlab<kInput>(slot, inputPool_); }
+  SwitchState &ensureSwitchState(uint16_t slot) { return ensureKindSlab<kSwitch>(slot, switchPool_); }
+  SpinnerState &ensureSpinnerState(uint16_t slot) { return ensureKindSlab<kProgress>(slot, spinnerPool_); }
+  ImageState &ensureImageState(uint16_t slot) { return ensureKindSlab<kImage>(slot, imagePool_); }
+  ModalState &ensureModalState(uint16_t slot) { return ensureKindSlab<kModal>(slot, modalPool_); }
+  ListState &ensureListState(uint16_t slot) { return ensureKindSlab<kList>(slot, listPool_); }
+  SwipeState &ensureSwipeState(uint16_t slot) { return ensureKindSlab<kSwipeRow>(slot, swipePool_); }
+  BlurState &ensureBlurState(uint16_t slot) { return ensureKindSlab<kBlur>(slot, blurPool_); }
+  PluginState &ensurePluginState(uint16_t slot) { return ensureKindSlab<kDirectPlugin>(slot, pluginPool_); }
+  CanvasState &ensureCanvasState(uint16_t slot) { return ensureKindSlab<kCanvas>(slot, canvasPool_); }
+  OverrideBucket &ensureOverrideBucket(uint16_t slot) { return ensureSlab(aux_[slot].overrideSlab, overridePool_); }
+  void releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept;
+  void cascadeReclaimTag(int32_t tag, bool inDestroySurface) noexcept;
 
   void ensureParallelCapacity(uint32_t cap);
   void initSlotStorage(uint16_t slot, Kind kind);
@@ -607,9 +925,22 @@ class DirectEngineCore {
   CoreStatus unsetSingleProp(uint16_t slot, int32_t propId, const int32_t *ops, uint32_t &cursor, uint32_t end);
   void syncYogaChildrenForSlot(uint16_t slot);
   void syncYogaBordersForRtl(uint16_t slot, bool rtl);
+  void markSubtreeDirectionDirty(uint16_t rootSlot, bool surfaceRtl);
   bool resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept;
   bool isRtlScrollContent(uint16_t slot) const noexcept;
   float layoutLeftDp(uint16_t slot) const noexcept;
+  float layoutTopDp(uint16_t slot) const noexcept;
+  void enqueueDirtySlot(uint16_t slot);
+  void markSurfaceStructuralDirty(uint8_t surfIdx) noexcept;
+  void markSlotLayoutDirty(uint16_t slot);
+  void recordPreparedTextSlot(uint16_t slot);
+  void resetPreparedTextHandles(uint8_t surfIdxU8) noexcept;
+  bool hasDirtyModalOnSurface(const SurfaceSlot &surf) const noexcept;
+  bool isSlotOrAncestorDisplayNone(uint16_t slot) const noexcept;
+  bool isFixedBoxText(uint16_t slot) const noexcept;
+  bool isDisplayNone(uint16_t slot) const noexcept;
+  bool isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
+  uint32_t findRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   void ensurePreparedTextForSlot(uint16_t slot);
@@ -623,12 +954,6 @@ class DirectEngineCore {
       float height,
       YGMeasureMode heightMode);
 
-  struct AnimatedLayoutOverride {
-    AnimatedLayoutOp op{};
-    int32_t baseUnit = kUnitUndefined;
-    float baseVal = 0.f;
-  };
-
   void applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept;
   void snapshotYogaBaseOp(YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept;
   void restoreAnimatedLayoutBase(uint16_t slot) noexcept;
@@ -640,32 +965,52 @@ class DirectEngineCore {
   YGConfigRef ygConfig_ = nullptr;
   NodeArena arena_{};
   StyleAtomPool atomPool_{};
+  motion::GraphState *motionCore_ = nullptr;
+  gesture::SpecStore *gestureCore_ = nullptr;
 
   std::vector<YGNodeRef> ygNodes_;
   std::vector<YGNodeRef> modalRootYg_;
   std::vector<YGNodeRef> ygNodePool_;
-  std::vector<std::unique_ptr<YogaMeasureCtx>> measureCtx_;
   std::vector<NodeProps> props_;
   std::vector<SlotAux> aux_;
-  std::vector<std::vector<AnimatedLayoutOverride>> animatedLayoutOverrides_;
+
+  // Tier-2 companion slab pools (indexed by uint16_t handles on `NodeProps` / `SlotAux`).
+  SlabPool<EdgePropsAux> edgePool_;
+  SlabPool<DecorAux> decorPool_;
+  SlabPool<A11yAux> a11yPool_;
+  SlabPool<TextAux> textPool_;
+  SlabPool<nav::NavSpec> navPool_;
+  SlabPool<OverrideBucket> overridePool_;
+  SlabPool<ScrollState> scrollPool_;
+  SlabPool<InputState> inputPool_;
+  SlabPool<SwitchState> switchPool_;
+  SlabPool<SpinnerState> spinnerPool_;
+  SlabPool<ImageState> imagePool_;
+  SlabPool<ModalState> modalPool_;
+  SlabPool<ListState> listPool_;
+  SlabPool<SwipeState> swipePool_;
+  SlabPool<BlurState> blurPool_;
+  SlabPool<PluginState> pluginPool_;
+  SlabPool<CanvasState> canvasPool_;
   struct PendingDelete {
     int32_t surfaceId = 0;
     uint16_t slot = 0;
   };
   std::vector<PendingDelete> pendingDeleteQueue_;
+  std::vector<uint16_t> immediateReclaimedSlots_;
   uint32_t yogaAllocatedCount_ = 0;
 
   // Reusable scratch buffers for `commit()`.
   struct DfsFrame {
     uint16_t slot = 0;
     uint32_t depth = 0;
+    bool underDisplayNone = false;
   };
   std::vector<uint16_t> scratchOrdered_;
   std::vector<DfsFrame> scratchStack_;
   std::vector<uint16_t> scratchKids_;
   std::vector<uint16_t> scratchNextChildren_;
   std::vector<uint16_t> scratchSurfaceDeletes_;
-  std::vector<PendingDelete> scratchRemainingDeletes_;
   std::vector<uint16_t> scratchNewChildren_;
   std::vector<int32_t> scratchSlotToNextIdx_;
   std::vector<uint8_t> scratchKeepOld_;
@@ -677,6 +1022,7 @@ class DirectEngineCore {
   float activeFontScale_ = 1.f;
   bool activeRtl_ = false;
   bool surfaceLayoutConfigDirty_[kMaxSurfaces] = {};
+  SurfaceDirtyState surfaceDirty_[kMaxSurfaces]{};
   uint32_t activeModalCount_ = 0;
 
   inline float wireScale() const noexcept { return emitPixels_ ? activeDensity_ : 1.f; }
@@ -698,6 +1044,11 @@ class DirectEngineCore {
   std::vector<float> listPlacedXDp_;
   std::vector<float> listPlacedYDp_;
 
+  CommitTelemetry telemetry_{};
+  motion::MotionTelemetry publishedMotionTelemetry_{};
+  bool hasPublishedMotionTelemetry_ = false;
+  uint32_t pendingDecodeUs_ = 0u;
+  uint32_t commitTextMeasures_ = 0u;
   uint32_t dstMutant_ = 0;
 };
 

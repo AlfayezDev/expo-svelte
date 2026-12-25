@@ -4,9 +4,9 @@
 #include <jsi/jsi.h>
 
 #include <cstdint>
-#include <string>
 
-#include "DirectEventRing.h"
+#include "DirectEngineBridge.h"
+#include "rules/MotionGraphCore.h"
 
 namespace expo::svelteengine {
 
@@ -25,92 +25,29 @@ void installDirectEngineJsi(
 void detachDirectEngineMountingManager(
     facebook::jni::alias_ref<JMountingManager::javaobject> expected) noexcept;
 
-// True when `tag` lies in `NodeArena`'s disjoint Direct Engine handle space (`[0x40020000..0x5FFFFFFE]`).
-bool isDirectTag(int32_t tag) noexcept;
+// Emits a coalesced `MountingManager.onDirectWake()` outside `eventRingMutex` (L0).
+void emitDirectWake() noexcept;
 
-// Leaf-locked scroll offset update (lock level 0: safe from Android Main thread, zero `DirectEngineCore` lock).
-void updateDirectScrollOffset(int32_t tag, float xDp, float yDp) noexcept;
-
-// Enqueues any native Android event for a Direct tag into `DirectEventRing`,
-// emitting at most ONE coalesced `onDirectWake()` across all pending events until JS calls `drainEvents()`.
+// Process-global session adapter exposing `core` and `pushEvent`
+// for `expo::sveltecore::bridge::dispatch*` helpers in `SvelteEngineNative`/`InputEvents`/`TouchDispatch`.
+expo::sveltecore::DirectEngineCore &directCoreSingleton() noexcept;
 void pushDirectEvent(const expo::sveltecore::DirectEventRecord &ev, const std::string *strPayload = nullptr);
 
-// Enqueues a Direct surface configuration update (window size/density/fontScale/RTL) via `DirectEventRing`.
-void dispatchDirectSurfaceConfig(
-    int32_t surfaceId,
-    float widthDp,
-    float heightDp,
-    float density,
-    float fontScale,
-    bool rtl);
+struct AndroidDirectSessionView {
+  expo::sveltecore::DirectEngineCore &core;
+  template <typename WakeFn>
+  void pushEvent(const expo::sveltecore::DirectEventRecord &ev, const std::string *strPayload, WakeFn &&) {
+    pushDirectEvent(ev, strPayload);
+  }
+};
 
-// Coalesced Direct scroll dispatch (Main thread only, leaf lock level 0):
-// - `kind == 0` ("scroll"): overwrites in-place in `DirectEventRing` unless blocked by a drag/momentum barrier.
-// - `kind == 1..4` (drag/momentum lifecycle): delivered intact in strict FIFO order.
-void dispatchDirectScroll(
-    int32_t tag,
-    int32_t kind,
-    float offsetX,
-    float offsetY,
-    float contentW,
-    float contentH,
-    float containerW,
-    float containerH,
-    float velocityX,
-    float velocityY);
+inline AndroidDirectSessionView androidBridgeSession() noexcept {
+  return AndroidDirectSessionView{directCoreSingleton()};
+}
 
-// Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowRules.EVENT_*`).
-void dispatchDirectSwipeEvent(int32_t tag, int32_t eventCode, int32_t side);
+inline void androidWakeNoop() noexcept {}
 
-// Coalesced Direct `EngineList` requested-window & viewport metrics update.
-void dispatchDirectListRange(
-    int32_t tag,
-    int32_t reqStart,
-    int32_t reqEnd,
-    int32_t firstVisible,
-    int32_t lastVisible,
-    float scrollOffsetDp,
-    float contentExtentDp,
-    float viewportDp,
-    float velocityDpPerSec,
-    bool isAtEnd,
-    int32_t totalCount);
-
-// Leaf-locked batch update of `EngineList` mounted child viewport offsets (dp) for `getBoundingClientRect`.
-void updateDirectListItemOffsets(const int32_t *tags, const float *xDp, const float *yDp, uint32_t count) noexcept;
-
-// Direct `MotionGraph` discrete completion callback (`DirectEventKind::MotionFinish`).
-void dispatchDirectMotionFinish(int32_t motionId, int32_t seq, bool finished, float value);
-
-// Direct `EngineGestureHost` discrete/coalescable gesture callback (`GestureEvent` / `GestureUpdate`).
-void dispatchDirectGestureEvent(
-    int32_t tag,
-    int32_t gestureId,
-    int32_t phase,
-    int32_t stateFlags,
-    float tx,
-    float ty,
-    float vx,
-    float vy,
-    float localX,
-    float localY,
-    float scale,
-    float absY);
-
-// Legacy Reanimated hook entrypoints retained as no-ops (Direct Engine uses C++20 MotionGraphCore).
-void attachDirectReanimatedUiRuntime() noexcept;
-void dispatchDirectLayoutAnim(
-    int32_t tag,
-    bool isEntering,
-    float curX,
-    float curY,
-    float curW,
-    float curH,
-    float targetX,
-    float targetY,
-    float targetW,
-    float targetH,
-    float winW,
-    float winH) noexcept;
+// Leaf-locked UI-thread MotionTelemetry snapshot published for JS `getTelemetry().motion`.
+void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept;
 
 }  // namespace expo::svelteengine

@@ -3,7 +3,6 @@ package expo.modules.svelteengine.views
 import android.content.Context
 import android.content.res.Configuration
 import android.os.SystemClock
-import android.os.Trace
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -13,7 +12,6 @@ import expo.modules.svelteengine.ClaimArbiter
 import expo.modules.svelteengine.ClaimOutcome
 import expo.modules.svelteengine.EngineGestureHost
 import expo.modules.svelteengine.GestureRules
-import expo.modules.svelteengine.NativePressTracker
 import expo.modules.svelteengine.StartupChrome
 import expo.modules.svelteengine.StartupChromeRules
 import expo.modules.svelteengine.SvelteEngineNative
@@ -21,34 +19,7 @@ import expo.modules.svelteengine.TextHitRules
 import expo.modules.svelteengine.core.DirectHandle
 
 /**
- * What the root asks of react-native-gesture-handler's `RNGestureHandlerRootHelper` once gestures are enabled
- * (`SvelteEngine.enableGestures`, see `EngineGestures.kt`). An interface of the engine's own so that this class, which every
- * app loads, names no class of the library.
- */
-internal interface GestureRoot {
-  /** Runs the library's orchestrator on [ev]; true when a handler has taken the gesture over and the children get nothing more of it. */
-  fun dispatchTouchEvent(ev: MotionEvent): Boolean
-
-  /** A native view took the touch lock: every handler is cancelled. */
-  fun requestDisallowInterceptTouchEvent()
-
-  /**
-   * The children are about to get the event the handlers did not take (gesture handler 3's root view does the same around `super.dispatchTouchEvent`): a touch lock
-   * a native view asks for during it is told apart from one asked for outside, and [onNativeDispatchEnd] cancels the handlers that opted into surviving only a lock that is not a grab.
-   */
-  fun onNativeDispatchStart()
-
-  fun onNativeDispatchEnd(ev: MotionEvent)
-
-  fun tearDown()
-}
-
-/**
- * A view of the touched path that takes a gesture over with a drag of its own: the stack's edge swipe, a sheet's drag (SPEC.md,
- * "Gestures", "Android arbitration"). Android asks such a view (`onInterceptTouchEvent`) only after the event went through the
- * gesture handlers, which activate on the same event that crosses the view's slop: the handler would always win a tie. With
- * gestures enabled the root therefore asks these views first, on every move of the gesture, and a view that [claims] the movement
- * [claim]s the gesture before the handlers see the event; the handlers are cancelled through the touch lock the claim takes.
+ * A view of the touched path that takes a gesture over with a drag of its own: the stack's edge swipe, a sheet's drag.
  */
 internal interface NativeClaim {
   /** True when a finger that has moved ([dx], [dy]) from where it went down would be taken over by this view's own interception. */
@@ -69,29 +40,40 @@ internal interface NativeClaim {
  * `ReactSurfaceView` underneath never sees them. A gesture that starts elsewhere is not touched at all.
  *
  * Modal layers ([ModalLayer]) are the last children, one per visible modal in the order they were shown, each as big as
- * the root. They come after every node of the Fabric tree, so the mutation stream's insert indexes (which count the nodes
+ * the root. They come after every node of the engine tree, so the mutation stream's insert indexes (which count the nodes
  * only) never land behind one, and they are hit tested, drawn and heard by accessibility first. A gesture that starts on
  * a layer's own area (not on one of its engine views) is claimed and reported to nobody.
  *
- * Gestures (SPEC.md, "Gestures", Android contract): the root is a React Native `RootView`, which is what the gesture
- * handler's root helper looks for above the view it wraps, and its id is [GestureRules.ROOT_ID]. Until `enableGestures`
- * installs the helper ([gestures]) nothing of the library is touched. With it, every touch event goes to JavaScript first
- * (as React Native's root view does), then through the library's orchestrator, and the children get it only when no handler
- * has taken the gesture over.
+ * Gestures are routed through [nativeGestures] (`EngineGestureHost`) before falling through to pointer dispatch.
  */
 class EngineRoot(context: Context) : FrameLayout(context), RootView {
   var native: SvelteEngineNative? = null
   var surfaceId = 0
   private val density = resources.displayMetrics.density
 
-  /**
-   * Direct Engine surface geometry/config callback (replaces `ReactSurfaceView.onMeasure` when Direct Core
-   * drives Yoga layout on the JS thread without Fabric).
-   */
+  /** Reports surface geometry, density, font scale, and layout direction changes to DirectEngineCore. */
   var onSurfaceSizeChanged: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, fontScale: Float, rtl: Boolean) -> Unit)? = null
 
-  /** The gesture handler's root helper; null until [MountingManager.enableGestures]. */
-  internal var gestures: GestureRoot? = null
+  /** Engine-owned 2-bit visibility/occlusion hook wired by [MountingManager] to pause MotionGraph + Foreign slots. */
+  internal var onSubtreeVisibilityChanged: ((view: View, visibility: Int) -> Unit)? = null
+  private var occludedByOpaqueModal = false
+
+  internal fun notifySubtreeVisibility(view: View, visibility: Int) {
+    onSubtreeVisibilityChanged?.invoke(view, visibility)
+  }
+
+  internal fun syncModalOcclusion() {
+    val nowOccluded = layers.any { it.active && !it.isTransparentModal }
+    if (nowOccluded == occludedByOpaqueModal) return
+    occludedByOpaqueModal = nowOccluded
+    val vis = if (nowOccluded) DirectHandle.VIS_OCCLUDED else DirectHandle.VIS_VISIBLE
+    for (i in 0 until childCount) {
+      val ch = getChildAt(i)
+      if (ch !is ModalLayer && ch !== startupShell) {
+        onSubtreeVisibilityChanged?.invoke(ch, vis)
+      }
+    }
+  }
 
   /** Native UI-thread gesture arena (`EngineGestureHost`). */
   internal var nativeGestures: EngineGestureHost? = null
@@ -133,8 +115,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   private var onEngine = false
   /** Set when a native scroll took the gesture over: JavaScript got its cancel and hears nothing more until the next DOWN. */
   private var cancelled = false
-  /** Frame-0 UI-thread `active:` visual press tracker (zero JS round-trip). */
-  private val pressTracker = NativePressTracker()
 
   // Arbitration with the gesture handlers (see [NativeClaim]); reset at every DOWN.
   /** The views of the touched path that can claim the gesture, outermost first. */
@@ -204,17 +184,20 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     layers.add(layer)
     layer.fitTo(width, height)
     addView(layer)
+    syncModalOcclusion()
   }
 
   internal fun removeLayer(layer: ModalLayer) {
     layers.remove(layer)
     removeView(layer)
+    syncModalOcclusion()
   }
 
   internal fun bringLayerToFront(layer: ModalLayer) {
     if (!layers.remove(layer)) return
     layers.add(layer)
     bringChildToFront(layer)
+    syncModalOcclusion()
   }
 
   /**
@@ -249,9 +232,8 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     }
   }
 
-  /** Drops any tracked native `active:` press and active touch pointer slots for a view being deleted or pooled. */
+  /** Drops any tracked active touch pointer slots for a view being deleted or pooled. */
   internal fun forgetPress(view: View) {
-    pressTracker.forget(view)
     val tag = tagOf(view)
     for (i in count - 1 downTo 0) {
       if (views[i] === view || (tag != 0 && tags[i] == tag)) remove(i)
@@ -260,7 +242,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
 
   /** Called by a scroll view that took over the gesture: JavaScript gets one cancel for all active touches. */
   fun cancelActiveTouch() {
-    pressTracker.clear()
     if (!onEngine || cancelled) return
     cancelled = true
     if (count > 0) {
@@ -272,21 +253,18 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
     val action = ev.actionMasked
     lastTime = ev.eventTime.toDouble()
-    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { releaseClaimers(); arbiter.end(); pressTracker.clear() }
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) { releaseClaimers(); arbiter.end() }
     // Android hands a pointer id out again as soon as it is free: the DOWN pointer is forgotten when it lifts.
-    if (action == MotionEvent.ACTION_POINTER_UP) { arbiter.pointerUp(ev.getPointerId(ev.actionIndex)); pressTracker.onPointerUp(ev) }
+    if (action == MotionEvent.ACTION_POINTER_UP) arbiter.pointerUp(ev.getPointerId(ev.actionIndex))
     if (action == MotionEvent.ACTION_DOWN) {
       count = 0
       cancelled = false
-      GestureTrace.refresh()
       val target = HitTest.find(this, ev.x, ev.y)
       lastDownTarget = target
       onEngine = target != null
-      GestureTrace.log { "down x=${ev.x / density} y=${ev.y / density} dp, target=${target?.javaClass?.simpleName}" }
       arbiter.down(ev.getPointerId(0), ev.x, ev.y)
       collectClaimers(target)
       if (target == null) return false
-      pressTracker.onDown(this, target, ev)
       // A modal layer's own area has no node: the gesture is held, JavaScript hears nothing of it.
       val tag = tagAt(target, ev.x, ev.y)
       if (tag != 0) {
@@ -308,7 +286,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
             }
           }
           MotionEvent.ACTION_MOVE -> {
-            pressTracker.onMove(this, ev, density)
             if (count > 0) send(TYPE_MOVE, -1)
           }
           MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
@@ -326,18 +303,17 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
         }
       }
     }
-    // Native EngineGestureHost runs before children and before RNGH if present.
+    // Native EngineGestureHost runs before children.
     val ng = nativeGestures
     if (ng != null && ng.hasGestures) {
       val wasNgActive = ng.isActive
-      if (action == MotionEvent.ACTION_MOVE && claimerCount > 0 && !wasNgActive && gestures == null) {
-        claimBeforeHandlers(ev, null)
+      if (action == MotionEvent.ACTION_MOVE && claimerCount > 0 && !wasNgActive) {
+        claimBeforeHandlers(ev)
       }
       val ngOwned = ng.onTouchEvent(this, lastDownTarget, ev, density)
       if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) lastDownTarget = null
       if (ngOwned) {
         arbiter.handlerTookOver()
-        pressTracker.clear()
         if (!wasNgActive && ng.isActive) {
           val cancelEv = MotionEvent.obtain(ev).also { it.action = MotionEvent.ACTION_CANCEL }
           try { super.dispatchTouchEvent(cancelEv) } finally { cancelEv.recycle() }
@@ -347,30 +323,14 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
       lastDownTarget = null
     }
-    // The gesture handlers see the event after JavaScript did (a Pressable and a Tap gesture both fire for one tap, as in
-    // React Native), before the children. A handler that activates inside this call cancels its root handler, which comes
-    // back as [onChildStartedNativeGesture]: JavaScript gets its one cancel.
-    val gestureRoot = gestures
-    if (gestureRoot != null) {
-      Trace.beginSection("SvelteEngine.gesture")
-      val intercept = try {
-        if (action == MotionEvent.ACTION_MOVE && claimerCount > 0) claimBeforeHandlers(ev, gestureRoot)
-        gestureRoot.dispatchTouchEvent(ev)
-      } finally { Trace.endSection() }
-      GestureTrace.log { "${ev.describe()} -> gesture handlers: ${if (intercept) "a handler owns the gesture" else "no handler active"}" }
-      // A handler owns the gesture: the children get nothing more of it (the next DOWN's reset cancels their touch target).
-      if (intercept) { arbiter.handlerTookOver(); pressTracker.clear(); return true }
-    }
     // Let Android dispatch continue so scroll views can scroll; the gesture is ours either way.
-    gestureRoot?.onNativeDispatchStart()
-    try { super.dispatchTouchEvent(ev) } finally { gestureRoot?.onNativeDispatchEnd(ev) }
+    super.dispatchTouchEvent(ev)
     return true
   }
 
   /** Synthesizes an `ACTION_CANCEL` into child views when an async gesture (e.g. LongPress timer) activates. */
   fun cancelChildrenTouch(rawX: Float, rawY: Float) {
     arbiter.handlerTookOver()
-    pressTracker.clear()
     val now = SystemClock.uptimeMillis()
     val cancelEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, rawX, rawY, 0)
     try {
@@ -388,7 +348,7 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   /** The views of [target]'s ancestors that can claim a gesture, outermost first. */
   private fun collectClaimers(target: View?) {
     releaseClaimers()
-    if (gestures == null && nativeGestures?.hasGestures != true) return
+    if (nativeGestures?.hasGestures != true) return
     var v: View? = target
     while (v != null && v !== this) {
       if (v is NativeClaim && claimerCount < MAX_CLAIMERS) claimers[claimerCount++] = v
@@ -400,16 +360,7 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     while (i < j) { val t = claimers[i]; claimers[i] = claimers[j]; claimers[j] = t; i++; j-- }
   }
 
-  /**
-   * The order inside one event: a view that takes the gesture over with its own drag (the stack's edge swipe, a sheet) is asked
-   * before the gesture handlers see the move, so when one move crosses both the view's slop and a handler's activation the view
-   * wins. A move carries the samples taken since the last one ([MotionEvent.getHistoricalX]); the first of them to cross the
-   * view's slop decides, and the handlers see the sample before it first, so a handler that would have activated on an earlier
-   * sample (a pan with a smaller `activeOffsetY`) still wins. A claim takes the touch lock, which cancels every handler. Nothing
-   * is claimed once a handler owns the gesture, however it came to (`ClaimArbiter`), and the positions are those of the pointer
-   * that went down, never of whichever pointer is first in the event.
-   */
-  private fun claimBeforeHandlers(ev: MotionEvent, gestureRoot: GestureRoot?) {
+  private fun claimBeforeHandlers(ev: MotionEvent) {
     val index = ev.findPointerIndex(arbiter.pointer.id)
     if (index < 0) return
     val samples = ev.historySize
@@ -421,55 +372,16 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
       x = { i -> if (i < samples) ev.getHistoricalX(index, i) else ev.getX(index) },
       y = { i -> if (i < samples) ev.getHistoricalY(index, i) else ev.getY(index) },
       claims = { k, dx, dy -> claimers[k]?.claims(dx, dy) == true },
-      handlersOwnAt = { sample ->
-        if (gestureRoot == null) {
-          false
-        } else {
-          val probe = historicalMove(ev, index, sample)
-          val owned = try { gestureRoot.dispatchTouchEvent(probe) } finally { probe.recycle() }
-          GestureTrace.log { "sample $sample of $samples before the claim -> gesture handlers: ${if (owned) "a handler activated first" else "none active"}" }
-          if (owned) arbiter.handlerTookOver()
-          owned
-        }
-      },
+      handlersOwnAt = { false },
     )
     if (outcome.kind != ClaimOutcome.Kind.CLAIM) return
-    val claimer = claimers[outcome.claimer] ?: return
-    if (gestureRoot != null) {
-      GestureTrace.log { "${claimer.javaClass.simpleName} claims the gesture at sample ${outcome.sample} of $samples" }
-    }
-    claimer.claim(ev, outcome.sample)
+    claimers[outcome.claimer]?.claim(ev, outcome.sample)
   }
 
-  /** A single pointer MOVE with the position and time of history sample [sample] of pointer [pointer] of [ev]. */
-  private fun historicalMove(ev: MotionEvent, pointer: Int, sample: Int): MotionEvent {
-    val properties = MotionEvent.PointerProperties().also { ev.getPointerProperties(pointer, it) }
-    val coords = MotionEvent.PointerCoords().also { ev.getHistoricalPointerCoords(pointer, sample, it) }
-    return MotionEvent.obtain(
-      ev.downTime, ev.getHistoricalEventTime(sample), MotionEvent.ACTION_MOVE, 1, arrayOf(properties), arrayOf(coords),
-      ev.metaState, ev.buttonState, ev.xPrecision, ev.yPrecision, ev.deviceId, ev.edgeFlags, ev.source, ev.flags,
-    )
-  }
-
-  private fun MotionEvent.describe(): String =
-    "${MotionEvent.actionToString(actionMasked)} t=${eventTime - downTime} ms x=${"%.1f".format(x / density)} y=${"%.1f".format(y / density)} dp history=$historySize pointers=$pointerCount"
-
-  /** Hover events (a stylus or mouse) are the library's to read, as in its own root view; the engine has no use for them. */
-  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-    val gestureRoot = gestures
-    if (gestureRoot != null && (isHover(ev.actionMasked) || isButton(ev.actionMasked)) && gestureRoot.dispatchTouchEvent(ev)) return true
-    return super.dispatchGenericMotionEvent(ev)
-  }
-
-  /**
-   * A native view (a scroll view that started to drag, the stack's edge swipe, a sheet) took the touch lock: every gesture
-   * handler is cancelled, as in the library's own root view. Only the request to take it counts; giving it back is nothing.
-   */
   override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
     if (disallowIntercept) {
       arbiter.lockRequested()
       nativeGestures?.onDisallowIntercept()
-      gestures?.requestDisallowInterceptTouchEvent()
     }
     super.requestDisallowInterceptTouchEvent(disallowIntercept)
   }
@@ -495,12 +407,6 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     reactContext.handleException(if (t is Exception) t else RuntimeException(t))
   }
 
-  private fun isHover(action: Int) =
-    action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_EXIT
-
-  /** A mouse button went down or up: gesture handler 3's root view reads these too (`isButtonAction`), for the hover and mouse handlers. */
-  private fun isButton(action: Int) = action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE
-
   private fun tagOf(view: View): Int = (view as? EngineNode)?.node?.tag ?: 0
 
   /**
@@ -511,8 +417,10 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   private fun tagAt(target: View, x: Float, y: Float): Int {
     if (target !is EngineText) return tagOf(target)
     HitTest.toLocal(this, target, x, y, local)
-    // Direct Engine nodes dispatch touches through `DirectEventRing` without a Fabric `EventEmitter`.
-    return TextHitRules.resolve(target.tagForTouch(local[0], local[1]), tagOf(target)) { DirectHandle.isDirectTag(it) }
+    // Direct Engine nodes and nested virtual text spans (`0x60000002..0x7FFFFFFC`) dispatch touches through `DirectEventRing`.
+    return TextHitRules.resolve(target.tagForTouch(local[0], local[1]), tagOf(target)) {
+      DirectHandle.isDirectTag(it) || DirectHandle.isVirtualSpanTag(it)
+    }
   }
 
   private fun track(ev: MotionEvent, index: Int, target: View, tag: Int) {
@@ -570,13 +478,4 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     const val TYPE_END = 2
     const val TYPE_CANCEL = 3
   }
-}
-
-internal fun View.findEngineRoot(): EngineRoot? {
-  var p = parent
-  while (p != null) {
-    if (p is EngineRoot) return p
-    p = p.parent
-  }
-  return null
 }

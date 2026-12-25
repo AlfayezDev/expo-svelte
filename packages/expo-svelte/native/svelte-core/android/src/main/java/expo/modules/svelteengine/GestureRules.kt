@@ -32,8 +32,19 @@ object GestureRules {
   const val INTERNAL_ID_LAST = 0x7DFFFFFF
   private var internalId = INTERNAL_ID_BASE
 
-  /** The id an engine view of node [tag] has: the tag, and none for a view that is not a node (tag 0). */
-  fun viewId(tag: Int): Int = if (tag > 0) tag else NO_ID
+  /**
+   * The id an engine view of node [tag] has: none for a view that is not a node (tag <= 0).
+   * Direct Engine generational tags carry bit 30 (`0x40000000..0x5FFFFFFF`); passing a non-zero
+   * top byte to `View.id` causes Android's `Resources.getResourceName` (AutofillManager, IMM, A11y)
+   * to treat `0x40..0x5F` as an AAPT resource package ID, logging `No package ID 40 found` and
+   * throwing `Resources.NotFoundException` on every EditText update. Project Direct tags onto their
+   * unique 1-based live slot (`1..0x00020000`, package byte `0x00`, matching `View.generateViewId`).
+   */
+  fun viewId(tag: Int): Int {
+    if (tag <= 0) return NO_ID
+    if ((tag and 0xE0000000.toInt()) == 0x40000000) return ((tag ushr 1) and 0xFFFF) + 1
+    return tag
+  }
 
   /** The next id for a view that is not a node. Main thread only. */
   fun nextInternalId(): Int {

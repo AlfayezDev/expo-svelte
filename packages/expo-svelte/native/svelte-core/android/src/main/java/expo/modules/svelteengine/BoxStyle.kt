@@ -225,8 +225,19 @@ internal object BoxStyle {
   fun setEngineBorderColor(box: BoxDrawable, st: NodeState, color: Int) {
     st.borderColor = color
     st.engineColors.fill(color)
-    st.style?.let { StyleRules.setBorderColor(it, color) }
     box.setBorderColor(color)
+  }
+
+  /** Restores per-side border colors on a view whose box is a [BoxDrawable] without allocating temp arrays. */
+  fun setEngineBorderColors(view: View, box: BoxDrawable, st: NodeState, colors: IntArray) {
+    st.borderColor = st.baseBorderColor
+    colors.copyInto(st.engineColors)
+    val density = view.resources.displayMetrics.density
+    for (k in 0..3) {
+      widthsDp[k] = st.border[k] / density
+      radiiDp[k] = st.radii[k] / density
+    }
+    box.set(st.bg, colors, widthsDp, radiiDp, st.engineStyle)
   }
 
   fun setEngineRadii(view: View, box: BoxDrawable, st: NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
@@ -235,16 +246,6 @@ internal object BoxStyle {
     val density = view.resources.displayMetrics.density
     for (k in 0..3) radiiDp[k] = r[k] / density
     box.setRadii(radiiDp)
-    view.invalidateOutline()
-  }
-
-  /** Direct border width update (px, left/top/right/bottom) on a view whose box is a [BoxDrawable]. */
-  fun setEngineBorderWidths(view: View, box: BoxDrawable, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
-    val w = st.border
-    w[0] = l; w[1] = t; w[2] = r; w[3] = b
-    val density = view.resources.displayMetrics.density
-    for (k in 0..3) widthsDp[k] = w[k] / density
-    box.setBorderWidths(widthsDp)
     view.invalidateOutline()
   }
 
@@ -259,17 +260,14 @@ internal object BoxStyle {
   fun setBorderColor(view: View, st: NodeState, color: Int) {
     st.borderColor = color
     st.boxColors.fill(color)
-    st.style?.let { StyleRules.setBorderColor(it, color) }
     writeColors(view, st.boxRtl, st.boxColors)
   }
 
-  /** Direct border width update (px, left/top/right/bottom) on a view React Native's drawables draw. */
-  fun setBorderWidths(view: View, st: NodeState, l: Float, t: Float, r: Float, b: Float) {
-    val w = st.border
-    w[0] = l; w[1] = t; w[2] = r; w[3] = b
-    w.copyInto(st.boxBorder)
-    writeWidths(view, st.boxRtl, view.resources.displayMetrics.density, st.boxBorder)
-    view.invalidateOutline()
+  /** Restores per-side border colors on a view React Native's drawables draw. */
+  fun setBorderColors(view: View, st: NodeState, baseColor: Int, resolved: IntArray) {
+    st.borderColor = baseColor
+    resolved.copyInto(st.boxColors)
+    writeColors(view, st.boxRtl, st.boxColors)
   }
 
   /** An animated corner radius (px, in the order of record 3) of a view React Native's drawables draw. */
@@ -277,12 +275,7 @@ internal object BoxStyle {
     val r = st.radii
     r[0] = tl; r[1] = tr; r[2] = br; r[3] = bl
     r.copyInto(st.boxRadii)
-    val density = view.resources.displayMetrics.density
-    val corners = StyleRules.corners(st.boxRtl)
-    for (k in 0..3) {
-      val radius = if (r[k] > 0f) LengthPercentage(r[k] / density, LengthPercentageType.POINT) else null
-      BackgroundStyleApplicator.setBorderRadius(view, BorderRadiusProp.valueOf(corners[k]), radius)
-    }
+    writeRadii(view, st.boxRtl, view.resources.displayMetrics.density, r)
     // The clip to the view's outline (a view that is not an `EngineView`) and the shadow of `elevation` follow the corners: the outline is asked for again.
     view.invalidateOutline()
   }

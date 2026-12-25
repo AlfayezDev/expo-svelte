@@ -21,7 +21,17 @@ export type Snapshot = {
 };
 
 let nextId = 0;
-const noListeners = new Map<string, Set<Listener>>();
+const noListeners: Map<string, Set<Listener>> = Object.assign(new Map<string, Set<Listener>>(), {
+  set(): never {
+    throw new TypeError("NativeNode: cannot mutate shared noListeners sentinel; allocate a new Map first");
+  },
+  delete(): never {
+    throw new TypeError("NativeNode: cannot mutate shared noListeners sentinel");
+  },
+  clear(): never {
+    throw new TypeError("NativeNode: cannot mutate shared noListeners sentinel");
+  },
+});
 /** What a node has until its first attribute or child: shared, read-only (the first write copies, see `propsShared`), so a text, a comment or a bare fragment allocates neither. */
 const noProps: Readonly<Record<string, unknown>> = Object.freeze({});
 const noChildren: readonly NativeNode[] = Object.freeze([]);
@@ -479,6 +489,10 @@ let unlinkSink: ((node: NativeNode) => void) | null = null;
  */
 export function setUnlinkSink(sink: ((node: NativeNode) => void) | null): void { unlinkSink = sink; }
 
+let hostStateReader: ((node: NativeNode) => unknown) | null = null;
+/** Lazy inspection reader for `NativeNode.hostState` so production commits allocate zero inspection snapshots. */
+export function setHostStateReader(reader: ((node: NativeNode) => unknown) | null): void { hostStateReader = reader; }
+
 /**
  * One node of the Svelte host tree. Children form a doubly linked list, so the renderer's
  * sibling queries, inserts and keyed moves are O(1). The host reads an immutable snapshot
@@ -498,8 +512,14 @@ export class NativeNode {
   /** The current `props` object went out in a snapshot or was handed in whole: the next change copies it first. */
   private propsShared = true;
   private text: string;
-  /** What the host keeps for this node (`fabric/host.ts`): a field, not a WeakMap lookup on every flush. */
-  hostState: unknown = null;
+  /** Explicit override (virtual spans / legacy tests); falls back to lazy `hostStateReader` only when inspected. */
+  private _hostState: unknown = null;
+  get hostState(): unknown {
+    return this._hostState !== null ? this._hostState : hostStateReader !== null ? hostStateReader(this) : null;
+  }
+  set hostState(value: unknown) {
+    this._hostState = value;
+  }
   /** The host's own root of a surface: the one node it hears about before it has built anything under it. */
   surfaceRoot = false;
   /** Created by the first animation or write to `style`: most nodes never have one. */

@@ -9,8 +9,6 @@ const root = resolve(import.meta.dirname, "../../../native/svelte-core/android/s
 const kept: Record<string, string> = {
   // React Native's `PreparedLayout`: its getters are `@DoNotStrip`, and the fields are the fallback.
   "expo/modules/svelteengine/TextLayouts.kt": 'getMethod("getLayout") getMethod("getVerticalOffset") getDeclaredField("layout") getDeclaredField("verticalOffset")',
-  // The vendored Reanimated's hook, kept by its own rules (`com.swmansion.reanimated.**`).
-  "expo/modules/svelteengine/SvelteEngineModule.kt": 'Class.forName("com.swmansion.reanimated.SvelteEngineHook") getMethod("setUpdater" getMethod("setKeyboardSubscribe" getMethod("setKeyboardUnsubscribe"',
   // A field of Fabric's event dispatcher, kept by the module's `consumer-rules.pro`.
   "expo/modules/svelteengine/EventBeat.kt": 'getDeclaredField("postEventDispatchListeners")',
   // The platform's `Canvas` Z ordering before API 29 (`insertReorderBarrier` and `insertInorderBarrier` are hidden there, as `CanvasUtil` in React Native reaches them), and the

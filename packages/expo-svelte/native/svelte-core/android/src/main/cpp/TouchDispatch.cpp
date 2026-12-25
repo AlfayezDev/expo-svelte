@@ -1,8 +1,9 @@
 #include <cstdint>
-#include <vector>
 
+#include "DirectEngineBridge.h"
 #include "DirectEngineJsi.h"
 #include "SvelteEngineNative.h"
+#include "WireConstants.h"
 
 using namespace facebook;
 
@@ -10,11 +11,10 @@ namespace expo::svelteengine {
 
 namespace {
 constexpr jint kMaxPointers = 32;
-
 enum TouchType : jint { kStart = 0, kMove = 1, kEnd = 2, kCancel = 3 };
-} // namespace
+}  // namespace
 
-// Multi-pointer touch dispatch routed directly into `DirectEventRing` (0 Fabric / 0 JSON).
+// Multi-pointer touch dispatch routed into `DirectEventRing`.
 void SvelteEngineNative::dispatchTouch(
     jint surfaceId,
     jint type,
@@ -28,11 +28,9 @@ void SvelteEngineNative::dispatchTouch(
     jni::alias_ref<jfloatArray> localY,
     jdouble timestampMs) {
   (void)surfaceId;
-  if (count <= 0 || count > kMaxPointers) {
-    return;
-  }
-  jint tg[kMaxPointers];
-  jint id[kMaxPointers];
+  if (count <= 0 || count > kMaxPointers) return;
+
+  jint tg[kMaxPointers], id[kMaxPointers];
   jfloat px[kMaxPointers], py[kMaxPointers], lx[kMaxPointers], ly[kMaxPointers];
   targets->getRegion(0, count, tg);
   identifiers->getRegion(0, count, id);
@@ -41,49 +39,32 @@ void SvelteEngineNative::dispatchTouch(
   localX->getRegion(0, count, lx);
   localY->getRegion(0, count, ly);
 
-  const bool single = type == kStart || type == kEnd;
-  if (single && (changedIndex < 0 || changedIndex >= count)) {
-    return;
-  }
+  const bool single = (type == kStart || type == kEnd);
+  if (single && (changedIndex < 0 || changedIndex >= count)) return;
 
-  // Event targets in first-appearance order.
-  std::vector<int32_t> eventTargets;
+  // Unique event targets in first-appearance order (bounded stack buffer, 0 heap allocations).
+  int32_t eventTargets[kMaxPointers];
+  int32_t targetCount = 0;
   if (single) {
-    eventTargets.push_back(tg[changedIndex]);
+    eventTargets[targetCount++] = tg[changedIndex];
   } else {
     for (int i = 0; i < count; ++i) {
       bool seen = false;
-      for (int32_t t : eventTargets) seen = seen || t == tg[i];
-      if (!seen) eventTargets.push_back(tg[i]);
+      for (int32_t k = 0; k < targetCount; ++k) {
+        if (eventTargets[k] == tg[i]) { seen = true; break; }
+      }
+      if (!seen) eventTargets[targetCount++] = tg[i];
     }
   }
 
-  for (int32_t target : eventTargets) {
-    if (!isDirectTag(target)) continue;
-    expo::sveltecore::DirectEventRecord rec{};
-    rec.tag = target;
-    switch (type) {
-      case kStart: rec.kind = expo::sveltecore::DirectEventKind::TouchStart; break;
-      case kMove: rec.kind = expo::sveltecore::DirectEventKind::TouchMove; break;
-      case kEnd: rec.kind = expo::sveltecore::DirectEventKind::TouchEnd; break;
-      default: rec.kind = expo::sveltecore::DirectEventKind::TouchCancel; break;
-    }
-    const int clamped = count <= static_cast<int>(expo::sveltecore::kMaxDirectTouchPoints)
-        ? count
-        : static_cast<int>(expo::sveltecore::kMaxDirectTouchPoints);
-    rec.touchCount = static_cast<uint8_t>(clamped);
-    rec.changedIndex = static_cast<int8_t>(changedIndex < clamped ? changedIndex : -1);
-    rec.timestampMs = timestampMs;
-    for (int i = 0; i < clamped; ++i) {
-      rec.touches[i].target = tg[i];
-      rec.touches[i].identifier = id[i];
-      rec.touches[i].pageX = px[i];
-      rec.touches[i].pageY = py[i];
-      rec.touches[i].localX = lx[i];
-      rec.touches[i].localY = ly[i];
-    }
-    pushDirectEvent(rec);
+  auto sess = androidBridgeSession();
+  for (int32_t k = 0; k < targetCount; ++k) {
+    const int32_t target = eventTargets[k];
+    if (!expo::sveltecore::isDirectTag(target) && !expo::sveltecore::isVirtualSpanTag(target)) continue;
+    expo::sveltecore::bridge::dispatchTouch(
+        sess, androidWakeNoop, target, type, timestampMs, changedIndex, static_cast<uint32_t>(count),
+        tg, id, px, py, lx, ly);
   }
 }
 
-} // namespace expo::svelteengine
+}  // namespace expo::svelteengine

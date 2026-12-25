@@ -176,12 +176,41 @@ object Commands {
     return floatArrayOf(side("left"), side("top"), side("right"), side("bottom"))
   }
 
-  /** Applies the box of [node] again with these corner radii (px, in the order of record 3): the shared decoder path with the view's current values read back, as `setNativeProps` does. */
+  /** Applies the box of [node] again with these corner radii (px, in the order of record 3), preserving Layer-0 `base*` state during active animations. */
   fun restyle(view: View, node: expo.modules.svelteengine.views.NodeState, tl: Float, tr: Float, br: Float, bl: Float) {
     val p = PropSet()
-    snapshot(view, node, p)
+    snapshotBase(view, node, p)
+    val prevBaseRadii = node.baseRadii.copyOf()
     p.radii[0] = tl; p.radii[1] = tr; p.radii[2] = br; p.radii[3] = bl
     Props.applyCommon(view, node, p, false)
+    prevBaseRadii.copyInto(node.baseRadii)
+  }
+
+  private fun snapshotBase(view: View, node: expo.modules.svelteengine.views.NodeState, p: PropSet) {
+    p.bg = node.baseBg
+    p.opacity = node.baseOpacity
+    node.baseRadii.copyInto(p.radii)
+    node.border.copyInto(p.border)
+    p.borderColor = node.baseBorderColor
+    node.style?.let { p.style.copyFrom(it) }
+    p.style.originXUnit = node.baseOriginXUnit; p.style.originX = node.baseOriginX
+    p.style.originYUnit = node.baseOriginYUnit; p.style.originY = node.baseOriginY
+    p.transform[0] = node.baseTx
+    p.transform[1] = node.baseTy
+    p.transform[2] = node.baseSx
+    p.transform[3] = node.baseSy
+    p.transform[4] = node.baseRot
+    p.overflow = node.overflow
+    p.pointer = node.basePointer
+    p.viewFlags = node.baseViewFlags
+    p.hitSlop = node.hitSlop?.copyOf()
+    p.zIndex = node.baseZIndex
+    p.elevation = node.baseElevation
+    p.accessible = if (view.isFocusable) 1 else 0
+    p.role = node.role
+    p.testID = node.testID
+    p.label = node.label
+    node.a11y?.let { p.a11y.copyFrom(it); p.a11y.touched = true }
   }
 
   private fun snapshot(view: View, node: expo.modules.svelteengine.views.NodeState, p: PropSet) {
@@ -223,10 +252,6 @@ object Commands {
     }
   }
 
-  /**
-   * Decomposes a transform into translate/scale/rotate (see SPEC prop 6). Operations are accumulated, so the result
-   * is exact for the common single-purpose transforms but not for order-dependent mixes. Also takes a 16-number matrix.
-   */
   /** `transformOrigin` (`[x, y, z]` after JavaScript's `processTransformOrigin`: a number is dp, `"50%"` a percentage) into [style]'s origin; null puts it back to the centre. */
   private fun origin(v: Any?, density: Float, style: StyleRecords) {
     val values = FloatArray(2)
@@ -243,6 +268,10 @@ object Commands {
     style.originXUnit = xUnit; style.originX = values[0]; style.originYUnit = yUnit; style.originY = values[1]
   }
 
+  /**
+   * Decomposes a transform into translate/scale/rotate (see SPEC prop 6). Operations are accumulated, so the result
+   * is exact for the common single-purpose transforms but not for order-dependent mixes. Also takes a 16-number matrix.
+   */
   private fun transform(v: Any?, density: Float, out: FloatArray) {
     out[0] = 0f; out[1] = 0f; out[2] = 1f; out[3] = 1f; out[4] = 0f
     val list = v as? List<*> ?: return

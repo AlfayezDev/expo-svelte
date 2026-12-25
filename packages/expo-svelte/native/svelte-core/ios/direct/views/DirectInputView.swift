@@ -44,10 +44,8 @@ public final class SvelteEngineTextView: UITextView {
 }
 
 /// Direct Engine text input host (`Kind::kInput`).
-///
-/// Enforces Mutant #17 (Arabic/CJK IME protection):
-/// - NEVER overwrites `.text` from a JS prop/state echo while `markedTextRange != nil`!
-/// - Tracks monotonic `nativeEventCount` so stale JS echoes are ignored.
+/// Preserves active Arabic/CJK IME composition (`markedTextRange != nil`) and tracks monotonic
+/// `nativeEventCount` so stale JS echoes are ignored.
 public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate, UITextViewDelegate {
   public let directState: DirectNodeState
 
@@ -63,10 +61,20 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   private var lastContentSize: CGSize = .zero
   private var didAutoFocus = false
   private var selectTextOnFocus = false
+  private var baseTextColor: UIColor = .label
+  private var motionTextColorArgb: Int32? = nil
+  private var a11yIsElement: Bool = true
+  private var a11yIdentifier: String? = nil
+  private var a11yLabel: String? = nil
+  private var a11yHint: String? = nil
+  private var a11yTraits: UIAccessibilityTraits = []
+  private var a11yValue: String? = nil
+  private var a11yCustomActions: [UIAccessibilityCustomAction]? = nil
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .input)
     super.init(frame: .zero)
+    isAccessibilityElement = false
     ensureField(multiline: false)
   }
 
@@ -76,6 +84,37 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
 
   public var activeControl: UIView {
     (isMultiline ? textView : textField) ?? self
+  }
+
+  public func syncControlAccessibility(
+    isElement: Bool,
+    identifier: String?,
+    label: String?,
+    hint: String?,
+    traits: UIAccessibilityTraits,
+    value: String?,
+    customActions: [UIAccessibilityCustomAction]?
+  ) {
+    a11yIsElement = isElement
+    a11yIdentifier = identifier
+    a11yLabel = label
+    a11yHint = hint
+    a11yTraits = traits
+    a11yValue = value
+    a11yCustomActions = customActions
+    applyStoredAccessibilityToActiveControl()
+  }
+
+  private func applyStoredAccessibilityToActiveControl() {
+    let ctrl = activeControl
+    guard ctrl !== self else { return }
+    ctrl.isAccessibilityElement = a11yIsElement
+    ctrl.accessibilityIdentifier = a11yIdentifier
+    ctrl.accessibilityLabel = a11yLabel
+    ctrl.accessibilityHint = a11yHint
+    ctrl.accessibilityTraits = a11yTraits
+    if let v = a11yValue { ctrl.accessibilityValue = v }
+    ctrl.accessibilityCustomActions = a11yCustomActions
   }
 
   public func directDidUpdateLayout() {
@@ -120,7 +159,8 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       ? min(rawScale, v.maxFontScale)
       : rawScale
     let font = buildInputFont(sizePt: max(1, v.fontSize * effFontScale), weight: v.weight, italic: v.italic, family: v.family)
-    let textColor = v.hasColor ? uiColorFromArgb(v.color) : UIColor.label
+    baseTextColor = v.hasColor ? uiColorFromArgb(v.color) : UIColor.label
+    let textColor = motionTextColorArgb.map(uiColorFromArgb) ?? baseTextColor
     let placeholderColor = v.hasPlaceholderColor ? uiColorFromArgb(v.placeholderColor) : UIColor.placeholderText
     let alignment = nsAlignment(from: v.textAlign)
     let kbType = uiKeyboardType(from: v.keyboard)
@@ -186,6 +226,25 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     }
   }
 
+  /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).
+  public func setMotionTextColor(_ argb: Int32?) {
+    if motionTextColorArgb == argb { return }
+    motionTextColorArgb = argb
+    let eff = argb.map(uiColorFromArgb) ?? baseTextColor
+    textField?.textColor = eff
+    textView?.textColor = eff
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(
+      self, point: point, with: event,
+      isSelfView: { _ in true },
+      boxOnlyReturnsSuperHit: true
+    ) {
+      super.hitTest(point, with: event)
+    }
+  }
+
   /// Applies `OP_UPDATE_STATE` (Record 48 text + eventCount) without resetting any input props/styles.
   public func applyStateText(from props: DirectPropSet) {
     let v = props.views
@@ -228,7 +287,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     }
   }
 
-  // MARK: - Mutant #17 IME Guard
+  // MARK: - IME Echo Guard
 
   private func applyEchoProtectedText(
     to input: UITextInput & UIView,
@@ -237,7 +296,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     stateText: String?,
     stateCount: Int32
   ) {
-    // Hard Invariant (Mutant #17): NEVER overwrite `.text` while an Arabic/CJK IME composition is active!
+    // Do not overwrite `.text` while an Arabic/CJK IME composition is active.
     guard input.markedTextRange == nil else { return }
 
     let chosenText: String?
@@ -430,6 +489,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       addSubview(tf)
       textField = tf
     }
+    applyStoredAccessibilityToActiveControl()
     directDidUpdateLayout()
   }
 

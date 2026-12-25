@@ -34,7 +34,7 @@ private final class DirectTouchObserverRecognizer: UIGestureRecognizer, UIGestur
     super.touchesEnded(touches, with: event)
     guard let root = rootView, let hostView = view else { return }
     root.handleObservedTouchesEnded(touches, in: hostView)
-    if state == .possible { state = .failed }
+    if state == .possible && !root.hasActiveObservedTouches { state = .failed }
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -60,13 +60,9 @@ private final class DirectTouchObserverRecognizer: UIGestureRecognizer, UIGestur
   }
 }
 
-/// Root container view for a Direct Svelte Engine surface on iOS (pure `UIView`).
-///
-/// Responsibilities:
-/// - Tracks size/scale/Dynamic Type/RTL transitions (including `0x0 -> >0` cold activation, Adversarial #15)
-///   and emits atomic `SurfaceConfig` into `DirectEventRing`.
-/// - Dispatches raw multi-touch streams directly into `DirectEventRing` (`SvelteDirectBridge.dispatchTouch`)
-///   so `Pressability` & `createResponder` receive zero-JSON touch payloads directly from UIKit.
+/// Root container view for a Direct Svelte Engine surface on iOS.
+/// Tracks size/scale/Dynamic Type/RTL transitions (including `0x0 -> >0` cold activation) into
+/// `DirectEventRing` and dispatches raw multi-touch streams via `SvelteDirectBridge.dispatchTouch`.
 public final class DirectRootView: UIView {
   public var surfaceId: Int32 = 1
   public weak var gestureHost: DirectGestureHost?
@@ -137,7 +133,8 @@ public final class DirectRootView: UIView {
     guard w > 0 && h > 0 else { return }
     let scale = window?.screen.scale ?? traitCollection.displayScale
     let safeScale: CGFloat = scale > 0 ? scale : 2.0
-    let bodyPt = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+    let catTrait = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
+    let bodyPt = UIFont.preferredFont(forTextStyle: .body, compatibleWith: catTrait).pointSize
     let fontScale = max(0.5, min(4.0, bodyPt / 17.0))
     let rtl = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
 
@@ -166,6 +163,19 @@ public final class DirectRootView: UIView {
   }
 
   // MARK: - Multi-Touch Dispatch to DirectEventRing (Observed Across Root, ScrollViews & Modals)
+
+  fileprivate var hasActiveObservedTouches: Bool {
+    !activeTouches.isEmpty
+  }
+
+  public func cancelActiveObservedTouches() {
+    for key in Array(activeTouches.keys) {
+      guard var entry = activeTouches[key], !entry.cancelledByScroll else { continue }
+      entry.cancelledByScroll = true
+      activeTouches[key] = entry
+      emitTouchEvent(kind: 3, changed: entry.touch, in: self)
+    }
+  }
 
   fileprivate func handleObservedTouchesBegan(_ touches: Set<UITouch>, in hostView: UIView) {
     for t in touches {
@@ -402,6 +412,30 @@ public final class DirectView: UIView, DirectNodeView {
     clipContainer ?? self
   }
 
+  public override var accessibilityLabel: String? {
+    get {
+      if let explicit = super.accessibilityLabel, !explicit.isEmpty { return explicit }
+      if isAccessibilityElement { return Self.aggregateTextLabels(in: self) }
+      return nil
+    }
+    set { super.accessibilityLabel = newValue }
+  }
+
+  private static func aggregateTextLabels(in root: UIView) -> String? {
+    var parts: [String] = []
+    func walk(_ v: UIView) {
+      for sub in v.subviews where !sub.isHidden && sub.alpha > 0.01 && !sub.accessibilityElementsHidden {
+        if let lbl = sub.accessibilityLabel, !lbl.isEmpty, sub is DirectTextView || sub.isAccessibilityElement {
+          parts.append(lbl)
+        } else {
+          walk(sub)
+        }
+      }
+    }
+    walk(root)
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
+  }
+
   public func applyBoxDecorations(
     bgArgb: Int32,
     radii: (CGFloat, CGFloat, CGFloat, CGFloat),
@@ -461,13 +495,48 @@ public final class DirectView: UIView, DirectNodeView {
     syncDecorationsToBounds()
   }
 
+  public func prepareForDirectPoolReuse() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if let inner = clipContainer {
+      for child in inner.subviews { child.removeFromSuperview() }
+      inner.removeFromSuperview()
+      clipContainer = nil
+    }
+    for child in subviews { child.removeFromSuperview() }
+    gradientLayer?.removeFromSuperlayer()
+    gradientLayer = nil
+    borderShapeLayer?.removeFromSuperlayer()
+    borderShapeLayer = nil
+    for sl in edgeBorderLayers { sl?.removeFromSuperlayer() }
+    edgeBorderLayers.removeAll(keepingCapacity: true)
+    clipMaskLayer = nil
+    lastRadii = (0, 0, 0, 0)
+    lastUniformRadius = true
+    lastBorderWidths = (0, 0, 0, 0)
+    lastBorderColorArgb = 0
+    lastHasSides = false
+    lastBorderStyle = 0
+    lastSideColorMask = 0
+    lastSideColors = (0, 0, 0, 0)
+    lastBgArgb = 0
+    lastShadows = nil
+    lastElevation = 0
+    lastGradient = nil
+    lastWantsClip = false
+    lastHasShadow = false
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    isOpaque = false
+  }
+
   private func syncDecorationsToBounds() {
     let b = bounds
     let bgAlpha = (UInt32(bitPattern: lastBgArgb) >> 24) & 0xFF
     let bgColor: UIColor = bgAlpha > 0 ? uiColorFromArgb(lastBgArgb) : .clear
     let rawMaxR = max(max(lastRadii.0, lastRadii.1), max(lastRadii.2, lastRadii.3))
     let maxR = DirectStyleApplier.clampedCornerRadius(rawMaxR, in: b.size)
-    let needsDual = (clipContainer != nil)
+    let cornerCurve: CALayerCornerCurve = maxR >= min(b.width, b.height) * 0.5 - 0.5 ? .circular : .continuous
 
     // Sync inner clip container geometry when dual shadow+clip is active.
     if let inner = clipContainer {
@@ -480,7 +549,7 @@ public final class DirectView: UIView, DirectNodeView {
       layer.masksToBounds = false
       if lastUniformRadius {
         inner.layer.cornerRadius = maxR
-        inner.layer.cornerCurve = .continuous
+        inner.layer.cornerCurve = cornerCurve
         inner.layer.mask = nil
         clipMaskLayer = nil
       } else {
@@ -494,7 +563,7 @@ public final class DirectView: UIView, DirectNodeView {
       backgroundColor = bgColor
       if lastUniformRadius {
         layer.cornerRadius = maxR
-        layer.cornerCurve = .continuous
+        layer.cornerCurve = cornerCurve
         layer.mask = nil
         clipMaskLayer = nil
         clipsToBounds = lastWantsClip
@@ -513,7 +582,7 @@ public final class DirectView: UIView, DirectNodeView {
       }
     }
 
-    // Shadow always lives on outer `self.layer` (never clipped when `needsDual` is true!).
+    // Shadow stays on outer `self.layer` so clipping on `clipContainer` does not crop it.
     if lastHasShadow {
       DirectStyleApplier.applyShadowToLayer(
         layer, shadows: lastShadows, elevation: lastElevation, bounds: b, radii: lastRadii)
@@ -607,7 +676,6 @@ public final class DirectView: UIView, DirectNodeView {
         colors: (cL, cT, cR, cB)
       )
     }
-    _ = needsDual
   }
 
   private func clearEdgeBorderLayers() {

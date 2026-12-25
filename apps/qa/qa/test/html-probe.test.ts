@@ -172,7 +172,7 @@ describe("the HTML checks on the host: the real table, lowering, renderer and Di
 	}, 60_000);
 
 	test("a heading at the inherited size, not twice it, fails the heading check and only it", async () => {
-		const reports = await ran(builtTable(), [{ file: host, from: "{ h1: 2, h2: 1.5,", to: "{ h1: 1, h2: 1.5," }]);
+		const reports = await ran(builtTable(), [{ file: /src\/direct\/host-types\.ts$/, from: "{ h1: 2, h2: 1.5,", to: "{ h1: 1, h2: 1.5," }]);
 		expect(failed(reports)).toEqual([heading]);
 	}, 60_000);
 

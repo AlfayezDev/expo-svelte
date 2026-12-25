@@ -1,399 +1,14 @@
-#include "DirectEngineCore.h"
-
-#include <algorithm>
-#include <cassert>
-#include <cmath>
-#include <cstring>
-#include <exception>
-#include <limits>
-#include <type_traits>
+#include "CoreInternal.h"
 
 namespace expo::sveltecore {
-
-namespace {
-
-inline float bitsToFloat(int32_t bits) noexcept {
-  float f = 0.f;
-  std::memcpy(&f, &bits, sizeof(f));
-  return f;
-}
-
-inline int32_t floatToBits(float f) noexcept {
-  int32_t bits = 0;
-  std::memcpy(&bits, &f, sizeof(bits));
-  return bits;
-}
-
-inline float sanitizeFloat(float v) noexcept {
-  return std::isfinite(v) ? v : 0.f;
-}
-
-inline int32_t canonicalFloatBits(float f) noexcept {
-  if (std::isnan(f)) return 0x7FC00000;
-  if (f == 0.f) return 0;  // normalize -0.0f -> +0.0f
-  return floatToBits(f);
-}
-
-inline uint64_t fnv1aMix(uint64_t h, uint64_t v) noexcept {
-  for (int i = 0; i < 8; ++i) {
-    h ^= (v >> (i * 8)) & 0xFFu;
-    h *= 0x00000100000001B3ULL;
-  }
-  return h;
-}
-
-inline YGEdge edgeFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGEdgeLeft;
-    case 1: return YGEdgeTop;
-    case 2: return YGEdgeRight;
-    case 3: return YGEdgeBottom;
-    case 4: return YGEdgeStart;
-    case 5: return YGEdgeEnd;
-    case 6: return YGEdgeHorizontal;
-    case 7: return YGEdgeVertical;
-    default: return YGEdgeAll;
-  }
-}
-
-inline YGGutter gutterFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGGutterColumn;
-    case 1: return YGGutterRow;
-    default: return YGGutterAll;
-  }
-}
-
-// Explicit wire-code -> Yoga enum mappers (immune to Yoga 2.x vs 3.x enum ordinal shifts such as YGJustifyAuto=0).
-inline YGFlexDirection flexDirFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGFlexDirectionColumnReverse;
-    case 2: return YGFlexDirectionRow;
-    case 3: return YGFlexDirectionRowReverse;
-    default: return YGFlexDirectionColumn;
-  }
-}
-
-inline YGJustify justifyFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGJustifyCenter;
-    case 2: return YGJustifyFlexEnd;
-    case 3: return YGJustifySpaceBetween;
-    case 4: return YGJustifySpaceAround;
-    case 5: return YGJustifySpaceEvenly;
-    default: return YGJustifyFlexStart;
-  }
-}
-
-inline YGAlign alignFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGAlignAuto;
-    case 1: return YGAlignFlexStart;
-    case 2: return YGAlignCenter;
-    case 3: return YGAlignFlexEnd;
-    case 4: return YGAlignStretch;
-    case 5: return YGAlignBaseline;
-    case 6: return YGAlignSpaceBetween;
-    case 7: return YGAlignSpaceAround;
-    case 8: return YGAlignSpaceEvenly;
-    default: return YGAlignAuto;
-  }
-}
-
-inline YGWrap wrapFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGWrapWrap;
-    case 2: return YGWrapWrapReverse;
-    default: return YGWrapNoWrap;
-  }
-}
-
-inline YGPositionType positionTypeFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 0: return YGPositionTypeStatic;
-    case 2: return YGPositionTypeAbsolute;
-    default: return YGPositionTypeRelative;
-  }
-}
-
-inline YGDisplay displayFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGDisplayNone;
-    case 2: return YGDisplayContents;
-    default: return YGDisplayFlex;
-  }
-}
-
-inline int32_t wireCodeFromDisplay(YGDisplay d) noexcept {
-  switch (d) {
-    case YGDisplayNone: return 1;
-    case YGDisplayContents: return 2;
-    default: return 0;
-  }
-}
-
-inline YGOverflow overflowFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGOverflowHidden;
-    case 2: return YGOverflowScroll;
-    default: return YGOverflowVisible;
-  }
-}
-
-inline YGDirection directionFromCode(int32_t code) noexcept {
-  switch (code) {
-    case 1: return YGDirectionLTR;
-    case 2: return YGDirectionRTL;
-    default: return YGDirectionInherit;
-  }
-}
-
-inline MeasureMode measureModeFromYg(YGMeasureMode mode) noexcept {
-  switch (mode) {
-    case YGMeasureModeExactly: return MeasureMode::Exactly;
-    case YGMeasureModeAtMost: return MeasureMode::AtMost;
-    default: return MeasureMode::Undefined;
-  }
-}
-
-struct Records {
-  OutBatch &batch;
-  size_t countSlot;
-  int32_t count = 0;
-
-  explicit Records(OutBatch &b) : batch(b), countSlot(b.ops.size()) { b.putInt(0); }
-  void begin(int32_t id) {
-    batch.putInt(id);
-    ++count;
-  }
-  void putInt(int32_t v) { batch.putInt(v); }
-  void putFloat(float v) { batch.putFloat(v); }
-  int32_t addString(const std::string &s) { return batch.addString(s); }
-  void finish() { batch.ops[countSlot] = count; }
-};
-
-struct NavSinkAdapter {
-  OutBatch &batch;
-  void putInt(int32_t v) { batch.putInt(v); }
-  void putFloat(float v) { batch.putFloat(v); }
-  int32_t addString(const std::string &s) { return batch.addString(s); }
-};
-
-inline void optColorToBatch(OutBatch &b, bool set, int32_t argb) {
-  b.putInt(set ? 1 : 0);
-  b.putInt(set ? argb : 0);
-}
-
-inline float resolveEdgeFloat(
-    const std::optional<float> &all,
-    const std::optional<float> &phys,
-    const std::optional<float> &logical) noexcept {
-  if (logical.has_value()) return *logical;
-  if (phys.has_value()) return *phys;
-  if (all.has_value()) return *all;
-  return 0.f;
-}
-
-inline void resolveBorderWidths(const NodeProps &p, bool rtl, float out[4]) noexcept {
-  auto l = p.borderL;
-  auto r = p.borderR;
-  auto st = p.borderStart;
-  auto en = p.borderEnd;
-  if (rtl) {
-    expo::svelteengine::stylewire::turnLeftAndRight(l, r, st, en);
-  }
-  out[0] = resolveEdgeFloat(p.borderAll, l, rtl ? en : st);
-  out[1] = p.borderT.value_or(p.borderAll.value_or(0.f));
-  out[2] = resolveEdgeFloat(p.borderAll, r, rtl ? st : en);
-  out[3] = p.borderB.value_or(p.borderAll.value_or(0.f));
-}
-
-inline void resolveBorderRadii(
-    const NodeProps &p,
-    bool rtl,
-    float widthDp,
-    float heightDp,
-    float out[4]) noexcept {
-  const float pctRef = (widthDp > 0.f && heightDp > 0.f)
-      ? std::min(widthDp, heightDp)
-      : (widthDp > 0.f ? widthDp : (heightDp > 0.f ? heightDp : 0.f));
-  auto eval = [&](const std::optional<float> &opt, uint32_t bit) -> std::optional<float> {
-    if (!opt.has_value()) return std::nullopt;
-    const float v = *opt;
-    return (p.radiusPercentMask & (1u << bit)) ? (v * 0.01f * pctRef) : v;
-  };
-  const float allDp = (p.radiusPercentMask & 1u) ? (p.radiusAll * 0.01f * pctRef) : p.radiusAll;
-  auto tl = eval(p.radiusTL, 1);
-  auto tr = eval(p.radiusTR, 2);
-  auto br = eval(p.radiusBR, 3);
-  auto bl = eval(p.radiusBL, 4);
-  auto ts = eval(p.radiusTS, 5);
-  auto te = eval(p.radiusTE, 6);
-  auto bs = eval(p.radiusBS, 7);
-  auto be = eval(p.radiusBE, 8);
-  if (rtl) {
-    expo::svelteengine::stylewire::turnLeftAndRight(tl, tr, ts, te);
-    expo::svelteengine::stylewire::turnLeftAndRight(bl, br, bs, be);
-  }
-  out[0] = (rtl ? te : ts).value_or(tl.value_or(allDp));
-  out[1] = (rtl ? ts : te).value_or(tr.value_or(allDp));
-  out[2] = (rtl ? bs : be).value_or(br.value_or(allDp));
-  out[3] = (rtl ? be : bs).value_or(bl.value_or(allDp));
-}
-
-inline expo::svelteengine::stylewire::Sides resolveBorderSides(const NodeProps &p, bool rtl) noexcept {
-  auto l = p.borderColorL;
-  auto r = p.borderColorR;
-  auto st = p.borderColorStart;
-  auto en = p.borderColorEnd;
-  if (rtl) {
-    expo::svelteengine::stylewire::turnLeftAndRight(l, r, st, en);
-  }
-  const std::optional<int32_t> resolved[4] = {
-      (rtl ? en : st).has_value() ? (rtl ? en : st) : (l.has_value() ? l : p.borderColorAll),
-      p.borderColorT.has_value() ? p.borderColorT : p.borderColorAll,
-      (rtl ? st : en).has_value() ? (rtl ? st : en) : (r.has_value() ? r : p.borderColorAll),
-      p.borderColorB.has_value() ? p.borderColorB : p.borderColorAll,
-  };
-  expo::svelteengine::stylewire::Sides sides;
-  sides.style = p.borderStyle;
-  for (int i = 0; i < 4; ++i) {
-    sides.set[i] = resolved[i].has_value();
-    sides.color[i] = sides.set[i] ? *resolved[i] : 0;
-  }
-  return sides;
-}
-
-inline bool readInt(const int32_t *cmds, uint32_t &cursor, uint32_t end, int32_t &out) noexcept {
-  if (cursor >= end) return false;
-  out = cmds[cursor++];
-  return true;
-}
-
-inline bool readFloat(const int32_t *cmds, uint32_t &cursor, uint32_t end, float &out) noexcept {
-  int32_t bits = 0;
-  if (!readInt(cmds, cursor, end, bits)) return false;
-  out = bitsToFloat(bits);
-  return true;
-}
-
-inline bool readStringIdx(
-    const int32_t *cmds,
-    uint32_t &cursor,
-    uint32_t end,
-    const std::string *strings,
-    uint32_t stringCount,
-    bool &hasStr,
-    std::string &out) {
-  int32_t idx = -1;
-  if (!readInt(cmds, cursor, end, idx)) return false;
-  if (idx < 0) {
-    hasStr = false;
-    out.clear();
-    return true;
-  }
-  if (static_cast<uint32_t>(idx) >= stringCount) return false;
-  hasStr = true;
-  out = strings[idx];
-  return true;
-}
-
-inline bool readStringIdx(
-    const int32_t *cmds,
-    uint32_t &cursor,
-    uint32_t end,
-    const std::string *strings,
-    uint32_t stringCount,
-    std::string &out) {
-  bool unused = false;
-  return readStringIdx(cmds, cursor, end, strings, stringCount, unused, out);
-}
-
-void encodeTextRecords(
-    Records &r,
-    const ParagraphSpec &ts,
-    int32_t slotTag,
-    int32_t lastPreparedHandle,
-    int32_t paraRtl,
-    float scale,
-    float fontScale,
-    bool includeFragments) {
-  OutBatch &out = r.batch;
-  r.begin(kRecParagraph);
-  out.putInt(ts.alignment);
-  out.putInt(ts.maxLines);
-  out.putInt(ts.ellipsize);
-  const bool hasExtra = ts.breakStrategy != 1 || !ts.includeFontPadding || ts.hyphenation != 0 ||
-      ts.adjustsFontSizeToFit || !std::isnan(ts.minimumFontSizePx) || ts.textAlignVertical != 0 || paraRtl != 0;
-  if (hasExtra) {
-    r.begin(kRecParagraphExtra);
-    out.putInt(ts.breakStrategy);
-    out.putInt(ts.includeFontPadding ? 1 : 0);
-    out.putInt(ts.hyphenation);
-    out.putInt(ts.adjustsFontSizeToFit ? 1 : 0);
-    out.putFloat(ts.minimumFontSizePx);
-    out.putInt(ts.textAlignVertical);
-    out.putInt(paraRtl);
-  }
-  if (!includeFragments) return;
-  for (const auto &f : ts.fragments) {
-    const float mult = DeterministicHostMeasurer::effectiveFontScale(
-        fontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
-    r.begin(kRecFragment);
-    out.putInt(out.addString(f.text));
-    out.putFloat(sanitizeFloat(f.fontSizeDp * mult * scale));
-    out.putInt(f.color);
-    out.putInt(f.fontWeight);
-    out.putInt(f.italic ? 1 : 0);
-    out.putInt(f.fontFamily.empty() ? -1 : out.addString(f.fontFamily));
-    out.putFloat(sanitizeFloat(f.letterSpacingDp * mult * scale));
-    out.putFloat(sanitizeFloat(f.lineHeightDp * mult * scale));
-    const bool hasFragExtra = f.flags != 0 || f.transform != 0 || f.backgroundColor != 0 ||
-        !std::isnan(f.opacity) || f.shadowDxDp != 0.f || f.shadowDyDp != 0.f ||
-        f.shadowRadiusDp != 0.f || f.shadowColor != 0 || f.fontVariant != 0;
-    if (hasFragExtra) {
-      r.begin(kRecFragmentExtra);
-      out.putInt(f.flags);
-      out.putInt(f.transform);
-      out.putInt(f.backgroundColor);
-      out.putFloat(f.opacity);
-      out.putFloat(sanitizeFloat(f.shadowDxDp * scale));
-      out.putFloat(sanitizeFloat(f.shadowDyDp * scale));
-      out.putFloat(sanitizeFloat(f.shadowRadiusDp * scale));
-      out.putInt(f.shadowColor);
-      out.putInt(f.fontVariant);
-    }
-    a11y::encodeFragmentTarget(r, f.targetTag != 0 ? f.targetTag : slotTag, f.isLink);
-  }
-  if (lastPreparedHandle >= 0) {
-    r.begin(kRecPreparedLayout);
-    out.putInt(out.addPreparedObject(lastPreparedHandle));
-  }
-}
-
-void appendForeignFrame(OutBatch &out, int32_t tag, const CommittedLayout &lm, float wScale, float density) {
-  const float xWire = bitsToFloat(lm.xPxBits);
-  const float yWire = bitsToFloat(lm.yPxBits);
-  const float wWire = bitsToFloat(lm.wPxBits);
-  const float hWire = bitsToFloat(lm.hPxBits);
-  const float safeDensity = density > 0.f ? density : 1.f;
-  if (wScale > 0.f && std::abs(wScale - safeDensity) < 1e-4f) {
-    const int32_t rw = static_cast<int32_t>(std::floor(xWire + wWire + 0.5f) - std::floor(xWire + 0.5f));
-    const int32_t rh = static_cast<int32_t>(std::floor(yWire + hWire + 0.5f) - std::floor(yWire + 0.5f));
-    out.foreignFrames.push_back({tag, rw, rh, rw / safeDensity, rh / safeDensity});
-  } else {
-    const int32_t rw = static_cast<int32_t>(std::floor((xWire + wWire) * safeDensity + 0.5f) - std::floor(xWire * safeDensity + 0.5f));
-    const int32_t rh = static_cast<int32_t>(std::floor((yWire + hWire) * safeDensity + 0.5f) - std::floor(yWire * safeDensity + 0.5f));
-    out.foreignFrames.push_back({tag, rw, rh, wWire, hWire});
-  }
-}
-
-}  // namespace
+using namespace detail;
 
 DirectEngineCore::DirectEngineCore(HostMeasurer *measurer)
     : measurer_(measurer ? measurer : &defaultMeasurer_) {
   ygConfig_ = YGConfigNew();
   assert(ygConfig_ != nullptr);
+  // Store `this` once on YGConfig so every YGNode packs `slot + 1` in its context pointer (0 heap allocs).
+  YGConfigSetContext(ygConfig_, this);
   // Match React Native classic Yoga behavior on Android.
   YGConfigSetErrata(ygConfig_, YGErrataClassic);
   YGConfigSetPointScaleFactor(ygConfig_, 1.0f);
@@ -463,14 +78,53 @@ void DirectEngineCore::drainYgNodePool() {
   ygNodePool_.clear();
 }
 
+void DirectEngineCore::releaseSlotSlabs(uint16_t slot, Kind prevKind) noexcept {
+  auto &p = props_[slot];
+  auto &a = aux_[slot];
+  const bool skipResetM20 = (dstMutant_ == 20);
+  if (p.edgeSlab != kNoSlab) edgePool_.release(p.edgeSlab);
+  if (p.decorSlab != kNoSlab) decorPool_.release(p.decorSlab, skipResetM20);
+  if (p.a11ySlab != kNoSlab) a11yPool_.release(p.a11ySlab);
+  if (p.kindSlab != kNoSlab) {
+    switch (prevKind) {
+      case kScroll: scrollPool_.release(p.kindSlab); break;
+      case kInput: inputPool_.release(p.kindSlab); break;
+      case kSwitch: switchPool_.release(p.kindSlab); break;
+      case kProgress: spinnerPool_.release(p.kindSlab); break;
+      case kImage: imagePool_.release(p.kindSlab); break;
+      case kModal: modalPool_.release(p.kindSlab); break;
+      case kList: listPool_.release(p.kindSlab, skipResetM20); break;
+      case kSwipeRow: swipePool_.release(p.kindSlab); break;
+      case kBlur: blurPool_.release(p.kindSlab); break;
+      case kDirectPlugin: pluginPool_.release(p.kindSlab); break;
+      case kCanvas: canvasPool_.release(p.kindSlab); break;
+      default:
+        assert(false && "Unexpected kindSlab on non-kind slot");
+        p.kindSlab = kNoSlab;
+        break;
+    }
+  }
+  if (a.textSlab != kNoSlab) textPool_.release(a.textSlab);
+  if (a.navSlab != kNoSlab) navPool_.release(a.navSlab);
+  if (a.overrideSlab != kNoSlab) overridePool_.release(a.overrideSlab);
+}
+
+void DirectEngineCore::cascadeReclaimTag(int32_t tag, bool inDestroySurface) noexcept {
+  if (tag == 0) return;
+  if (motionCore_ != nullptr) {
+    motionCore_->releaseOwnedByTag(tag);
+  }
+  if (gestureCore_ != nullptr && !(inDestroySurface && dstMutant_ == 22)) {
+    gestureCore_->detachTag(tag);
+  }
+}
+
 void DirectEngineCore::ensureParallelCapacity(uint32_t cap) {
   if (ygNodes_.size() >= cap) return;
   ygNodes_.resize(cap, nullptr);
   modalRootYg_.resize(cap, nullptr);
-  measureCtx_.resize(cap);
   props_.resize(cap);
   aux_.resize(cap);
-  animatedLayoutOverrides_.resize(cap);
   std::lock_guard<std::mutex> lock(scrollMutex_);
   scrollOffsetTag_.resize(cap, 0);
   scrollOffsetX_.resize(cap, 0.f);
@@ -489,40 +143,50 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   ensureParallelCapacity(arena_.capacity());
   assert(ygNodes_[slot] == nullptr);
   assert(modalRootYg_[slot] == nullptr);
+  assert(props_[slot].kindSlab == kNoSlab);
+  assert(props_[slot].edgeSlab == kNoSlab);
+  assert(props_[slot].decorSlab == kNoSlab);
+  assert(props_[slot].a11ySlab == kNoSlab);
+  assert(aux_[slot].textSlab == kNoSlab);
+  assert(aux_[slot].navSlab == kNoSlab);
+  assert(aux_[slot].overrideSlab == kNoSlab);
 
-  if (props_[slot].propsTouched) {
-    // Fallback if a slot was reset outside `releaseSlotYogaAndAux` (should already be clean).
-    props_[slot] = NodeProps{};
-  }
+  props_[slot] = NodeProps{};
   auto &a = aux_[slot];
   a.propsDirty = true;
   a.stateDirty = kindHasState(kind);
   a.childrenDirty = false;
+  a.inDirtyList = false;
+  a.layoutMutated = false;
+  a.boundaryOriginValid = false;
   a.createdOnWire = false;
   a.insertedOnWire = false;
   a.pendingDeleteOnWire = false;
+  a.visibilityDirty = false;
+  a.hasCulledChildren = false;
+  a.visibility = kVisVisible;
   a.emittedMask = 0;
   a.committedParent = kNoSlot;
   a.committedChildren.clear();
   a.committedLayout = CommittedLayout{};
+  a.boundaryLeftDp = 0.f;
+  a.boundaryTopDp = 0.f;
+  a.modalLayoutDirty = false;
   a.lastPreparedHandle = -1;
-  a.textSpec.reset();
-  a.navSpec.reset();
-  animatedLayoutOverrides_[slot].clear();
+  markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
-    if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
-    if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
-    if (slot < listPlacedTag_.size()) listPlacedTag_[slot] = 0;
+    scrollOffsetTag_[slot] = 0;
+    scrollOffsetX_[slot] = 0.f;
+    scrollOffsetY_[slot] = 0.f;
+    animTransformTag_[slot] = 0;
+    listPlacedTag_[slot] = 0;
   }
 
   YGNodeRef node = allocYgNode();
   ygNodes_[slot] = node;
-
-  if (!measureCtx_[slot]) {
-    measureCtx_[slot] = std::make_unique<YogaMeasureCtx>(YogaMeasureCtx{this, slot});
-  }
-  YGNodeSetContext(node, measureCtx_[slot].get());
+  // Pointer-packed slot index (`slot + 1` so slot 0 is non-null); `this` lives on `ygConfig_`.
+  YGNodeSetContext(node, reinterpret_cast<void *>(static_cast<uintptr_t>(slot) + 1u));
 
   if (kind == kText || kind == kInput || kind == kSwitch || kind == kProgress || kind == kImage || kind == kForeign) {
     YGNodeSetMeasureFunc(node, &DirectEngineCore::yogaMeasureTrampoline);
@@ -532,22 +196,16 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
     YGNodeSetMinContentHeight(node, 0.f);
   }
   if (kind == kScroll) {
+    props_[slot].setClipsToBounds(true);
     YGNodeStyleSetOverflow(node, YGOverflowScroll);
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
-    std::lock_guard<std::mutex> lock(scrollMutex_);
-    scrollOffsetTag_[slot] = 0;
-    scrollOffsetX_[slot] = 0.f;
-    scrollOffsetY_[slot] = 0.f;
   }
   if (kind == kList) {
+    props_[slot].setClipsToBounds(true);
     YGNodeStyleSetOverflow(node, YGOverflowHidden);
     YGNodeSetMinContentWidth(node, 0.f);
     YGNodeSetMinContentHeight(node, 0.f);
-    std::lock_guard<std::mutex> lock(scrollMutex_);
-    scrollOffsetTag_[slot] = 0;
-    scrollOffsetX_[slot] = 0.f;
-    scrollOffsetY_[slot] = 0.f;
   }
   if (kind == kModal) {
     // Modal placeholder sits at 0x0 in main tree; its children live in a detached modal Yoga root.
@@ -579,16 +237,14 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
     assert(activeModalCount_ > 0);
     --activeModalCount_;
   }
-  aux_[slot].textSpec.reset();
-  aux_[slot].navSpec.reset();
-  animatedLayoutOverrides_[slot].clear();
+  releaseSlotSlabs(slot, arena_.kindOf(slot));
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
-    if (slot < scrollOffsetTag_.size()) scrollOffsetTag_[slot] = 0;
-    if (slot < animTransformTag_.size()) animTransformTag_[slot] = 0;
-    if (slot < listPlacedTag_.size()) listPlacedTag_[slot] = 0;
+    scrollOffsetTag_[slot] = 0;
+    animTransformTag_[slot] = 0;
+    listPlacedTag_[slot] = 0;
   }
-  props_[slot].reset(arena_.kindOf(slot));
+  props_[slot] = NodeProps{};
   if (!preserveCommittedChildren) {
     aux_[slot].committedChildren.clear();
   }
@@ -597,7 +253,114 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   aux_[slot].createdOnWire = false;
   aux_[slot].insertedOnWire = false;
   aux_[slot].pendingDeleteOnWire = false;
+  aux_[slot].visibilityDirty = false;
+  aux_[slot].hasCulledChildren = false;
+  aux_[slot].visibility = kVisVisible;
+  aux_[slot].inDirtyList = false;
+  aux_[slot].layoutMutated = false;
+  aux_[slot].boundaryOriginValid = false;
   aux_[slot].lastPreparedHandle = -1;
+}
+
+void DirectEngineCore::enqueueDirtySlot(uint16_t slot) {
+  if (dstMutant_ == 30) return;  // Anti-theatre mutant M30: drop dirty-list registration to prove DST catches missed updates.
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  if (!aux_[slot].inDirtyList) {
+    aux_[slot].inDirtyList = true;
+    surfaceDirty_[sIdx].dirtySlots.push_back(slot);
+  }
+}
+
+void DirectEngineCore::markSurfaceStructuralDirty(uint8_t surfIdx) noexcept {
+  if (surfIdx >= kMaxSurfaces) return;
+  auto &sd = surfaceDirty_[surfIdx];
+  sd.structuralDirty = true;
+  sd.layoutDirty = true;
+  sd.fullLayoutDirty = true;
+}
+
+void DirectEngineCore::markSlotLayoutDirty(uint16_t slot) {
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  auto &sd = surfaceDirty_[sIdx];
+  sd.layoutDirty = true;
+  if (!aux_[slot].layoutMutated) {
+    if (sd.layoutDirtySlots.size() < kMaxBoundaryDirtySlots) {
+      aux_[slot].layoutMutated = true;
+      sd.layoutDirtySlots.push_back(slot);
+    } else {
+      sd.fullLayoutDirty = true;
+    }
+  }
+}
+
+void DirectEngineCore::recordPreparedTextSlot(uint16_t slot) {
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  surfaceDirty_[sIdx].preparedTextSlots.push_back(slot);
+}
+
+bool DirectEngineCore::isFixedBoxText(uint16_t slot) const noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  if (!yg) return false;
+  const YGValue w = YGNodeStyleGetWidth(yg);
+  const YGValue h = YGNodeStyleGetHeight(yg);
+  if (w.unit != YGUnitPoint || h.unit != YGUnitPoint) return false;
+  if (!std::isfinite(w.value) || !std::isfinite(h.value) || w.value < 0.f || h.value < 0.f) return false;
+  return true;
+}
+
+bool DirectEngineCore::isDisplayNone(uint16_t slot) const noexcept {
+  YGNodeRef yg = ygNodes_[slot];
+  return yg != nullptr && YGNodeStyleGetDisplay(yg) == YGDisplayNone;
+}
+
+CoreStatus DirectEngineCore::setNodeVisibility(int32_t tag, uint8_t vis) {
+  if (vis > kVisBackground) return CoreStatus::InvalidOpcode;
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
+  if (aux_[slot].visibility == vis) return CoreStatus::Ok;
+  aux_[slot].visibility = vis;
+  aux_[slot].visibilityDirty = true;
+  enqueueDirtySlot(slot);
+  if (motionCore_ != nullptr) {
+    (void)motionCore_->setTagVisibility(tag, vis);
+  }
+  return CoreStatus::Ok;
+}
+
+CoreStatus DirectEngineCore::setSurfaceVisibility(int32_t surfaceId, uint8_t vis) {
+  if (vis > kVisBackground) return CoreStatus::InvalidOpcode;
+  const int32_t idx = arena_.findSurfaceIndex(surfaceId);
+  if (idx < 0) return CoreStatus::SurfaceNotFound;
+  const auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
+  uint32_t hops = 0;
+  for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
+       s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
+    const uint16_t slot = static_cast<uint16_t>(s);
+    if (aux_[slot].visibility != vis) {
+      aux_[slot].visibility = vis;
+      aux_[slot].visibilityDirty = true;
+      enqueueDirtySlot(slot);
+      if (motionCore_ != nullptr) {
+        (void)motionCore_->setTagVisibility(arena_.tagOf(slot), vis);
+      }
+    }
+  }
+  return CoreStatus::Ok;
+}
+
+uint8_t DirectEngineCore::nodeVisibility(int32_t tag) const noexcept {
+  uint16_t slot = 0;
+  if (!arena_.resolveTag(tag, slot)) return kVisVisible;
+  return aux_[slot].visibility;
+}
+
+void DirectEngineCore::drainImmediateReclaimedSlots(std::vector<uint16_t> &out) noexcept {
+  if (immediateReclaimedSlots_.empty()) return;
+  out.insert(out.end(), immediateReclaimedSlots_.begin(), immediateReclaimedSlots_.end());
+  immediateReclaimedSlots_.clear();
 }
 
 YGSize DirectEngineCore::yogaMeasureTrampoline(
@@ -606,10 +369,13 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
     YGMeasureMode widthMode,
     float height,
     YGMeasureMode heightMode) {
-  auto *ctx = static_cast<YogaMeasureCtx *>(YGNodeGetContext(node));
-  if (!ctx || !ctx->core) return YGSize{0.f, 0.f};
-  DirectEngineCore &core = *ctx->core;
-  const uint16_t slot = ctx->slot;
+  const uintptr_t packedSlot = reinterpret_cast<uintptr_t>(YGNodeGetContext(node));
+  if (packedSlot == 0u) return YGSize{0.f, 0.f};
+  const YGConfigConstRef cfg = YGNodeGetConfig(const_cast<YGNodeRef>(node));
+  auto *corePtr = static_cast<DirectEngineCore *>(cfg ? YGConfigGetContext(cfg) : nullptr);
+  if (!corePtr) return YGSize{0.f, 0.f};
+  DirectEngineCore &core = *corePtr;
+  const uint16_t slot = static_cast<uint16_t>(packedSlot - 1u);
   const Kind kind = core.arena_.kindOf(slot);
   const MeasureMode wm = measureModeFromYg(widthMode);
   const MeasureMode hm = measureModeFromYg(heightMode);
@@ -617,16 +383,21 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
 
   switch (kind) {
     case kText: {
-      if (core.aux_[slot].textSpec) {
+      const uint16_t tsIdx = core.aux_[slot].textSlab;
+      if (tsIdx != kNoSlab) {
         const bool nodeRtl = core.resolveNodeRtl(slot, core.activeRtl_);
+        ++core.commitTextMeasures_;
         res = core.measurer_->measureText(
-            *core.aux_[slot].textSpec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, nodeRtl);
+            core.textPool_.at(tsIdx).spec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, nodeRtl);
         core.aux_[slot].lastPreparedHandle = res.preparedObjectIndex;
+        if (res.preparedObjectIndex >= 0) core.recordPreparedTextSlot(slot);
       }
       break;
     }
     case kInput: {
-      const auto &inp = core.props_[slot].input;
+      static const InputState kDefaultInput{};
+      const uint16_t kIdx = core.props_[slot].kindSlab;
+      const InputState &inp = kIdx != kNoSlab ? core.inputPool_.at(kIdx) : kDefaultInput;
       InputMeasureSpec req;
       req.text = inp.text;
       req.placeholder = inp.placeholder;
@@ -642,18 +413,23 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
     case kSwitch:
       res = core.measurer_->measureIntrinsicView(kSwitch, 0, core.activeDensity_);
       break;
-    case kProgress:
-      res = core.measurer_->measureIntrinsicView(kProgress, core.props_[slot].spinner.styleCode, core.activeDensity_);
+    case kProgress: {
+      const uint16_t kIdx = core.props_[slot].kindSlab;
+      const int32_t styleCode = kIdx != kNoSlab ? core.spinnerPool_.at(kIdx).styleCode : 0;
+      res = core.measurer_->measureIntrinsicView(kProgress, styleCode, core.activeDensity_);
       break;
+    }
     case kImage: {
-      const auto &img = core.props_[slot].image;
-      res.widthDp = wm == MeasureMode::Exactly ? width : img.widthDp;
-      res.heightDp = hm == MeasureMode::Exactly ? height : img.heightDp;
+      const uint16_t kIdx = core.props_[slot].kindSlab;
+      const float imgW = kIdx != kNoSlab ? core.imagePool_.at(kIdx).widthDp : 0.f;
+      const float imgH = kIdx != kNoSlab ? core.imagePool_.at(kIdx).heightDp : 0.f;
+      res.widthDp = wm == MeasureMode::Exactly ? width : imgW;
+      res.heightDp = hm == MeasureMode::Exactly ? height : imgH;
       break;
     }
     case kForeign: {
       const auto &p = core.props_[slot];
-      if (p.hasExplicitWidth && p.hasExplicitHeight) {
+      if (p.hasExplicitWidth() && p.hasExplicitHeight()) {
         res.widthDp = wm == MeasureMode::Undefined ? 0.f : width;
         res.heightDp = hm == MeasureMode::Undefined ? 0.f : height;
       } else {
@@ -676,7 +452,10 @@ CoreStatus DirectEngineCore::createSurface(
     bool rtl) {
   uint32_t idx = 0;
   const CoreStatus st = arena_.createSurface(surfaceId, widthDp, heightDp, density, fontScale, rtl, idx);
-  if (st == CoreStatus::Ok && idx < kMaxSurfaces) surfaceLayoutConfigDirty_[idx] = true;
+  if (st == CoreStatus::Ok && idx < kMaxSurfaces) {
+    surfaceLayoutConfigDirty_[idx] = true;
+    surfaceDirty_[idx].resetAll();
+  }
   return st;
 }
 
@@ -699,6 +478,7 @@ CoreStatus DirectEngineCore::setSurfaceConfig(
   if (fontScale > 0.f) surf->fontScale = fontScale;
   surf->rtl = rtl;
   surfaceLayoutConfigDirty_[idx] = true;
+  markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
 
   // Broadcast config invalidations across all surface nodes so Yoga re-measures leaf text/inputs
   // and re-encodes RTL borders and colors.
@@ -722,7 +502,7 @@ CoreStatus DirectEngineCore::setSurfaceConfig(
       }
     }
     if (rtlChanged && dstMutant_ != 4 && ygNodes_[slot] != nullptr) {
-      syncYogaBordersForRtl(slot, rtl);
+      syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
       if (YGNodeHasMeasureFunc(ygNodes_[slot])) YGNodeMarkDirty(ygNodes_[slot]);
     }
   }
@@ -738,8 +518,8 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
     outBatch->surfaceId = surfaceId;
   }
 
-  std::vector<uint16_t> toTearDown;
-  toTearDown.reserve(surf->nodeCount);
+  auto &toTearDown = scratchOrdered_;
+  toTearDown.clear();
   uint32_t hops = 0;
   for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity(); s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
     toTearDown.push_back(static_cast<uint16_t>(s));
@@ -767,77 +547,95 @@ CoreStatus DirectEngineCore::destroySurface(int32_t surfaceId, OutBatch *outBatc
       outBatch->putInt(tag);
     }
     releaseSlotYogaAndAux(slot);
+    cascadeReclaimTag(tag, /*inDestroySurface=*/true);
     const CoreStatus st = arena_.transitionToPendingReclaim(slot);
     assert(st == CoreStatus::Ok);
     (void)st;
-    if (!emitDel) {
+    if (!outBatch || !emitDel) {
       const CoreStatus r = arena_.reclaimSlot(slot);
       assert(r == CoreStatus::Ok);
       (void)r;
+      if (outBatch && immediateReclaimedSlots_.size() < kMaxSlots) {
+        immediateReclaimedSlots_.push_back(slot);
+      }
     }
   }
   // Drain any already-pending deletes belonging to this surface so slots never strand in PendingReclaim
   // and live views on the surface are cleaned up when `outBatch` is emitted.
   {
-    std::vector<PendingDelete> remaining;
-    remaining.reserve(pendingDeleteQueue_.size());
-    for (const auto &pd : pendingDeleteQueue_) {
+    size_t keep = 0;
+    for (size_t i = 0; i < pendingDeleteQueue_.size(); ++i) {
+      const auto &pd = pendingDeleteQueue_[i];
       if (pd.surfaceId == surfaceId) {
+        const int32_t tag = arena_.tagOf(pd.slot);
         const bool pendingOnWire = aux_[pd.slot].pendingDeleteOnWire;
         aux_[pd.slot].committedChildren.clear();
         aux_[pd.slot].pendingDeleteOnWire = false;
+        cascadeReclaimTag(tag, /*inDestroySurface=*/true);
         if (outBatch && pendingOnWire) {
           outBatch->putInt(kOpDelete);
-          outBatch->putInt(arena_.tagOf(pd.slot));
+          outBatch->putInt(tag);
         } else if (arena_.stateOf(pd.slot) == SlotState::PendingReclaim) {
           const CoreStatus r = arena_.reclaimSlot(pd.slot);
           assert(r == CoreStatus::Ok);
           (void)r;
+          if (outBatch && immediateReclaimedSlots_.size() < kMaxSlots) {
+            immediateReclaimedSlots_.push_back(pd.slot);
+          }
         }
       } else {
-        remaining.push_back(pd);
+        pendingDeleteQueue_[keep++] = pd;
       }
     }
-    pendingDeleteQueue_ = std::move(remaining);
+    pendingDeleteQueue_.resize(keep);
   }
   if (outBatch) outBatch->putInt(kOpEnd);
   arena_.deactivateSurface(static_cast<uint32_t>(idx));
   surfaceLayoutConfigDirty_[idx] = false;
+  surfaceDirty_[idx].resetAll();
   if (arena_.liveCount() == 0) drainYgNodePool();
   return CoreStatus::Ok;
 }
 
 void DirectEngineCore::resetAll() noexcept {
   const uint32_t cap = arena_.capacity();
-  // Pass 1: detach all Yoga children before freeing so no node holds a dangling parent/child ref.
+  // Detach all Yoga children before freeing so no node holds a dangling parent/child ref.
   for (uint32_t s = 0; s < cap; ++s) {
-    if (s < ygNodes_.size() && ygNodes_[s] != nullptr) {
-      YGNodeRemoveAllChildren(ygNodes_[s]);
-    }
-    if (s < modalRootYg_.size() && modalRootYg_[s] != nullptr) {
-      YGNodeRemoveAllChildren(modalRootYg_[s]);
-    }
+    if (ygNodes_[s] != nullptr) YGNodeRemoveAllChildren(ygNodes_[s]);
+    if (modalRootYg_[s] != nullptr) YGNodeRemoveAllChildren(modalRootYg_[s]);
   }
-  // Pass 2: free Yoga nodes and wipe per-slot storage.
   for (uint32_t s = 0; s < cap; ++s) {
-    if (s < ygNodes_.size() && ygNodes_[s] != nullptr) {
+    if (ygNodes_[s] != nullptr) {
       freeYgNode(ygNodes_[s]);
       ygNodes_[s] = nullptr;
     }
-    if (s < modalRootYg_.size() && modalRootYg_[s] != nullptr) {
+    if (modalRootYg_[s] != nullptr) {
       freeYgNode(modalRootYg_[s]);
       modalRootYg_[s] = nullptr;
     }
-    if (s < aux_.size()) {
-      aux_[s] = SlotAux{};
-    }
-    if (s < props_.size()) {
-      props_[s] = NodeProps{};
-    }
-    if (s < animatedLayoutOverrides_.size()) {
-      animatedLayoutOverrides_[s].clear();
-    }
+    aux_[s] = SlotAux{};
+    props_[s] = NodeProps{};
   }
+  edgePool_.resetAll();
+  decorPool_.resetAll();
+  a11yPool_.resetAll();
+  textPool_.resetAll();
+  navPool_.resetAll();
+  overridePool_.resetAll();
+  scrollPool_.resetAll();
+  inputPool_.resetAll();
+  switchPool_.resetAll();
+  spinnerPool_.resetAll();
+  imagePool_.resetAll();
+  modalPool_.resetAll();
+  listPool_.resetAll();
+  swipePool_.resetAll();
+  blurPool_.resetAll();
+  pluginPool_.resetAll();
+  canvasPool_.resetAll();
+  if (motionCore_ != nullptr) motionCore_->clear();
+  if (gestureCore_ != nullptr) gestureCore_->clear();
+  resetTelemetry();
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
     for (int32_t &t : scrollOffsetTag_) t = 0;
@@ -845,9 +643,11 @@ void DirectEngineCore::resetAll() noexcept {
     for (int32_t &t : listPlacedTag_) t = 0;
   }
   pendingDeleteQueue_.clear();
+  immediateReclaimedSlots_.clear();
   atomPool_.clear();
   for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
     surfaceLayoutConfigDirty_[i] = false;
+    surfaceDirty_[i].resetAll();
   }
   activeModalCount_ = 0;
   arena_.resetAll();
@@ -878,8 +678,8 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   const bool ok = fullGen == 0 ? arena_.resolveTag(tag, slot) : arena_.resolveHandle(tag, fullGen, slot);
   if (!ok) return CoreStatus::StaleGeneration;
 
-  // If this node was the surface root, clear `rootSlot`.
   const uint8_t surfIdx = arena_.surfaceIdxOf(slot);
+  markSurfaceStructuralDirty(surfIdx);
   int32_t ownerSid = -1;
   if (auto *surf = arena_.surfaceAt(surfIdx)) {
     ownerSid = surf->surfaceId;
@@ -906,11 +706,20 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   if (wasCreatedOnWire) {
     aux_[slot].pendingDeleteOnWire = true;
     pendingDeleteQueue_.push_back({ownerSid, slot});
+    // Mutant M21: prematurely release owned MotionNode while view may still be EXITING.
+    if (dstMutant_ == 21 && motionCore_ != nullptr) {
+      motionCore_->releaseOwnedByTag(tag);
+    }
   } else {
-    // Deleted before ever committed to Kotlin: safe to immediately return to FIFO freeList.
+    // Deleted before ever committed to native (or lazily culled under `display: none`):
+    // safe to cascade & immediately return to FIFO freeList and report back to JS SlotAllocator.
+    cascadeReclaimTag(tag, /*inDestroySurface=*/false);
     const CoreStatus r = arena_.reclaimSlot(slot);
     assert(r == CoreStatus::Ok);
     (void)r;
+    if (immediateReclaimedSlots_.size() < kMaxSlots) {
+      immediateReclaimedSlots_.push_back(slot);
+    }
   }
   return CoreStatus::Ok;
 }
@@ -920,13 +729,17 @@ CoreStatus DirectEngineCore::setSurfaceRoot(int32_t surfaceId, int32_t rootTag) 
   if (idx < 0) return CoreStatus::SurfaceNotFound;
   auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
   if (rootTag == 0) {
-    surf->rootSlot = kNoSlot;
+    if (surf->rootSlot != kNoSlot) {
+      surf->rootSlot = kNoSlot;
+      markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
+    }
     return CoreStatus::Ok;
   }
   uint16_t slot = 0;
   if (!arena_.resolveTag(rootTag, slot)) return CoreStatus::StaleGeneration;
   if (arena_.surfaceIdxOf(slot) != static_cast<uint8_t>(idx)) return CoreStatus::InvalidStateTransition;
   surf->rootSlot = slot;
+  markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
   const CoreStatus st = arena_.transitionToLive(slot);
   if (st != CoreStatus::Ok) return st;
   return CoreStatus::Ok;
@@ -962,6 +775,7 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
         const CoreStatus st = arena_.appendChild(parentSlot, moved);
         if (st != CoreStatus::Ok) return st;
         aux_[parentSlot].childrenDirty = true;
+        markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
         syncYogaChildrenForSlot(parentSlot);
         return CoreStatus::Ok;
       }
@@ -977,6 +791,7 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
         const CoreStatus st = arena_.prependChild(parentSlot, moved);
         if (st != CoreStatus::Ok) return st;
         aux_[parentSlot].childrenDirty = true;
+        markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
         syncYogaChildrenForSlot(parentSlot);
         return CoreStatus::Ok;
       }
@@ -1007,6 +822,7 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
     }
   }
   aux_[parentSlot].childrenDirty = true;
+  markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
   syncYogaChildrenForSlot(parentSlot);
   return CoreStatus::Ok;
 }
@@ -1051,8 +867,18 @@ void DirectEngineCore::syncYogaChildrenForSlot(uint16_t slot) {
     }
   }
 
-  YGNodeRemoveAllChildren(container);
-  for (size_t i = 0; i < newN; ++i) {
+  // Preserve common prefix & remove tail with `YGNodeRemoveChild` (instead of `YGNodeRemoveAllChildren`
+  // which shrinks-to-fit Yoga's internal `children_` vector and invalidates every prefix child's layout cache).
+  size_t prefix = 0;
+  while (prefix < oldN && prefix < newN && YGNodeGetChild(container, prefix) == ygNodes_[scratchKids_[prefix]]) {
+    ++prefix;
+  }
+  if (prefix == oldN && prefix == newN) return;
+  while (YGNodeGetChildCount(container) > prefix) {
+    YGNodeRef tail = YGNodeGetChild(container, YGNodeGetChildCount(container) - 1);
+    YGNodeRemoveChild(container, tail);
+  }
+  for (size_t i = prefix; i < newN; ++i) {
     YGNodeRef childYg = ygNodes_[scratchKids_[i]];
     if (YGNodeRef oldP = YGNodeGetParent(childYg)) {
       YGNodeRemoveChild(oldP, childYg);
@@ -1065,7 +891,8 @@ void DirectEngineCore::syncYogaBordersForRtl(uint16_t slot, bool rtl) {
   YGNodeRef yg = ygNodes_[slot];
   if (!yg) return;
   float widths[4] = {};
-  resolveBorderWidths(props_[slot], rtl, widths);
+  const EdgePropsAux *e = props_[slot].edgeSlab != kNoSlab ? &edgePool_.at(props_[slot].edgeSlab) : nullptr;
+  resolveBorderWidths(e, rtl, widths);
   YGNodeStyleSetBorder(yg, YGEdgeLeft, widths[0]);
   YGNodeStyleSetBorder(yg, YGEdgeTop, widths[1]);
   YGNodeStyleSetBorder(yg, YGEdgeRight, widths[2]);
@@ -1093,9 +920,9 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
   if (arena_.kindOf(slot) != kText) return CoreStatus::InvalidKind;
   if (spec.fragments.size() > kMaxTextFragmentsPerNode) return CoreStatus::CapacityExceeded;
 
-  bool paraPropsChanged = !aux_[slot].textSpec;
+  bool paraPropsChanged = aux_[slot].textSlab == kNoSlab;
   if (!paraPropsChanged) {
-    const ParagraphSpec &prev = *aux_[slot].textSpec;
+    const ParagraphSpec &prev = textPool_.at(aux_[slot].textSlab).spec;
     paraPropsChanged =
         prev.alignment != spec.alignment ||
         prev.maxLines != spec.maxLines ||
@@ -1109,15 +936,30 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
         prev.baseWritingDirection != spec.baseWritingDirection;
   }
 
-  if (!aux_[slot].textSpec) aux_[slot].textSpec = std::make_unique<ParagraphSpec>();
-  *aux_[slot].textSpec = std::move(spec);
+  if (aux_[slot].textSlab == kNoSlab) aux_[slot].textSlab = textPool_.alloc();
+  assert(aux_[slot].textSlab != kNoSlab);
+  const bool paintOnly =
+      dstMutant_ != 31 &&
+      !paraPropsChanged &&
+      !spec.adjustsFontSizeToFit &&
+      aux_[slot].createdOnWire &&
+      aux_[slot].committedLayout.valid &&
+      aux_[slot].committedLayout.displayNone == 0 &&
+      isFixedBoxText(slot);
+  textPool_.at(aux_[slot].textSlab).spec = std::move(spec);
   arena_.setAuxBit(slot, kAuxTextSpec);
+  aux_[slot].lastPreparedHandle = -1;
   aux_[slot].stateDirty = true;
   if (paraPropsChanged) {
     aux_[slot].propsDirty = true;
   }
-  if (ygNodes_[slot] != nullptr && YGNodeHasMeasureFunc(ygNodes_[slot])) {
+  enqueueDirtySlot(slot);
+  if (paintOnly) {
+    const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+    if (sIdx < kMaxSurfaces) ++surfaceDirty_[sIdx].pendingPaintOnlyTextUpdates;
+  } else if (ygNodes_[slot] != nullptr && YGNodeHasMeasureFunc(ygNodes_[slot])) {
     YGNodeMarkDirty(ygNodes_[slot]);
+    markSlotLayoutDirty(slot);
   }
   return CoreStatus::Ok;
 }
@@ -1127,10 +969,12 @@ CoreStatus DirectEngineCore::setNavSpec(int32_t tag, nav::NavSpec spec) {
   if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
   if (!isNavKind(arena_.kindOf(slot))) return CoreStatus::InvalidKind;
   spec.kind = arena_.kindOf(slot);
-  if (!aux_[slot].navSpec) aux_[slot].navSpec = std::make_unique<nav::NavSpec>();
-  *aux_[slot].navSpec = std::move(spec);
+  if (aux_[slot].navSlab == kNoSlab) aux_[slot].navSlab = navPool_.alloc();
+  assert(aux_[slot].navSlab != kNoSlab);
+  navPool_.at(aux_[slot].navSlab) = std::move(spec);
   arena_.setAuxBit(slot, kAuxNavSpec);
   aux_[slot].propsDirty = true;
+  enqueueDirtySlot(slot);
   return CoreStatus::Ok;
 }
 
@@ -1140,20 +984,29 @@ CoreStatus DirectEngineCore::setModalSize(int32_t tag, float widthDp, float heig
   if (arena_.kindOf(slot) != kModal) return CoreStatus::InvalidKind;
   const float w = sanitizeFloat(widthDp);
   const float h = sanitizeFloat(heightDp);
-  if (props_[slot].modal.widthDp != w || props_[slot].modal.heightDp != h) {
-    props_[slot].modal.widthDp = w;
-    props_[slot].modal.heightDp = h;
+  auto &ms = ensureModalState(slot);
+  if (ms.widthDp != w || ms.heightDp != h) {
+    ms.widthDp = w;
+    ms.heightDp = h;
     aux_[slot].modalLayoutDirty = true;
+    const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+    if (sIdx < kMaxSurfaces) {
+      surfaceDirty_[sIdx].layoutDirty = true;
+      surfaceDirty_[sIdx].fullLayoutDirty = true;
+    }
   }
-  props_[slot].propsTouched = true;
+  props_[slot].setPropsTouched(true);
   return CoreStatus::Ok;
 }
 
 CoreStatus DirectEngineCore::reclaimSlots(const uint16_t *slots, uint32_t count) {
   if (count > kMaxSlots) return CoreStatus::CapacityExceeded;
   for (uint32_t i = 0; i < count; ++i) {
-    const CoreStatus st = arena_.reclaimSlot(slots[i]);
+    const uint16_t s = slots[i];
+    const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
+    const CoreStatus st = arena_.reclaimSlot(s);
     if (st != CoreStatus::Ok) return st;
+    cascadeReclaimTag(tag, /*inDestroySurface=*/false);
   }
   return CoreStatus::Ok;
 }
@@ -1162,2908 +1015,21 @@ uint32_t DirectEngineCore::reclaimSlotsFiltering(
     const uint16_t *slots,
     uint32_t count,
     std::vector<uint16_t> &reclaimedOut) noexcept {
-  reclaimedOut.clear();
   if (!slots || count == 0u || count > kMaxSlots) return 0u;
-  reclaimedOut.reserve(count);
+  const size_t baseLen = reclaimedOut.size();
+  reclaimedOut.reserve(baseLen + count);
+  uint32_t added = 0u;
   for (uint32_t i = 0u; i < count; ++i) {
-    if (arena_.reclaimSlot(slots[i]) == CoreStatus::Ok) {
-      reclaimedOut.push_back(slots[i]);
+    const uint16_t s = slots[i];
+    const int32_t tag = s < arena_.capacity() ? arena_.tagOf(s) : 0;
+    if (arena_.reclaimSlot(s) == CoreStatus::Ok) {
+      cascadeReclaimTag(tag, /*inDestroySurface=*/false);
+      reclaimedOut.push_back(s);
+      ++added;
     }
   }
-  return static_cast<uint32_t>(reclaimedOut.size());
+  return added;
 }
 
-CoreStatus DirectEngineCore::applyPropStream(
-    uint16_t slot,
-    const int32_t *ops,
-    uint32_t opCount,
-    const std::string *strings,
-    uint32_t stringCount,
-    bool isUnset) {
-  const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
-  const bool rtl = surf ? surf->rtl : false;
-  const bool hasAnimOv = !animatedLayoutOverrides_[slot].empty();
-  if (hasAnimOv) restoreAnimatedLayoutBase(slot);
-  uint32_t cursor = 0;
-  CoreStatus res = CoreStatus::Ok;
-  while (cursor < opCount) {
-    int32_t propId = 0;
-    if (!readInt(ops, cursor, opCount, propId)) { res = CoreStatus::TruncatedCommand; break; }
-    res = isUnset
-        ? unsetSingleProp(slot, propId, ops, cursor, opCount)
-        : applySingleProp(slot, propId, ops, cursor, opCount, strings, stringCount, rtl);
-    if (res != CoreStatus::Ok) break;
-  }
-  if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
-  return res;
-}
-
-CoreStatus DirectEngineCore::applySingleProp(
-    uint16_t slot,
-    int32_t propId,
-    const int32_t *ops,
-    uint32_t &cursor,
-    uint32_t end,
-    const std::string *strings,
-    uint32_t stringCount,
-    bool rtl) {
-  YGNodeRef yg = ygNodes_[slot];
-  NodeProps &p = props_[slot];
-  p.propsTouched = true;
-
-  auto applyLength = [&](auto setPt, auto setPct, auto setAuto, bool *explicitFlag) -> CoreStatus {
-    int32_t unit = 0;
-    float val = 0.f;
-    if (!readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-    if (explicitFlag) *explicitFlag = (unit == kUnitPoint || unit == kUnitPercent);
-    if (!yg) return CoreStatus::Ok;
-    if (unit == kUnitPoint) setPt(yg, val);
-    else if (unit == kUnitPercent) setPct(yg, val);
-    else if (unit == kUnitAuto) setAuto(yg);
-    else setPt(yg, YGUndefined);
-    return CoreStatus::Ok;
-  };
-
-  auto applyBoundLength = [&](auto setPt, auto setPct) -> CoreStatus {
-    int32_t unit = 0; float val = 0.f;
-    if (!readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-    if (yg) {
-      if (unit == kUnitPoint) setPt(yg, val);
-      else if (unit == kUnitPercent) setPct(yg, val);
-      else setPt(yg, YGUndefined);
-    }
-    return CoreStatus::Ok;
-  };
-
-  switch (propId) {
-    // Yoga layout props
-    case kStyleWidth:
-      return applyLength(YGNodeStyleSetWidth, YGNodeStyleSetWidthPercent, YGNodeStyleSetWidthAuto, &p.hasExplicitWidth);
-    case kStyleHeight:
-      return applyLength(YGNodeStyleSetHeight, YGNodeStyleSetHeightPercent, YGNodeStyleSetHeightAuto, &p.hasExplicitHeight);
-    case kStyleMinWidth:
-      return applyBoundLength(YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent);
-    case kStyleMinHeight:
-      return applyBoundLength(YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent);
-    case kStyleMaxWidth:
-      return applyBoundLength(YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent);
-    case kStyleMaxHeight:
-      return applyBoundLength(YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent);
-    case kStyleFlexBasis:
-      return applyLength(YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent, YGNodeStyleSetFlexBasisAuto, nullptr);
-    case kStyleFlexDirection: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexDirection(yg, flexDirFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleJustifyContent: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetJustifyContent(yg, justifyFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleAlignItems: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignItems(yg, alignFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleAlignSelf: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignSelf(yg, alignFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleAlignContent: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAlignContent(yg, alignFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleFlexWrap: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexWrap(yg, wrapFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStylePositionType: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPositionType(yg, positionTypeFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleDisplay: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetDisplay(yg, displayFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleOverflow: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.clipsToBounds = (v == 1 || v == 2);
-      aux_[slot].propsDirty = true;
-      if (yg) YGNodeStyleSetOverflow(yg, overflowFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleDirection: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetDirection(yg, directionFromCode(v));
-      return CoreStatus::Ok;
-    }
-    case kStyleFlex: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlex(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleFlexGrow: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexGrow(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleFlexShrink: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetFlexShrink(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleAspectRatio: {
-      float v = 0.f;
-      if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetAspectRatio(yg, v);
-      return CoreStatus::Ok;
-    }
-    case kStyleMargin: {
-      int32_t edge = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGEdge e = edgeFromCode(edge);
-        if (unit == kUnitPoint) YGNodeStyleSetMargin(yg, e, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetMarginPercent(yg, e, val);
-        else if (unit == kUnitAuto) YGNodeStyleSetMarginAuto(yg, e);
-        else YGNodeStyleSetMargin(yg, e, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
-    case kStylePadding: {
-      int32_t edge = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGEdge e = edgeFromCode(edge);
-        if (unit == kUnitPoint) YGNodeStyleSetPadding(yg, e, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetPaddingPercent(yg, e, val);
-        else YGNodeStyleSetPadding(yg, e, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
-    case kStylePosition: {
-      int32_t edge = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGEdge e = edgeFromCode(edge);
-        if (unit == kUnitPoint) YGNodeStyleSetPosition(yg, e, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetPositionPercent(yg, e, val);
-        else YGNodeStyleSetPosition(yg, e, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
-    case kStyleBorderWidth: {
-      int32_t edge = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-      switch (edge) {
-        case 0: p.borderL = val; break;
-        case 1: p.borderT = val; break;
-        case 2: p.borderR = val; break;
-        case 3: p.borderB = val; break;
-        case 4: p.borderStart = val; break;
-        case 5: p.borderEnd = val; break;
-        default: p.borderAll = val; break;
-      }
-      syncYogaBordersForRtl(slot, rtl);
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kStyleGap: {
-      int32_t gutter = 0, unit = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, gutter) || !readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val))
-        return CoreStatus::TruncatedCommand;
-      if (yg) {
-        const YGGutter g = gutterFromCode(gutter);
-        if (unit == kUnitPoint) YGNodeStyleSetGap(yg, g, val);
-        else if (unit == kUnitPercent) YGNodeStyleSetGapPercent(yg, g, val);
-        else YGNodeStyleSetGap(yg, g, YGUndefined);
-      }
-      return CoreStatus::Ok;
-    }
-
-    // Common paint props
-    case kPropBackgroundColor: {
-      if (!readInt(ops, cursor, end, p.backgroundColor)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropOpacity: {
-      if (!readFloat(ops, cursor, end, p.opacity)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBorderRadiusEdge:
-    case kPropBorderRadiusPercent: {
-      int32_t edge = 0; float val = 0.f;
-      if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-      const bool isPct = (propId == kPropBorderRadiusPercent);
-      const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
-      if (isPct) p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask | (1u << bit));
-      else p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask & ~(1u << bit));
-      switch (edge) {
-        case 1: p.radiusTL = val; break;
-        case 2: p.radiusTR = val; break;
-        case 3: p.radiusBR = val; break;
-        case 4: p.radiusBL = val; break;
-        case 5: p.radiusTS = val; break;
-        case 6: p.radiusTE = val; break;
-        case 7: p.radiusBS = val; break;
-        case 8: p.radiusBE = val; break;
-        default: p.radiusAll = val; break;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBorderColorEdge: {
-      int32_t edge = 0, argb = 0;
-      if (!readInt(ops, cursor, end, edge) || !readInt(ops, cursor, end, argb)) return CoreStatus::TruncatedCommand;
-      switch (edge) {
-        case 1: p.borderColorL = argb; break;
-        case 2: p.borderColorT = argb; break;
-        case 3: p.borderColorR = argb; break;
-        case 4: p.borderColorB = argb; break;
-        case 5: p.borderColorStart = argb; break;
-        case 6: p.borderColorEnd = argb; break;
-        default: p.borderColorAll = argb; break;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBorderStyle: {
-      if (!readInt(ops, cursor, end, p.borderStyle)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropTransform: {
-      if (!readFloat(ops, cursor, end, p.txDp) || !readFloat(ops, cursor, end, p.tyDp) ||
-          !readFloat(ops, cursor, end, p.sx) || !readFloat(ops, cursor, end, p.sy) ||
-          !readFloat(ops, cursor, end, p.rotDeg))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropTransformOrigin: {
-      if (!readInt(ops, cursor, end, p.transformOrigin.xUnit) || !readFloat(ops, cursor, end, p.transformOrigin.x) ||
-          !readInt(ops, cursor, end, p.transformOrigin.yUnit) || !readFloat(ops, cursor, end, p.transformOrigin.y))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropPointerEvents: {
-      if (!readInt(ops, cursor, end, p.pointerEvents)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropElevation: {
-      if (!readFloat(ops, cursor, end, p.zIndex) || !readFloat(ops, cursor, end, p.elevationDp))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropTestId: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.testId)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropAccessibilityLabel: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.accessibilityLabel))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropAccessible: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.accessible = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropAccessibilityRole: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.accessibilityRole))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropHitSlop: {
-      if (!readFloat(ops, cursor, end, p.hitSlopL) || !readFloat(ops, cursor, end, p.hitSlopT) ||
-          !readFloat(ops, cursor, end, p.hitSlopR) || !readFloat(ops, cursor, end, p.hitSlopB))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropViewFlags: {
-      if (!readInt(ops, cursor, end, p.viewFlags)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropA11yState: {
-      int32_t bits = 0;
-      if (!readInt(ops, cursor, end, bits)) return CoreStatus::TruncatedCommand;
-      a11y::State st{};
-      st.disabled = (bits & a11y::kDisabled) != 0;
-      st.selected = (bits & a11y::kSelected) != 0;
-      st.busy = (bits & a11y::kBusy) != 0;
-      st.checked = static_cast<a11y::CheckedState>((bits >> a11y::kCheckedShift) & 3);
-      st.expanded = static_cast<a11y::ExpandedState>((bits >> a11y::kExpandedShift) & 3);
-      p.a11y.state = st;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropA11yHint: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.a11y.hint)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropA11yValue: {
-      int32_t rawMask = 0;
-      if (!readInt(ops, cursor, end, rawMask)) return CoreStatus::TruncatedCommand;
-      const uint32_t mask = static_cast<uint32_t>(rawMask) & (a11y::kValueMin | a11y::kValueMax | a11y::kValueNow | a11y::kValueText);
-      a11y::Value v{};
-      v.mask = mask;
-      if ((mask & a11y::kValueMin) && !readInt(ops, cursor, end, v.min)) return CoreStatus::TruncatedCommand;
-      if ((mask & a11y::kValueMax) && !readInt(ops, cursor, end, v.max)) return CoreStatus::TruncatedCommand;
-      if ((mask & a11y::kValueNow) && !readInt(ops, cursor, end, v.now)) return CoreStatus::TruncatedCommand;
-      if ((mask & a11y::kValueText) && !readStringIdx(ops, cursor, end, strings, stringCount, v.text)) return CoreStatus::TruncatedCommand;
-      p.a11y.value = std::move(v);
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropA11yActions: {
-      int32_t n = 0;
-      if (!readInt(ops, cursor, end, n) || n < 0 || n > a11y::kMaxActions) return CoreStatus::TruncatedCommand;
-      p.a11y.actions.clear();
-      p.a11y.actions.reserve(static_cast<size_t>(n));
-      for (int32_t i = 0; i < n; ++i) {
-        a11y::Action act{};
-        int32_t labelIdx = -1;
-        if (!readStringIdx(ops, cursor, end, strings, stringCount, act.name) ||
-            !readInt(ops, cursor, end, labelIdx))
-          return CoreStatus::TruncatedCommand;
-        if (labelIdx >= 0) {
-          if (static_cast<uint32_t>(labelIdx) >= stringCount) return CoreStatus::TruncatedCommand;
-          act.hasLabel = true;
-          act.label = strings[static_cast<uint32_t>(labelIdx)];
-        }
-        p.a11y.actions.push_back(std::move(act));
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropA11yMode: {
-      int32_t mode = 0;
-      if (!readInt(ops, cursor, end, mode)) return CoreStatus::TruncatedCommand;
-      p.a11y.liveRegion = static_cast<a11y::LiveRegion>(mode & 3);
-      p.a11y.important = static_cast<a11y::Important>((mode >> 2) & 3);
-      p.a11y.viewIsModal = ((mode >> 4) & 1) != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropA11yRole: {
-      if (!readInt(ops, cursor, end, p.a11y.roleOrdinal)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBoxShadow: {
-      int32_t n = 0;
-      if (!readInt(ops, cursor, end, n) || n < 0 || n > 32) return CoreStatus::TruncatedCommand;
-      p.shadows.resize(static_cast<size_t>(n));
-      for (int32_t i = 0; i < n; ++i) {
-        int32_t inset = 0;
-        if (!readFloat(ops, cursor, end, p.shadows[i].offsetX) ||
-            !readFloat(ops, cursor, end, p.shadows[i].offsetY) ||
-            !readFloat(ops, cursor, end, p.shadows[i].blurRadius) ||
-            !readFloat(ops, cursor, end, p.shadows[i].spreadDistance) ||
-            !readInt(ops, cursor, end, p.shadows[i].color) ||
-            !readInt(ops, cursor, end, inset))
-          return CoreStatus::TruncatedCommand;
-        p.shadows[i].inset = inset != 0;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropFilter: {
-      int32_t n = 0;
-      if (!readInt(ops, cursor, end, n) || n < 0 || n > 32) return CoreStatus::TruncatedCommand;
-      p.filters.resize(static_cast<size_t>(n));
-      for (int32_t i = 0; i < n; ++i) {
-        if (!readInt(ops, cursor, end, p.filters[i].op) ||
-            !readFloat(ops, cursor, end, p.filters[i].a) ||
-            !readFloat(ops, cursor, end, p.filters[i].b) ||
-            !readFloat(ops, cursor, end, p.filters[i].c) ||
-            !readInt(ops, cursor, end, p.filters[i].color))
-          return CoreStatus::TruncatedCommand;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropLinearGradient: {
-      int32_t n = 0;
-      if (!readInt(ops, cursor, end, n) || n < 0 || n > expo::svelteengine::stylewire::kMaxGradientStops) {
-        return CoreStatus::TruncatedCommand;
-      }
-      if (n < 2) {
-        // Explicit empty/cleared gradient (count == 0 skips geometry payload; count == 1 invalid).
-        if (n == 1) return CoreStatus::TruncatedCommand;
-        p.linearGradient.reset();
-        aux_[slot].propsDirty = true;
-        return CoreStatus::Ok;
-      }
-      auto g = std::make_unique<expo::svelteengine::stylewire::LinearGradient>();
-      g->count = n;
-      if (!readFloat(ops, cursor, end, g->x0) || !readFloat(ops, cursor, end, g->y0) ||
-          !readFloat(ops, cursor, end, g->x1) || !readFloat(ops, cursor, end, g->y1)) {
-        return CoreStatus::TruncatedCommand;
-      }
-      g->x0 = sanitizeFloat(g->x0);
-      g->y0 = sanitizeFloat(g->y0);
-      g->x1 = sanitizeFloat(g->x1);
-      g->y1 = sanitizeFloat(g->y1);
-      for (int32_t i = 0; i < n; ++i) {
-        if (!readInt(ops, cursor, end, g->stops[i].color) || !readFloat(ops, cursor, end, g->stops[i].position)) {
-          return CoreStatus::TruncatedCommand;
-        }
-        float pos = sanitizeFloat(g->stops[i].position);
-        if (pos < 0.f) pos = 0.f;
-        if (pos > 1.f) pos = 1.f;
-        g->stops[i].position = pos;
-      }
-      p.linearGradient = std::move(g);
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-
-    // Scroll props
-    case kPropScrollHorizontal: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.scroll.horizontal = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollIndicator: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.scroll.showsIndicator = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollEnabled: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.scroll.scrollEnabled = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollThrottle: {
-      if (!readFloat(ops, cursor, end, p.scroll.eventThrottle)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollContentOffset: {
-      if (!readFloat(ops, cursor, end, p.scroll.contentOffsetX) ||
-          !readFloat(ops, cursor, end, p.scroll.contentOffsetY))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollSnap: {
-      int32_t paging = 0, align = 0, disMom = 0, sStart = 1, sEnd = 1;
-      float interval = 0.f;
-      if (!readInt(ops, cursor, end, paging) || !readFloat(ops, cursor, end, interval) ||
-          !readInt(ops, cursor, end, align) || !readInt(ops, cursor, end, disMom) ||
-          !readInt(ops, cursor, end, sStart) || !readInt(ops, cursor, end, sEnd))
-        return CoreStatus::TruncatedCommand;
-      p.scroll.pagingEnabled = paging != 0;
-      p.scroll.snapToInterval = interval;
-      p.scroll.snapToAlignment = align;
-      p.scroll.disableIntervalMomentum = disMom != 0;
-      p.scroll.snapToStart = sStart != 0;
-      p.scroll.snapToEnd = sEnd != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollSnapOffsets: {
-      int32_t count = 0;
-      if (!readInt(ops, cursor, end, count) || count < 0 || count > 256) return CoreStatus::TruncatedCommand;
-      p.scroll.snapToOffsets.resize(static_cast<size_t>(count));
-      for (int32_t i = 0; i < count; ++i) {
-        if (!readFloat(ops, cursor, end, p.scroll.snapToOffsets[static_cast<size_t>(i)]))
-          return CoreStatus::TruncatedCommand;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollDeceleration: {
-      if (!readFloat(ops, cursor, end, p.scroll.decelerationRate)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollKeyboardDismiss: {
-      if (!readInt(ops, cursor, end, p.scroll.keyboardDismissMode)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropScrollOverScroll: {
-      if (!readInt(ops, cursor, end, p.scroll.overScrollMode)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-
-    // View-kind props (Input, Switch, Spinner, Image, Modal)
-    case kPropInputTextProp: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.input.text) ||
-          !readInt(ops, cursor, end, p.input.mostRecentEventCount))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      aux_[slot].stateDirty = true;
-      if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      return CoreStatus::Ok;
-    }
-    case kPropInputTextStyle: {
-      int32_t hasColor = 0, italic = 0, allowScale = 1;
-      if (!readFloat(ops, cursor, end, p.input.fontSizeDp) ||
-          !readInt(ops, cursor, end, hasColor) || !readInt(ops, cursor, end, p.input.color) ||
-          !readInt(ops, cursor, end, p.input.fontWeight) || !readInt(ops, cursor, end, italic) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, p.input.fontFamily) ||
-          !readFloat(ops, cursor, end, p.input.letterSpacingDp) ||
-          !readFloat(ops, cursor, end, p.input.lineHeightDp) ||
-          !readInt(ops, cursor, end, p.input.textAlign) ||
-          !readInt(ops, cursor, end, allowScale) ||
-          !readFloat(ops, cursor, end, p.input.maxFontSizeMultiplier))
-        return CoreStatus::TruncatedCommand;
-      p.input.hasColor = hasColor != 0;
-      p.input.italic = italic != 0;
-      p.input.allowFontScaling = allowScale != 0;
-      aux_[slot].propsDirty = true;
-      if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      return CoreStatus::Ok;
-    }
-    case kPropInputPlaceholder: {
-      int32_t hasColor = 0;
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.input.placeholder) ||
-          !readInt(ops, cursor, end, hasColor) || !readInt(ops, cursor, end, p.input.placeholderColor))
-        return CoreStatus::TruncatedCommand;
-      p.input.hasPlaceholderColor = hasColor != 0;
-      aux_[slot].propsDirty = true;
-      if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      return CoreStatus::Ok;
-    }
-    case kPropInputBehavior: {
-      int32_t sec = 0, multi = 0, edit = 1, pad = 1;
-      if (!readInt(ops, cursor, end, sec) || !readInt(ops, cursor, end, multi) ||
-          !readInt(ops, cursor, end, edit) || !readInt(ops, cursor, end, p.input.maxLength) ||
-          !readInt(ops, cursor, end, pad))
-        return CoreStatus::TruncatedCommand;
-      p.input.secure = sec != 0;
-      p.input.multiline = multi != 0;
-      p.input.editable = edit != 0;
-      p.input.includeFontPadding = pad != 0;
-      aux_[slot].propsDirty = true;
-      if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      return CoreStatus::Ok;
-    }
-    case kPropInputKeyboard: {
-      if (!readInt(ops, cursor, end, p.input.keyboardType) ||
-          !readInt(ops, cursor, end, p.input.autoCapitalize) ||
-          !readInt(ops, cursor, end, p.input.autoCorrect))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputReturnKey: {
-      if (!readInt(ops, cursor, end, p.input.returnKeyType) ||
-          !readInt(ops, cursor, end, p.input.submitBehavior))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputColors: {
-      int32_t hasSel = 0, hasCur = 0;
-      if (!readInt(ops, cursor, end, hasSel) || !readInt(ops, cursor, end, p.input.selectionColor) ||
-          !readInt(ops, cursor, end, hasCur) || !readInt(ops, cursor, end, p.input.cursorColor))
-        return CoreStatus::TruncatedCommand;
-      p.input.hasSelectionColor = hasSel != 0;
-      p.input.hasCursorColor = hasCur != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputFocusFlags: {
-      int32_t af = 0, sof = 0, ch = 0;
-      if (!readInt(ops, cursor, end, af) || !readInt(ops, cursor, end, sof) || !readInt(ops, cursor, end, ch))
-        return CoreStatus::TruncatedCommand;
-      p.input.autoFocus = af != 0;
-      p.input.selectTextOnFocus = sof != 0;
-      p.input.caretHidden = ch != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputSelection: {
-      if (!readInt(ops, cursor, end, p.input.selectionCode) ||
-          !readInt(ops, cursor, end, p.input.selectionStart) ||
-          !readInt(ops, cursor, end, p.input.selectionEnd))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputAutofill: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.input.autoComplete) ||
-          !readInt(ops, cursor, end, p.input.importantForAutofill) ||
-          !readInt(ops, cursor, end, p.input.showSoftInputOnFocus))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputEvents: {
-      if (!readInt(ops, cursor, end, p.input.onContentSizeChangeCode) ||
-          !readInt(ops, cursor, end, p.input.onScrollCode))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropInputAlignment: {
-      if (!readInt(ops, cursor, end, p.input.textAlignVertical) ||
-          !readInt(ops, cursor, end, p.input.writingDirection))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchValue: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.sw.value = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchEnabled: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.sw.enabled = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchThumb: {
-      int32_t has = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.thumbColor)) return CoreStatus::TruncatedCommand;
-      p.sw.hasThumb = has != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchTrackFalse: {
-      int32_t has = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.trackFalse)) return CoreStatus::TruncatedCommand;
-      p.sw.hasTrackFalse = has != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchTrackTrue: {
-      int32_t has = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.trackTrue)) return CoreStatus::TruncatedCommand;
-      p.sw.hasTrackTrue = has != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwitchTrackTint: {
-      int32_t has = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.sw.trackTint)) return CoreStatus::TruncatedCommand;
-      p.sw.hasTrackTint = has != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerStyle: {
-      if (!readInt(ops, cursor, end, p.spinner.styleCode)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerAnimating: {
-      int32_t v = 0;
-      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-      p.spinner.animating = v != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerColor: {
-      int32_t has = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.spinner.color)) return CoreStatus::TruncatedCommand;
-      p.spinner.hasColor = has != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSpinnerProgress: {
-      int32_t indet = 1;
-      if (!readInt(ops, cursor, end, indet) || !readFloat(ops, cursor, end, p.spinner.progress)) return CoreStatus::TruncatedCommand;
-      p.spinner.indeterminate = indet != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropImageSource: {
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.image.uri) ||
-          !readFloat(ops, cursor, end, p.image.widthDp) ||
-          !readFloat(ops, cursor, end, p.image.heightDp) ||
-          !readFloat(ops, cursor, end, p.image.scale))
-        return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      if (yg && YGNodeHasMeasureFunc(yg)) YGNodeMarkDirty(yg);
-      return CoreStatus::Ok;
-    }
-    case kPropImageResizeMode: {
-      if (!readInt(ops, cursor, end, p.image.resizeMode)) return CoreStatus::TruncatedCommand;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropImageTint: {
-      int32_t has = 0;
-      if (!readInt(ops, cursor, end, has) || !readInt(ops, cursor, end, p.image.tintColor))
-        return CoreStatus::TruncatedCommand;
-      p.image.hasTint = has != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropImageHeaders: {
-      int32_t count = 0;
-      if (!readInt(ops, cursor, end, count) || count < 0 || count > 64) return CoreStatus::TruncatedCommand;
-      p.image.headers.clear();
-      p.image.headers.reserve(static_cast<size_t>(count));
-      for (int32_t i = 0; i < count; ++i) {
-        std::string k, v;
-        if (!readStringIdx(ops, cursor, end, strings, stringCount, k) ||
-            !readStringIdx(ops, cursor, end, strings, stringCount, v))
-          return CoreStatus::TruncatedCommand;
-        p.image.headers.emplace_back(std::move(k), std::move(v));
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropImageOptions: {
-      int32_t policy = 0, format = 0, transMs = 0;
-      if (!readStringIdx(ops, cursor, end, strings, stringCount, p.image.cacheKey) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, p.image.recyclingKey) ||
-          !readInt(ops, cursor, end, policy) ||
-          !readInt(ops, cursor, end, format) ||
-          !readInt(ops, cursor, end, transMs)) {
-        return CoreStatus::TruncatedCommand;
-      }
-      p.image.cachePolicy = (policy >= 0 && policy <= 3) ? policy : 0;
-      p.image.decodeFormat = (format == 1) ? 1 : 0;
-      p.image.transitionMs = transMs > 0 ? (transMs > 10000 ? 10000 : transMs) : 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropListConfig: {
-      int32_t totalCount = 0, flags = 0, overscan = 6, initialIndex = -1;
-      float estDp = 96.f, padStartDp = 0.f, padEndDp = 0.f;
-      if (!readInt(ops, cursor, end, totalCount) ||
-          !readFloat(ops, cursor, end, estDp) ||
-          !readInt(ops, cursor, end, flags) ||
-          !readFloat(ops, cursor, end, padStartDp) ||
-          !readFloat(ops, cursor, end, padEndDp) ||
-          !readInt(ops, cursor, end, overscan) ||
-          !readInt(ops, cursor, end, initialIndex)) {
-        return CoreStatus::TruncatedCommand;
-      }
-      p.list.totalCount = totalCount > 0 ? totalCount : 0;
-      p.list.estimatedItemDp = (std::isfinite(estDp) && estDp >= 1.f) ? estDp : 96.f;
-      p.list.flags = flags;
-      p.list.padStartDp = std::isfinite(padStartDp) ? padStartDp : 0.f;
-      p.list.padEndDp = std::isfinite(padEndDp) ? padEndDp : 0.f;
-      p.list.overscan = overscan < 2 ? 2 : (overscan > 64 ? 64 : overscan);
-      p.list.initialIndex = initialIndex;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropListItem: {
-      int32_t role = 0, itemIdx = -1;
-      if (!readInt(ops, cursor, end, role) ||
-          !readInt(ops, cursor, end, itemIdx) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, p.listItemKey)) {
-        return CoreStatus::TruncatedCommand;
-      }
-      p.hasListItem = true;
-      p.listRole = (role >= 0 && role <= 3) ? role : 0;
-      p.listItemIndex = itemIdx;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwipeConfig: {
-      int32_t mode = 0, enabled = 1, pullDir = -1, reduceMotion = 0;
-      float leftW = 0.f, rightW = 0.f, arm = 0.f, hyst = 12.f;
-      float linEnd = 56.f, maxPull = 76.f, pullArm = 50.f, pullDisarm = 42.f;
-      if (!readInt(ops, cursor, end, mode) ||
-          !readInt(ops, cursor, end, enabled) ||
-          !readFloat(ops, cursor, end, leftW) ||
-          !readFloat(ops, cursor, end, rightW) ||
-          !readFloat(ops, cursor, end, arm) ||
-          !readFloat(ops, cursor, end, hyst) ||
-          !readInt(ops, cursor, end, pullDir) ||
-          !readFloat(ops, cursor, end, linEnd) ||
-          !readFloat(ops, cursor, end, maxPull) ||
-          !readFloat(ops, cursor, end, pullArm) ||
-          !readFloat(ops, cursor, end, pullDisarm) ||
-          !readInt(ops, cursor, end, reduceMotion) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, p.swipe.resetKey)) {
-        return CoreStatus::TruncatedCommand;
-      }
-      p.swipe.mode = mode == 1 ? 1 : 0;
-      p.swipe.enabled = enabled != 0;
-      p.swipe.leftWidthDp = std::isfinite(leftW) && leftW > 0.f ? leftW : 0.f;
-      p.swipe.rightWidthDp = std::isfinite(rightW) && rightW > 0.f ? rightW : 0.f;
-      p.swipe.armDp = std::isfinite(arm) && arm > 0.f ? arm : 0.f;
-      p.swipe.hysteresisDp = std::isfinite(hyst) && hyst >= 0.f ? hyst : 12.f;
-      p.swipe.pullDir = pullDir >= 0 ? 1 : -1;
-      p.swipe.linearEndDp = std::isfinite(linEnd) && linEnd > 0.f ? linEnd : 56.f;
-      p.swipe.maxPullDp = std::isfinite(maxPull) && maxPull > 0.f ? maxPull : 76.f;
-      p.swipe.pullArmDp = std::isfinite(pullArm) && pullArm > 0.f ? pullArm : 50.f;
-      p.swipe.pullDisarmDp = std::isfinite(pullDisarm) && pullDisarm >= 0.f ? pullDisarm : 42.f;
-      p.swipe.reduceMotion = reduceMotion != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropSwipeRole: {
-      int32_t role = 0;
-      if (!readInt(ops, cursor, end, role)) return CoreStatus::TruncatedCommand;
-      p.swipeRole = (role >= 0 && role <= 3) ? role : 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBlurConfig: {
-      float intensity = 50.f;
-      if (!readFloat(ops, cursor, end, intensity) ||
-          !readStringIdx(ops, cursor, end, strings, stringCount, p.blur.tint))
-        return CoreStatus::TruncatedCommand;
-      if (!std::isfinite(intensity)) intensity = 50.f;
-      if (intensity < 0.f) intensity = 0.f;
-      if (intensity > 100.f) intensity = 100.f;
-      p.blur.intensity = intensity;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropModalProps: {
-      int32_t tr = 0, sb = 0, nb = 0, hw = 0, vis = 1;
-      if (!readInt(ops, cursor, end, p.modal.animationType) || !readInt(ops, cursor, end, tr) ||
-          !readInt(ops, cursor, end, sb) || !readInt(ops, cursor, end, nb) ||
-          !readInt(ops, cursor, end, hw) || !readInt(ops, cursor, end, vis))
-        return CoreStatus::TruncatedCommand;
-      p.modal.transparent = tr != 0;
-      p.modal.statusBarTranslucent = sb != 0;
-      p.modal.navigationBarTranslucent = nb != 0;
-      p.modal.hardwareAccelerated = hw != 0;
-      p.modal.visible = vis != 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    default:
-      return CoreStatus::InvalidOpcode;
-  }
-}
-
-CoreStatus DirectEngineCore::unsetSingleProp(
-    uint16_t slot,
-    int32_t propId,
-    const int32_t *ops,
-    uint32_t &cursor,
-    uint32_t end) {
-  YGNodeRef yg = ygNodes_[slot];
-  NodeProps &p = props_[slot];
-  p.propsTouched = true;
-  const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
-  const bool rtl = surf ? surf->rtl : false;
-
-  switch (propId) {
-    case kStyleWidth:
-      p.hasExplicitWidth = false;
-      if (yg) YGNodeStyleSetWidth(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleHeight:
-      p.hasExplicitHeight = false;
-      if (yg) YGNodeStyleSetHeight(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMinWidth:
-      if (yg) YGNodeStyleSetMinWidth(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMinHeight:
-      if (yg) YGNodeStyleSetMinHeight(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMaxWidth:
-      if (yg) YGNodeStyleSetMaxWidth(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleMaxHeight:
-      if (yg) YGNodeStyleSetMaxHeight(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleFlexBasis:
-      if (yg) YGNodeStyleSetFlexBasisAuto(yg);
-      return CoreStatus::Ok;
-    case kStyleFlex:
-      if (yg) YGNodeStyleSetFlex(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleFlexGrow:
-      if (yg) YGNodeStyleSetFlexGrow(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleFlexShrink:
-      if (yg) YGNodeStyleSetFlexShrink(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleAspectRatio:
-      if (yg) YGNodeStyleSetAspectRatio(yg, YGUndefined);
-      return CoreStatus::Ok;
-    case kStyleDisplay:
-      if (yg) YGNodeStyleSetDisplay(yg, YGDisplayFlex);
-      return CoreStatus::Ok;
-    case kStyleFlexDirection:
-      if (yg) YGNodeStyleSetFlexDirection(yg, YGFlexDirectionColumn);
-      return CoreStatus::Ok;
-    case kStyleJustifyContent:
-      if (yg) YGNodeStyleSetJustifyContent(yg, YGJustifyFlexStart);
-      return CoreStatus::Ok;
-    case kStyleAlignItems:
-      if (yg) YGNodeStyleSetAlignItems(yg, YGAlignStretch);
-      return CoreStatus::Ok;
-    case kStyleAlignSelf:
-      if (yg) YGNodeStyleSetAlignSelf(yg, YGAlignAuto);
-      return CoreStatus::Ok;
-    case kStyleAlignContent:
-      if (yg) YGNodeStyleSetAlignContent(yg, YGAlignFlexStart);
-      return CoreStatus::Ok;
-    case kStyleFlexWrap:
-      if (yg) YGNodeStyleSetFlexWrap(yg, YGWrapNoWrap);
-      return CoreStatus::Ok;
-    case kStylePositionType:
-      if (yg) YGNodeStyleSetPositionType(yg, YGPositionTypeRelative);
-      return CoreStatus::Ok;
-    case kStyleOverflow: {
-      const Kind kind = arena_.kindOf(slot);
-      if (kind == kScroll) {
-        p.clipsToBounds = true;
-        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowScroll);
-      } else if (kind == kList) {
-        p.clipsToBounds = true;
-        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowHidden);
-      } else {
-        p.clipsToBounds = false;
-        if (yg) YGNodeStyleSetOverflow(yg, YGOverflowVisible);
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kStyleDirection:
-      if (yg) YGNodeStyleSetDirection(yg, YGDirectionInherit);
-      return CoreStatus::Ok;
-    case kStyleMargin: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetMargin(yg, edgeFromCode(edge), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kStylePadding: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPadding(yg, edgeFromCode(edge), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kStylePosition: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetPosition(yg, edgeFromCode(edge), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kStyleBorderWidth: {
-      int32_t edge = 8;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      switch (edge) {
-        case 0: p.borderL.reset(); break;
-        case 1: p.borderT.reset(); break;
-        case 2: p.borderR.reset(); break;
-        case 3: p.borderB.reset(); break;
-        case 4: p.borderStart.reset(); break;
-        case 5: p.borderEnd.reset(); break;
-        default: p.borderAll.reset(); break;
-      }
-      syncYogaBordersForRtl(slot, rtl);
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kStyleGap: {
-      int32_t gutter = 2;
-      if (!readInt(ops, cursor, end, gutter)) return CoreStatus::TruncatedCommand;
-      if (yg) YGNodeStyleSetGap(yg, gutterFromCode(gutter), YGUndefined);
-      return CoreStatus::Ok;
-    }
-    case kPropBackgroundColor:
-      p.backgroundColor = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropOpacity:
-      p.opacity = 1.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropBorderRadiusEdge:
-    case kPropBorderRadiusPercent: {
-      int32_t edge = 0;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
-      p.radiusPercentMask = static_cast<uint16_t>(p.radiusPercentMask & ~(1u << bit));
-      switch (edge) {
-        case 1: p.radiusTL.reset(); break;
-        case 2: p.radiusTR.reset(); break;
-        case 3: p.radiusBR.reset(); break;
-        case 4: p.radiusBL.reset(); break;
-        case 5: p.radiusTS.reset(); break;
-        case 6: p.radiusTE.reset(); break;
-        case 7: p.radiusBS.reset(); break;
-        case 8: p.radiusBE.reset(); break;
-        default: p.radiusAll = 0.f; break;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBorderColorEdge: {
-      int32_t edge = 0;
-      if (!readInt(ops, cursor, end, edge)) return CoreStatus::TruncatedCommand;
-      switch (edge) {
-        case 1: p.borderColorL.reset(); break;
-        case 2: p.borderColorT.reset(); break;
-        case 3: p.borderColorR.reset(); break;
-        case 4: p.borderColorB.reset(); break;
-        case 5: p.borderColorStart.reset(); break;
-        case 6: p.borderColorEnd.reset(); break;
-        default: p.borderColorAll.reset(); break;
-      }
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    }
-    case kPropBorderStyle:
-      p.borderStyle = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropTransform:
-      p.txDp = 0.f; p.tyDp = 0.f; p.sx = 1.f; p.sy = 1.f; p.rotDeg = 0.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropTransformOrigin:
-      p.transformOrigin = {};
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropBoxShadow:
-      p.shadows.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropFilter:
-      p.filters.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropLinearGradient:
-      p.linearGradient.reset();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropElevation:
-      p.zIndex = 0.f; p.elevationDp = 0.f;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropPointerEvents:
-      p.pointerEvents = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropListItem:
-      p.hasListItem = false;
-      p.listRole = 0;
-      p.listItemIndex = -1;
-      p.listItemKey.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropSwipeRole:
-      p.swipeRole = 0;
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropBlurConfig:
-      p.blur = BlurState{};
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropA11yValue:
-      p.a11y.value = a11y::Value{};
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropA11yActions:
-      p.a11y.actions.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    case kPropScrollSnapOffsets:
-      p.scroll.snapToOffsets.clear();
-      aux_[slot].propsDirty = true;
-      return CoreStatus::Ok;
-    default:
-      return CoreStatus::InvalidOpcode;
-  }
-}
-
-CoreStatus DirectEngineCore::execCommands(
-    const int32_t *cmds,
-    uint32_t cmdCount,
-    const std::string *strings,
-    uint32_t stringCount,
-    OutBatch *outBatch) {
-  if (cmdCount > kMaxCommandIntsPerBatch || stringCount > kMaxStringsPerBatch) {
-    return CoreStatus::CapacityExceeded;
-  }
-  uint32_t cursor = 0;
-  while (cursor < cmdCount) {
-    int32_t op = 0;
-    if (!readInt(cmds, cursor, cmdCount, op)) return CoreStatus::TruncatedCommand;
-    switch (op) {
-      case kCmdCreateSurface: {
-        int32_t sid = 0, rtl = 0; float w = 0.f, h = 0.f, d = 1.f, fs = 1.f;
-        if (!readInt(cmds, cursor, cmdCount, sid) || !readFloat(cmds, cursor, cmdCount, w) ||
-            !readFloat(cmds, cursor, cmdCount, h) || !readFloat(cmds, cursor, cmdCount, d) ||
-            !readFloat(cmds, cursor, cmdCount, fs) || !readInt(cmds, cursor, cmdCount, rtl))
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = createSurface(sid, w, h, d, fs, rtl != 0);
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdDestroySurface: {
-        int32_t sid = 0;
-        if (!readInt(cmds, cursor, cmdCount, sid)) return CoreStatus::TruncatedCommand;
-        const CoreStatus st = destroySurface(sid, outBatch);
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetSurfaceConfig: {
-        int32_t sid = 0, rtl = 0; float w = 0.f, h = 0.f, d = 1.f, fs = 1.f;
-        if (!readInt(cmds, cursor, cmdCount, sid) || !readFloat(cmds, cursor, cmdCount, w) ||
-            !readFloat(cmds, cursor, cmdCount, h) || !readFloat(cmds, cursor, cmdCount, d) ||
-            !readFloat(cmds, cursor, cmdCount, fs) || !readInt(cmds, cursor, cmdCount, rtl))
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = setSurfaceConfig(sid, w, h, d, fs, rtl != 0);
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdCreateNode: {
-        int32_t sid = 0, tag = 0, gen = 0, kind = 0;
-        if (!readInt(cmds, cursor, cmdCount, sid) || !readInt(cmds, cursor, cmdCount, tag) ||
-            !readInt(cmds, cursor, cmdCount, gen) || !readInt(cmds, cursor, cmdCount, kind))
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = createNodeAt(sid, tag, static_cast<uint32_t>(gen), static_cast<Kind>(kind));
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdDeleteNode: {
-        int32_t tag = 0, gen = 0;
-        if (!readInt(cmds, cursor, cmdCount, tag) || !readInt(cmds, cursor, cmdCount, gen))
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = deleteNode(tag, static_cast<uint32_t>(gen));
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetChildren: {
-        int32_t parentOrSid = 0, count = 0;
-        if (!readInt(cmds, cursor, cmdCount, parentOrSid) || !readInt(cmds, cursor, cmdCount, count) || count < 0)
-          return CoreStatus::TruncatedCommand;
-        if (cursor + static_cast<uint32_t>(count) > cmdCount) return CoreStatus::TruncatedCommand;
-        if (!isDirectTag(parentOrSid)) {
-          // Surface root assignment: 0 or 1 root tag.
-          const int32_t rootTag = count > 0 ? cmds[cursor] : 0;
-          cursor += static_cast<uint32_t>(count);
-          const CoreStatus st = setSurfaceRoot(parentOrSid, rootTag);
-          if (st != CoreStatus::Ok) return st;
-        } else {
-          const int32_t *children = cmds + cursor;
-          cursor += static_cast<uint32_t>(count);
-          const CoreStatus st = setChildren(parentOrSid, children, static_cast<uint32_t>(count));
-          if (st != CoreStatus::Ok) return st;
-        }
-        break;
-      }
-      case kCmdApplyAtom: {
-        int32_t tag = 0, atomId = 0;
-        if (!readInt(cmds, cursor, cmdCount, tag) || !readInt(cmds, cursor, cmdCount, atomId) || atomId < 0)
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = applyAtom(tag, static_cast<uint32_t>(atomId));
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetProp:
-      case kCmdUnsetProp: {
-        int32_t tag = 0, propId = 0;
-        if (!readInt(cmds, cursor, cmdCount, tag) || !readInt(cmds, cursor, cmdCount, propId))
-          return CoreStatus::TruncatedCommand;
-        uint16_t slot = 0;
-        if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
-        const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(slot));
-        const bool rtl = surf ? surf->rtl : false;
-        const bool hasAnimOv = !animatedLayoutOverrides_[slot].empty();
-        if (hasAnimOv) restoreAnimatedLayoutBase(slot);
-        const CoreStatus st = (op == kCmdUnsetProp)
-            ? unsetSingleProp(slot, propId, cmds, cursor, cmdCount)
-            : applySingleProp(slot, propId, cmds, cursor, cmdCount, strings, stringCount, rtl);
-        if (hasAnimOv) reapplyAnimatedLayoutOverrides(slot);
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetTextFragments: {
-        int32_t tag = 0, align = 0, maxLines = 0, ellipsize = 0, brk = 1, incPad = 1, hyph = 0, fit = 0, vAlign = 0, baseDir = -1, fragCount = 0;
-        float minFontPx = std::numeric_limits<float>::quiet_NaN();
-        if (!readInt(cmds, cursor, cmdCount, tag) || !readInt(cmds, cursor, cmdCount, align) ||
-            !readInt(cmds, cursor, cmdCount, maxLines) || !readInt(cmds, cursor, cmdCount, ellipsize) ||
-            !readInt(cmds, cursor, cmdCount, brk) || !readInt(cmds, cursor, cmdCount, incPad) ||
-            !readInt(cmds, cursor, cmdCount, hyph) || !readInt(cmds, cursor, cmdCount, fit) ||
-            !readFloat(cmds, cursor, cmdCount, minFontPx) || !readInt(cmds, cursor, cmdCount, vAlign) ||
-            !readInt(cmds, cursor, cmdCount, baseDir) || !readInt(cmds, cursor, cmdCount, fragCount) ||
-            fragCount < 0 || static_cast<uint32_t>(fragCount) > kMaxTextFragmentsPerNode)
-          return CoreStatus::TruncatedCommand;
-        ParagraphSpec spec;
-        spec.alignment = align;
-        spec.maxLines = maxLines;
-        spec.ellipsize = ellipsize;
-        spec.breakStrategy = brk;
-        spec.includeFontPadding = incPad != 0;
-        spec.hyphenation = hyph;
-        spec.adjustsFontSizeToFit = fit != 0;
-        spec.minimumFontSizePx = minFontPx;
-        spec.textAlignVertical = vAlign;
-        spec.baseWritingDirection = baseDir;
-        spec.fragments.resize(static_cast<size_t>(fragCount));
-        constexpr int32_t kFragHasExtraBit = 1 << 30;
-        for (int32_t i = 0; i < fragCount; ++i) {
-          auto &f = spec.fragments[static_cast<size_t>(i)];
-          int32_t italic = 0, allowScale = 1, isLink = 0, rawFlags = 0;
-          if (!readStringIdx(cmds, cursor, cmdCount, strings, stringCount, f.text) ||
-              !readFloat(cmds, cursor, cmdCount, f.fontSizeDp) ||
-              !readInt(cmds, cursor, cmdCount, f.color) ||
-              !readInt(cmds, cursor, cmdCount, f.fontWeight) ||
-              !readInt(cmds, cursor, cmdCount, italic) ||
-              !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, f.fontFamily) ||
-              !readFloat(cmds, cursor, cmdCount, f.letterSpacingDp) ||
-              !readFloat(cmds, cursor, cmdCount, f.lineHeightDp) ||
-              !readInt(cmds, cursor, cmdCount, allowScale) ||
-              !readFloat(cmds, cursor, cmdCount, f.maxFontSizeMultiplier) ||
-              !readInt(cmds, cursor, cmdCount, rawFlags) ||
-              !readInt(cmds, cursor, cmdCount, f.transform) ||
-              !readInt(cmds, cursor, cmdCount, f.targetTag) ||
-              !readInt(cmds, cursor, cmdCount, isLink))
-            return CoreStatus::TruncatedCommand;
-          f.flags = rawFlags & ~kFragHasExtraBit;
-          f.italic = italic != 0;
-          f.allowFontScaling = allowScale != 0;
-          f.isLink = isLink != 0;
-          if ((rawFlags & kFragHasExtraBit) != 0) {
-            if (!readInt(cmds, cursor, cmdCount, f.backgroundColor) ||
-                !readFloat(cmds, cursor, cmdCount, f.opacity) ||
-                !readFloat(cmds, cursor, cmdCount, f.shadowDxDp) ||
-                !readFloat(cmds, cursor, cmdCount, f.shadowDyDp) ||
-                !readFloat(cmds, cursor, cmdCount, f.shadowRadiusDp) ||
-                !readInt(cmds, cursor, cmdCount, f.shadowColor) ||
-                !readInt(cmds, cursor, cmdCount, f.fontVariant))
-              return CoreStatus::TruncatedCommand;
-          }
-        }
-        const CoreStatus st = setTextParagraph(tag, std::move(spec));
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetNavRecord: {
-        int32_t tag = 0, navKind = 0;
-        if (!readInt(cmds, cursor, cmdCount, tag) || !readInt(cmds, cursor, cmdCount, navKind)) {
-          return CoreStatus::TruncatedCommand;
-        }
-        nav::NavSpec spec;
-        spec.kind = static_cast<Kind>(navKind);
-        auto readOptColor = [&](nav::OptColor &c) -> bool {
-          int32_t has = 0;
-          if (!readInt(cmds, cursor, cmdCount, has) || !readInt(cmds, cursor, cmdCount, c.argb)) return false;
-          c.set = has != 0;
-          return true;
-        };
-        switch (spec.kind) {
-          case kScreen: {
-            auto &sc = spec.screen;
-            int32_t hasBars = 0;
-            if (!readInt(cmds, cursor, cmdCount, sc.activityState) ||
-                !readInt(cmds, cursor, cmdCount, sc.presentation) ||
-                !readInt(cmds, cursor, cmdCount, sc.gestureEnabled) ||
-                !readInt(cmds, cursor, cmdCount, sc.animation) ||
-                !readInt(cmds, cursor, cmdCount, sc.nativeBack) ||
-                !readInt(cmds, cursor, cmdCount, sc.detentCount) ||
-                sc.detentCount < 0 || sc.detentCount > nav::kMaxSheetDetents) {
-              return CoreStatus::TruncatedCommand;
-            }
-            for (int32_t d = 0; d < sc.detentCount; ++d) {
-              if (!readFloat(cmds, cursor, cmdCount, sc.detents[d])) return CoreStatus::TruncatedCommand;
-            }
-            if (!readInt(cmds, cursor, cmdCount, sc.initialDetent) ||
-                !readInt(cmds, cursor, cmdCount, sc.grabber) ||
-                !readInt(cmds, cursor, cmdCount, sc.dismissible) ||
-                !readInt(cmds, cursor, cmdCount, sc.noBackdrop) ||
-                !readInt(cmds, cursor, cmdCount, hasBars)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            sc.hasSystemBars = hasBars != 0;
-            if (sc.hasSystemBars) {
-              if (!readInt(cmds, cursor, cmdCount, sc.statusBarStyle) ||
-                  !readInt(cmds, cursor, cmdCount, sc.statusBarHidden) ||
-                  !readOptColor(sc.navBarColor) ||
-                  !readInt(cmds, cursor, cmdCount, sc.navBarStyle)) {
-                return CoreStatus::TruncatedCommand;
-              }
-            }
-            break;
-          }
-          case kHeader: {
-            auto &h = spec.header;
-            if (!readInt(cmds, cursor, cmdCount, h.flags) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasTitle, h.title) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasSubtitle, h.subtitle) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, h.hasBackTitle, h.backTitle) ||
-                !readOptColor(h.tintColor) || !readOptColor(h.bgColor) ||
-                !readInt(cmds, cursor, cmdCount, h.slotMask)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            break;
-          }
-          case kHeaderSlot: {
-            auto &sl = spec.slot;
-            int32_t isSearch = 0;
-            if (!readInt(cmds, cursor, cmdCount, sl.slotCode) ||
-                !readInt(cmds, cursor, cmdCount, isSearch) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, sl.hasPlaceholder, sl.placeholder) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, sl.hasValue, sl.value) ||
-                !readInt(cmds, cursor, cmdCount, sl.eventCount)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            sl.isSearch = isSearch != 0;
-            break;
-          }
-          case kTabs: {
-            auto &t = spec.tabs;
-            if (!readInt(cmds, cursor, cmdCount, t.selectedIndex) ||
-                !readInt(cmds, cursor, cmdCount, t.selectCount) ||
-                !readOptColor(t.tintColor) || !readOptColor(t.inactiveTintColor) ||
-                !readOptColor(t.bgColor) || !readInt(cmds, cursor, cmdCount, t.hideLabels)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            break;
-          }
-          case kTab: {
-            auto &tb = spec.tab;
-            int32_t hasBadge = 0;
-            if (!readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasKey, tb.key) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasTitle, tb.title) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasIcon, tb.icon) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.hasSelectedIcon, tb.selectedIcon) ||
-                !readInt(cmds, cursor, cmdCount, tb.iconIsView) ||
-                !readInt(cmds, cursor, cmdCount, hasBadge) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, tb.badge) ||
-                !readInt(cmds, cursor, cmdCount, tb.disabled)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            tb.hasBadge = hasBadge != 0;
-            break;
-          }
-          case kToolbar: {
-            auto &bar = spec.toolbar;
-            if (!readInt(cmds, cursor, cmdCount, bar.flags) ||
-                !readOptColor(bar.tintColor) || !readOptColor(bar.bgColor) ||
-                !readInt(cmds, cursor, cmdCount, bar.slotMask)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            break;
-          }
-          case kToolbarItem: {
-            auto &it = spec.toolbarItem;
-            int32_t hasBadge = 0;
-            if (!readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.hasKey, it.key) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.hasTitle, it.title) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.hasIcon, it.icon) ||
-                !readInt(cmds, cursor, cmdCount, it.iconIsView) ||
-                !readInt(cmds, cursor, cmdCount, hasBadge) ||
-                !readStringIdx(cmds, cursor, cmdCount, strings, stringCount, it.badge) ||
-                !readInt(cmds, cursor, cmdCount, it.disabled) ||
-                !readInt(cmds, cursor, cmdCount, it.spacer)) {
-              return CoreStatus::TruncatedCommand;
-            }
-            it.hasBadge = hasBadge != 0;
-            break;
-          }
-          default:
-            return CoreStatus::InvalidKind;
-        }
-        const CoreStatus st = setNavSpec(tag, std::move(spec));
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdSetModalSize: {
-        int32_t tag = 0; float w = 0.f, h = 0.f;
-        if (!readInt(cmds, cursor, cmdCount, tag) || !readFloat(cmds, cursor, cmdCount, w) ||
-            !readFloat(cmds, cursor, cmdCount, h))
-          return CoreStatus::TruncatedCommand;
-        const CoreStatus st = setModalSize(tag, w, h);
-        if (st != CoreStatus::Ok) return st;
-        break;
-      }
-      case kCmdReclaimSlots: {
-        int32_t count = 0;
-        if (!readInt(cmds, cursor, cmdCount, count) || count < 0 ||
-            cursor + static_cast<uint32_t>(count) > cmdCount)
-          return CoreStatus::TruncatedCommand;
-        for (int32_t i = 0; i < count; ++i) {
-          const CoreStatus st = arena_.reclaimSlot(static_cast<uint16_t>(cmds[cursor++]));
-          if (st != CoreStatus::Ok) return st;
-        }
-        break;
-      }
-      case kCmdCommit: {
-        int32_t sid = 0, txLo = 0, txHi = 0;
-        if (!readInt(cmds, cursor, cmdCount, sid) || !readInt(cmds, cursor, cmdCount, txLo) ||
-            !readInt(cmds, cursor, cmdCount, txHi))
-          return CoreStatus::TruncatedCommand;
-        if (outBatch) {
-          const uint64_t txSeq = (static_cast<uint64_t>(static_cast<uint32_t>(txHi)) << 32) |
-                                 static_cast<uint32_t>(txLo);
-          const CoreStatus st = commit(sid, txSeq, *outBatch);
-          if (st != CoreStatus::Ok) return st;
-        }
-        break;
-      }
-      default:
-        return CoreStatus::InvalidOpcode;
-    }
-  }
-  return CoreStatus::Ok;
-}
-
-bool DirectEngineCore::isRtlScrollContent(uint16_t slot) const noexcept {
-#if defined(__APPLE__)
-  // DirectScrollView does not move its content or its offset in right-to-left yet: measurement stays with what it shows.
-  (void)slot;
-  return false;
-#else
-  const uint32_t parent = arena_.parentOf(slot);
-  if (parent == kNoSlot || arena_.kindOf(static_cast<uint16_t>(parent)) != kScroll) return false;
-  return props_[parent].scroll.horizontal && YGNodeLayoutGetDirection(ygNodes_[slot]) == YGDirectionRTL;
-#endif
-}
-
-/** Yoga's left, but 0 for right-to-left scroll content that overflows to the left (React Native's AndroidHorizontalScrollContentViewShadowNode). */
-float DirectEngineCore::layoutLeftDp(uint16_t slot) const noexcept {
-  const float left = sanitizeFloat(YGNodeLayoutGetLeft(ygNodes_[slot]));
-  return left < 0.f && isRtlScrollContent(slot) ? 0.f : left;
-}
-
-CommittedLayout DirectEngineCore::computeCommittedLayout(uint16_t slot, float scale) const noexcept {
-  CommittedLayout lm;
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg) return lm;
-  lm.valid = true;
-  const float xPx = sanitizeFloat(layoutLeftDp(slot) * scale);
-  const float yPx = sanitizeFloat(YGNodeLayoutGetTop(yg) * scale);
-  const float wPx = sanitizeFloat(YGNodeLayoutGetWidth(yg) * scale);
-  const float hPx = sanitizeFloat(YGNodeLayoutGetHeight(yg) * scale);
-  // contentInsets must include both padding and border per edge to match platform layout semantics.
-  const float padLPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeLeft) + YGNodeLayoutGetBorder(yg, YGEdgeLeft)) * scale);
-  const float padTPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeTop) + YGNodeLayoutGetBorder(yg, YGEdgeTop)) * scale);
-  const float padRPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeRight) + YGNodeLayoutGetBorder(yg, YGEdgeRight)) * scale);
-  const float padBPx = sanitizeFloat((YGNodeLayoutGetPadding(yg, YGEdgeBottom) + YGNodeLayoutGetBorder(yg, YGEdgeBottom)) * scale);
-  lm.xPxBits = canonicalFloatBits(xPx);
-  lm.yPxBits = canonicalFloatBits(yPx);
-  lm.wPxBits = canonicalFloatBits(wPx);
-  lm.hPxBits = canonicalFloatBits(hPx);
-  lm.padLPxBits = canonicalFloatBits(padLPx);
-  lm.padTPxBits = canonicalFloatBits(padTPx);
-  lm.padRPxBits = canonicalFloatBits(padRPx);
-  lm.padBPxBits = canonicalFloatBits(padBPx);
-  lm.displayNone = YGNodeStyleGetDisplay(yg) == YGDisplayNone ? 1 : 0;
-  lm.rtl = YGNodeLayoutGetDirection(yg) == YGDirectionRTL ? 1 : 0;
-  lm.rtlScrollContent = isRtlScrollContent(slot) ? 1 : 0;
-  return lm;
-}
-
-void DirectEngineCore::encodeLayoutOp(OutBatch &out, int32_t tag, const CommittedLayout &lm) const {
-  out.putInt(kOpUpdateLayout);
-  out.putInt(tag);
-  out.putInt(lm.xPxBits);
-  out.putInt(lm.yPxBits);
-  out.putInt(lm.wPxBits);
-  out.putInt(lm.hPxBits);
-  out.putInt(lm.padLPxBits);
-  out.putInt(lm.padTPxBits);
-  out.putInt(lm.padRPxBits);
-  out.putInt(lm.padBPxBits);
-  out.putInt(lm.wireFlags());
-}
-
-bool DirectEngineCore::resolveNodeRtl(uint16_t slot, bool surfaceRtl) const noexcept {
-  YGNodeRef yg = ygNodes_[slot];
-  if (yg) {
-    const YGDirection layoutDir = YGNodeLayoutGetDirection(yg);
-    if (layoutDir == YGDirectionRTL) return true;
-    if (layoutDir == YGDirectionLTR) return false;
-  }
-  uint32_t cur = slot;
-  uint32_t hops = 0;
-  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
-    YGNodeRef curYg = ygNodes_[static_cast<uint16_t>(cur)];
-    if (curYg) {
-      const YGDirection styleDir = YGNodeStyleGetDirection(curYg);
-      if (styleDir == YGDirectionRTL) return true;
-      if (styleDir == YGDirectionLTR) return false;
-    }
-    cur = arena_.parentOf(static_cast<uint16_t>(cur));
-    ++hops;
-  }
-  return surfaceRtl;
-}
-
-void DirectEngineCore::encodePropsForSlot(
-    OutBatch &out,
-    uint16_t slot,
-    float scale,
-    bool rtl,
-    bool includeTextFragments,
-    float fontScale) {
-  Records r(out);
-  const NodeProps &p = props_[slot];
-  const Kind kind = arena_.kindOf(slot);
-  uint32_t &emitted = aux_[slot].emittedMask;
-
-  // Untouched default view with no previously emitted props emits 0 records (1 int total).
-  if (!p.propsTouched && emitted == 0u && kind == kView) {
-    r.finish();
-    return;
-  }
-
-  constexpr uint32_t kEmitBg = 1u << 0;
-  constexpr uint32_t kEmitOpacity = 1u << 1;
-  constexpr uint32_t kEmitRadius = 1u << 2;
-  constexpr uint32_t kEmitBorderW = 1u << 3;
-  constexpr uint32_t kEmitBorderC = 1u << 4;
-  constexpr uint32_t kEmitTransform = 1u << 5;
-  constexpr uint32_t kEmitOverflow = 1u << 6;
-  constexpr uint32_t kEmitPointerEvents = 1u << 7;
-  constexpr uint32_t kEmitElevation = 1u << 8;
-
-  if (p.backgroundColor != 0 || (emitted & kEmitBg)) {
-    r.begin(kRecBackgroundColor);
-    out.putInt(p.backgroundColor);
-    if (p.backgroundColor != 0) emitted |= kEmitBg;
-    else emitted &= ~kEmitBg;
-  }
-
-  if (p.opacity != 1.f || (emitted & kEmitOpacity)) {
-    r.begin(kRecOpacity);
-    out.putFloat(sanitizeFloat(p.opacity));
-    if (p.opacity != 1.f) emitted |= kEmitOpacity;
-    else emitted &= ~kEmitOpacity;
-  }
-
-  const bool hasRad = p.radiusAll != 0.f || p.radiusTL.has_value() || p.radiusTR.has_value() ||
-      p.radiusBR.has_value() || p.radiusBL.has_value() || p.radiusTS.has_value() ||
-      p.radiusTE.has_value() || p.radiusBS.has_value() || p.radiusBE.has_value();
-  if (hasRad || (emitted & kEmitRadius)) {
-    YGNodeRef yg = ygNodes_[slot];
-    const float wDp = yg ? sanitizeFloat(YGNodeLayoutGetWidth(yg)) : 0.f;
-    const float hDp = yg ? sanitizeFloat(YGNodeLayoutGetHeight(yg)) : 0.f;
-    float radii[4] = {};
-    resolveBorderRadii(p, rtl, wDp, hDp, radii);
-    r.begin(kRecBorderRadius);
-    for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(radii[i] * scale));
-    if (hasRad) emitted |= kEmitRadius;
-    else emitted &= ~kEmitRadius;
-  }
-
-  const bool hasBW = p.borderAll.has_value() || p.borderL.has_value() || p.borderT.has_value() ||
-      p.borderR.has_value() || p.borderB.has_value() || p.borderStart.has_value() || p.borderEnd.has_value();
-  if (hasBW || (emitted & kEmitBorderW)) {
-    float widths[4] = {};
-    resolveBorderWidths(p, rtl, widths);
-    r.begin(kRecBorderWidth);
-    for (int i = 0; i < 4; ++i) out.putFloat(sanitizeFloat(widths[i] * scale));
-    if (hasBW) emitted |= kEmitBorderW;
-    else emitted &= ~kEmitBorderW;
-  }
-
-  const bool hasBC = p.borderColorAll.has_value() || p.borderColorL.has_value() || p.borderColorT.has_value() ||
-      p.borderColorR.has_value() || p.borderColorB.has_value() || p.borderColorStart.has_value() ||
-      p.borderColorEnd.has_value() || p.borderStyle != 0;
-  if (hasBC || (emitted & kEmitBorderC)) {
-    const auto sides = resolveBorderSides(p, rtl);
-    r.begin(kRecBorderColor);
-    out.putInt(expo::svelteengine::stylewire::uniformColor(sides));
-    expo::svelteengine::stylewire::encodeSides(r, sides);
-    if (hasBC) emitted |= kEmitBorderC;
-    else emitted &= ~kEmitBorderC;
-  }
-
-  const bool hasTx = p.txDp != 0.f || p.tyDp != 0.f || p.sx != 1.f || p.sy != 1.f || p.rotDeg != 0.f;
-  if (hasTx || (emitted & kEmitTransform)) {
-    r.begin(kRecTransform);
-    out.putFloat(sanitizeFloat(p.txDp * scale));
-    out.putFloat(sanitizeFloat(p.tyDp * scale));
-    out.putFloat(p.sx);
-    out.putFloat(p.sy);
-    out.putFloat(sanitizeFloat(p.rotDeg));
-    if (hasTx) emitted |= kEmitTransform;
-    else emitted &= ~kEmitTransform;
-  }
-
-  if (p.transformOrigin.xUnit != 0 || p.transformOrigin.yUnit != 0) {
-    expo::svelteengine::stylewire::Origin scaledOrigin = p.transformOrigin;
-    if (scaledOrigin.xUnit == 1) scaledOrigin.x = sanitizeFloat(scaledOrigin.x * scale);
-    if (scaledOrigin.yUnit == 1) scaledOrigin.y = sanitizeFloat(scaledOrigin.y * scale);
-    expo::svelteengine::stylewire::encodeOrigin(r, scaledOrigin);
-  }
-
-  if (!p.shadows.empty()) {
-    expo::svelteengine::stylewire::encodeShadows(r, p.shadows.data(), static_cast<int32_t>(p.shadows.size()));
-  }
-  if (!p.filters.empty()) {
-    expo::svelteengine::stylewire::encodeFilters(r, p.filters.data(), static_cast<int32_t>(p.filters.size()));
-  }
-  if (p.linearGradient) {
-    expo::svelteengine::stylewire::encodeLinearGradient(r, *p.linearGradient);
-  }
-
-  if (p.clipsToBounds || (emitted & kEmitOverflow)) {
-    r.begin(kRecOverflow);
-    out.putInt(p.clipsToBounds ? 1 : 0);
-    if (p.clipsToBounds) emitted |= kEmitOverflow;
-    else emitted &= ~kEmitOverflow;
-  }
-
-  if (p.pointerEvents != 0 || (emitted & kEmitPointerEvents)) {
-    r.begin(kRecPointerEvents);
-    out.putInt(p.pointerEvents);
-    if (p.pointerEvents != 0) emitted |= kEmitPointerEvents;
-    else emitted &= ~kEmitPointerEvents;
-  }
-
-  if (p.zIndex != 0.f || p.elevationDp != 0.f || (emitted & kEmitElevation)) {
-    r.begin(kRecElevation);
-    out.putFloat(sanitizeFloat(p.zIndex));
-    out.putFloat(sanitizeFloat(p.elevationDp * scale));
-    if (p.zIndex != 0.f || p.elevationDp != 0.f) emitted |= kEmitElevation;
-    else emitted &= ~kEmitElevation;
-  }
-  if (p.hitSlopL != 0.f || p.hitSlopT != 0.f || p.hitSlopR != 0.f || p.hitSlopB != 0.f) {
-    r.begin(kRecHitSlop);
-    out.putFloat(sanitizeFloat(p.hitSlopL * scale));
-    out.putFloat(sanitizeFloat(p.hitSlopT * scale));
-    out.putFloat(sanitizeFloat(p.hitSlopR * scale));
-    out.putFloat(sanitizeFloat(p.hitSlopB * scale));
-  }
-  if (p.accessible) {
-    r.begin(kRecAccessible);
-    out.putInt(1);
-  }
-  if (p.viewFlags != 0) {
-    r.begin(kRecViewFlags);
-    out.putInt(p.viewFlags);
-  }
-  if (!p.accessibilityRole.empty()) {
-    r.begin(kRecAccessibilityRole);
-    out.putInt(out.addString(p.accessibilityRole));
-  }
-  a11y::encode(r, p.a11y);
-  if (!p.testId.empty()) {
-    r.begin(kRecTestId);
-    out.putInt(out.addString(p.testId));
-  }
-  if (!p.accessibilityLabel.empty()) {
-    r.begin(kRecAccessibilityLabel);
-    out.putInt(out.addString(p.accessibilityLabel));
-  }
-  if (p.hasListItem) {
-    r.begin(kPropListItem);
-    out.putInt(p.listRole);
-    out.putInt(p.listItemIndex);
-    out.putInt(p.listItemKey.empty() ? -1 : out.addString(p.listItemKey));
-  }
-  if (p.swipeRole != 0) {
-    r.begin(kPropSwipeRole);
-    out.putInt(p.swipeRole);
-  }
-
-  if (kind == kText && aux_[slot].textSpec) {
-    const auto &ts = *aux_[slot].textSpec;
-    const int32_t paraRtl =
-        ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (resolveNodeRtl(slot, rtl) ? 1 : 0);
-    encodeTextRecords(
-        r, ts, arena_.tagOf(slot), aux_[slot].lastPreparedHandle, paraRtl, scale, fontScale, includeTextFragments);
-  } else if (kind == kScroll) {
-    const auto &sc = p.scroll;
-    r.begin(kRecHorizontal);
-    out.putInt(sc.horizontal ? 1 : 0);
-    r.begin(kRecShowsScrollIndicator);
-    out.putInt(sc.showsIndicator ? 1 : 0);
-    r.begin(kRecScrollEnabled);
-    out.putInt(sc.scrollEnabled ? 1 : 0);
-    r.begin(kRecScrollEventThrottle);
-    out.putFloat(sanitizeFloat(sc.eventThrottle));
-    if (sc.contentOffsetX != 0.f || sc.contentOffsetY != 0.f) {
-      r.begin(kRecScrollContentOffset);
-      out.putFloat(sanitizeFloat(sc.contentOffsetX * scale));
-      out.putFloat(sanitizeFloat(sc.contentOffsetY * scale));
-    }
-    r.begin(kRecScrollSnap);
-    out.putInt(sc.pagingEnabled ? 1 : 0);
-    out.putFloat(sanitizeFloat(sc.snapToInterval * scale));
-    out.putInt(sc.snapToAlignment);
-    out.putInt(sc.disableIntervalMomentum ? 1 : 0);
-    out.putInt(sc.snapToStart ? 1 : 0);
-    out.putInt(sc.snapToEnd ? 1 : 0);
-    if (!sc.snapToOffsets.empty()) {
-      r.begin(kRecScrollSnapOffsets);
-      out.putInt(static_cast<int32_t>(sc.snapToOffsets.size()));
-      for (float off : sc.snapToOffsets) out.putFloat(sanitizeFloat(off * scale));
-    }
-    r.begin(kRecScrollDecelerationRate);
-    out.putFloat(sanitizeFloat(sc.decelerationRate));
-    r.begin(kRecScrollKeyboardDismiss);
-    out.putInt(sc.keyboardDismissMode);
-    r.begin(kRecScrollOverScroll);
-    out.putInt(sc.overScrollMode);
-  } else if (kind == kInput) {
-    const auto &in = p.input;
-    r.begin(kPropInputTextStyle);
-    out.putFloat(sanitizeFloat(in.fontSizeDp * scale));
-    optColorToBatch(out, in.hasColor, in.color);
-    out.putInt(in.fontWeight);
-    out.putInt(in.italic ? 1 : 0);
-    out.putInt(in.fontFamily.empty() ? -1 : out.addString(in.fontFamily));
-    out.putFloat(sanitizeFloat(in.letterSpacingDp * scale));
-    out.putFloat(sanitizeFloat(in.lineHeightDp * scale));
-    out.putInt(in.textAlign);
-    out.putInt(in.allowFontScaling ? 1 : 0);
-    out.putFloat(in.maxFontSizeMultiplier);
-    r.begin(kPropInputTextProp);
-    out.putInt(out.addString(in.text));
-    out.putInt(in.mostRecentEventCount);
-    r.begin(kPropInputPlaceholder);
-    out.putInt(in.placeholder.empty() ? -1 : out.addString(in.placeholder));
-    optColorToBatch(out, in.hasPlaceholderColor, in.placeholderColor);
-    r.begin(kPropInputBehavior);
-    out.putInt(in.secure ? 1 : 0);
-    out.putInt(in.multiline ? 1 : 0);
-    out.putInt(in.editable ? 1 : 0);
-    out.putInt(in.maxLength);
-    out.putInt(in.includeFontPadding ? 1 : 0);
-    r.begin(kPropInputKeyboard);
-    out.putInt(in.keyboardType);
-    out.putInt(in.autoCapitalize);
-    out.putInt(in.autoCorrect);
-    r.begin(kPropInputReturnKey);
-    out.putInt(in.returnKeyType);
-    out.putInt(in.submitBehavior);
-    r.begin(kPropInputColors);
-    optColorToBatch(out, in.hasSelectionColor, in.selectionColor);
-    optColorToBatch(out, in.hasCursorColor, in.cursorColor);
-    r.begin(kPropInputFocusFlags);
-    out.putInt(in.autoFocus ? 1 : 0);
-    out.putInt(in.selectTextOnFocus ? 1 : 0);
-    out.putInt(in.caretHidden ? 1 : 0);
-    r.begin(kPropInputSelection);
-    out.putInt(in.selectionCode);
-    out.putInt(in.selectionStart);
-    out.putInt(in.selectionEnd);
-    r.begin(kPropInputAutofill);
-    out.putInt(in.autoComplete.empty() ? -1 : out.addString(in.autoComplete));
-    out.putInt(in.importantForAutofill);
-    out.putInt(in.showSoftInputOnFocus);
-    r.begin(kPropInputEvents);
-    out.putInt(in.onContentSizeChangeCode);
-    out.putInt(in.onScrollCode);
-    if (in.textAlignVertical != 0 || in.writingDirection != 0) {
-      r.begin(kPropInputAlignment);
-      out.putInt(in.textAlignVertical);
-      out.putInt(in.writingDirection);
-    }
-  } else if (kind == kSwitch) {
-    const auto &sw = p.sw;
-    r.begin(kPropSwitchValue); out.putInt(sw.value ? 1 : 0);
-    r.begin(kPropSwitchEnabled); out.putInt(sw.enabled ? 1 : 0);
-    r.begin(kPropSwitchThumb); optColorToBatch(out, sw.hasThumb, sw.thumbColor);
-    r.begin(kPropSwitchTrackFalse); optColorToBatch(out, sw.hasTrackFalse, sw.trackFalse);
-    r.begin(kPropSwitchTrackTrue); optColorToBatch(out, sw.hasTrackTrue, sw.trackTrue);
-    r.begin(kPropSwitchTrackTint); optColorToBatch(out, sw.hasTrackTint, sw.trackTint);
-  } else if (kind == kProgress) {
-    const auto &sp = p.spinner;
-    r.begin(kPropSpinnerStyle); out.putInt(sp.styleCode);
-    r.begin(kPropSpinnerAnimating); out.putInt(sp.animating ? 1 : 0);
-    r.begin(kPropSpinnerColor); optColorToBatch(out, sp.hasColor, sp.color);
-    r.begin(kPropSpinnerProgress); out.putInt(sp.indeterminate ? 1 : 0); out.putFloat(sp.progress);
-  } else if (kind == kImage) {
-    const auto &im = p.image;
-    r.begin(kPropImageSource);
-    out.putInt(im.uri.empty() ? -1 : out.addString(im.uri));
-    out.putFloat(im.widthDp);
-    out.putFloat(im.heightDp);
-    out.putFloat(im.scale);
-    r.begin(kPropImageResizeMode); out.putInt(im.resizeMode);
-    r.begin(kPropImageTint); optColorToBatch(out, im.hasTint, im.tintColor);
-    if (!im.headers.empty()) {
-      r.begin(kPropImageHeaders);
-      out.putInt(static_cast<int32_t>(im.headers.size()));
-      for (const auto &kv : im.headers) {
-        out.putInt(out.addString(kv.first));
-        out.putInt(out.addString(kv.second));
-      }
-    }
-    if (!im.cacheKey.empty() || !im.recyclingKey.empty() || im.cachePolicy != 0 ||
-        im.decodeFormat != 0 || im.transitionMs != 0) {
-      r.begin(kPropImageOptions);
-      out.putInt(im.cacheKey.empty() ? -1 : out.addString(im.cacheKey));
-      out.putInt(im.recyclingKey.empty() ? -1 : out.addString(im.recyclingKey));
-      out.putInt(im.cachePolicy);
-      out.putInt(im.decodeFormat);
-      out.putInt(im.transitionMs);
-    }
-  } else if (kind == kModal) {
-    const auto &m = p.modal;
-    r.begin(kPropModalProps);
-    out.putInt(m.animationType);
-    out.putInt(m.transparent ? 1 : 0);
-    out.putInt(m.statusBarTranslucent ? 1 : 0);
-    out.putInt(m.navigationBarTranslucent ? 1 : 0);
-    out.putInt(m.hardwareAccelerated ? 1 : 0);
-    out.putInt(m.visible ? 1 : 0);
-  } else if (kind == kList) {
-    const auto &ls = p.list;
-    r.begin(kPropListConfig);
-    out.putInt(ls.totalCount);
-    out.putFloat(sanitizeFloat(ls.estimatedItemDp * scale));
-    out.putInt(ls.flags);
-    out.putFloat(sanitizeFloat(ls.padStartDp * scale));
-    out.putFloat(sanitizeFloat(ls.padEndDp * scale));
-    out.putInt(ls.overscan);
-    out.putInt(ls.initialIndex);
-  } else if (kind == kSwipeRow) {
-    const auto &sw = p.swipe;
-    r.begin(kPropSwipeConfig);
-    out.putInt(sw.mode);
-    out.putInt(sw.enabled ? 1 : 0);
-    out.putFloat(sanitizeFloat(sw.leftWidthDp * scale));
-    out.putFloat(sanitizeFloat(sw.rightWidthDp * scale));
-    out.putFloat(sanitizeFloat(sw.armDp * scale));
-    out.putFloat(sanitizeFloat(sw.hysteresisDp * scale));
-    out.putInt(sw.pullDir);
-    out.putFloat(sanitizeFloat(sw.linearEndDp * scale));
-    out.putFloat(sanitizeFloat(sw.maxPullDp * scale));
-    out.putFloat(sanitizeFloat(sw.pullArmDp * scale));
-    out.putFloat(sanitizeFloat(sw.pullDisarmDp * scale));
-    out.putInt(sw.reduceMotion ? 1 : 0);
-    out.putInt(sw.resetKey.empty() ? -1 : out.addString(sw.resetKey));
-  } else if (kind == kBlur) {
-    const auto &bl = p.blur;
-    r.begin(kPropBlurConfig);
-    out.putFloat(sanitizeFloat(bl.intensity));
-    out.putInt(bl.tint.empty() ? -1 : out.addString(bl.tint));
-  } else if (isNavKind(kind) && aux_[slot].navSpec) {
-    NavSinkAdapter sink{out};
-    if (dstMutant_ == 5 && kind == kScreen) {
-      // Mutant #5: skew activityState/initialDetent clamp parity across NavBinaryWire.
-      nav::NavSpec skewed = *aux_[slot].navSpec;
-      skewed.screen.activityState = (skewed.screen.activityState + 1) % 3;
-      r.count += nav::encodeNavRecords(sink, skewed);
-    } else {
-      r.count += nav::encodeNavRecords(sink, *aux_[slot].navSpec);
-    }
-  }
-  r.finish();
-}
-
-void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
-  if (!measurer_ || measurer_ == &defaultMeasurer_ || arena_.kindOf(slot) != kText ||
-      !aux_[slot].textSpec || aux_[slot].lastPreparedHandle >= 0) {
-    return;
-  }
-  YGNodeRef yg = ygNodes_[slot];
-  float wDp = std::numeric_limits<float>::quiet_NaN();
-  MeasureMode wMode = MeasureMode::Undefined;
-  if (yg) {
-    const float boxW = YGNodeLayoutGetWidth(yg);
-    if (std::isfinite(boxW) && boxW > 0.f) {
-      const float insetH = YGNodeLayoutGetPadding(yg, YGEdgeLeft) + YGNodeLayoutGetBorder(yg, YGEdgeLeft) +
-          YGNodeLayoutGetPadding(yg, YGEdgeRight) + YGNodeLayoutGetBorder(yg, YGEdgeRight);
-      wDp = std::max(0.f, boxW - insetH);
-      wMode = MeasureMode::AtMost;
-    }
-  }
-  const bool nodeRtl = resolveNodeRtl(slot, activeRtl_);
-  const MeasureResult mr = measurer_->measureText(
-      *aux_[slot].textSpec,
-      wDp,
-      wMode,
-      std::numeric_limits<float>::quiet_NaN(),
-      MeasureMode::Undefined,
-      activeDensity_,
-      activeFontScale_,
-      nodeRtl);
-  aux_[slot].lastPreparedHandle = mr.preparedObjectIndex;
-}
-
-void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const {
-  Records r(out);
-  const Kind kind = arena_.kindOf(slot);
-  if (kind == kText && aux_[slot].textSpec) {
-    const auto &ts = *aux_[slot].textSpec;
-    const int32_t paraRtl =
-        ts.baseWritingDirection >= 0 ? ts.baseWritingDirection : (resolveNodeRtl(slot, rtl) ? 1 : 0);
-    encodeTextRecords(
-        r, ts, arena_.tagOf(slot), aux_[slot].lastPreparedHandle, paraRtl, scale, fontScale, true);
-  } else if (kind == kInput) {
-    r.begin(kRecInputState);
-    out.putInt(out.addString(props_[slot].input.text));
-    out.putInt(props_[slot].input.mostRecentEventCount);
-  }
-  r.finish();
-}
-
-CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch &outBatch) {
-  const int32_t idx = arena_.findSurfaceIndex(surfaceId);
-  if (idx < 0) return CoreStatus::SurfaceNotFound;
-  const auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
-
-  outBatch.clear();
-  outBatch.surfaceId = surfaceId;
-  outBatch.txSeq = txSeq;
-
-  activeDensity_ = surf->density;
-  activeFontScale_ = surf->fontScale;
-  activeRtl_ = surf->rtl;
-
-  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
-  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
-  // an unrelated node's prepared layout index.
-  {
-    uint32_t hops = 0;
-    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
-         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
-      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
-    }
-  }
-
-  // Run standalone Yoga layout only when Yoga is dirty or surface config changed.
-  const bool configDirty = surfaceLayoutConfigDirty_[idx];
-  bool ranLayout = false;
-  try {
-    if (lastPointScaleFactor_ != activeDensity_) {
-      YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
-      lastPointScaleFactor_ = activeDensity_;
-    }
-    const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
-    if (surf->rootSlot != kNoSlot && ygNodes_[surf->rootSlot] != nullptr) {
-      YGNodeRef rootYg = ygNodes_[surf->rootSlot];
-      if (configDirty || YGNodeIsDirty(rootYg) || !aux_[surf->rootSlot].committedLayout.valid) {
-        YGNodeCalculateLayout(rootYg, surf->widthDp, surf->heightDp, dir);
-        ranLayout = true;
-      }
-    }
-    // Calculate layout for detached Modal Yoga roots on this surface.
-    if (activeModalCount_ > 0) {
-      uint32_t hops = 0;
-      for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
-           s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
-        const uint16_t slot = static_cast<uint16_t>(s);
-        if (arena_.kindOf(slot) == kModal && modalRootYg_[slot] != nullptr) {
-          if (configDirty || aux_[slot].modalLayoutDirty || YGNodeIsDirty(modalRootYg_[slot])) {
-            const float mw = props_[slot].modal.widthDp > 0.f ? props_[slot].modal.widthDp : surf->widthDp;
-            const float mh = props_[slot].modal.heightDp > 0.f ? props_[slot].modal.heightDp : surf->heightDp;
-            YGNodeCalculateLayout(modalRootYg_[slot], mw, mh, dir);
-            aux_[slot].modalLayoutDirty = false;
-            ranLayout = true;
-          }
-        }
-      }
-    }
-    surfaceLayoutConfigDirty_[idx] = false;
-  } catch (const std::exception &) {
-    return CoreStatus::LayoutException;
-  }
-
-  // Collect live slots on this surface using reusable scratch buffers.
-  auto &ordered = scratchOrdered_;
-  ordered.clear();
-  if (surf->rootSlot != kNoSlot) {
-    auto &stack = scratchStack_;
-    stack.clear();
-    stack.push_back({static_cast<uint16_t>(surf->rootSlot), 0});
-    while (!stack.empty()) {
-      const DfsFrame f = stack.back();
-      stack.pop_back();
-      if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
-      ordered.push_back(f.slot);
-      // Push children in reverse using reusable `scratchKids_` so pop visits in exact sibling order.
-      const size_t mark = scratchKids_.size();
-      for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-        scratchKids_.push_back(static_cast<uint16_t>(ch));
-      }
-      for (size_t i = scratchKids_.size(); i > mark; --i) {
-        stack.push_back({scratchKids_[i - 1], f.depth + 1});
-      }
-      scratchKids_.resize(mark);
-    }
-  }
-
-  // Partition pending deletes strictly by `surfaceId` (multi-surface isolation, zero allocations).
-  auto &surfaceDeletes = scratchSurfaceDeletes_;
-  surfaceDeletes.clear();
-  if (!pendingDeleteQueue_.empty()) {
-    scratchRemainingDeletes_.clear();
-    for (const auto &pd : pendingDeleteQueue_) {
-      if (pd.surfaceId == surfaceId) {
-        surfaceDeletes.push_back(pd.slot);
-      } else {
-        scratchRemainingDeletes_.push_back(pd);
-      }
-    }
-    pendingDeleteQueue_.swap(scratchRemainingDeletes_);
-  }
-
-  // Optional mutant #3: deliberately emit DELETE before REMOVE to prove DST catches ordering bugs.
-  auto emitPendingDeletes = [&]() {
-    for (uint16_t slot : surfaceDeletes) {
-      outBatch.putInt(kOpDelete);
-      outBatch.putInt(arena_.tagOf(slot));
-      aux_[slot].pendingDeleteOnWire = false;
-      aux_[slot].committedChildren.clear();
-    }
-  };
-  if (dstMutant_ == 3) emitPendingDeletes();
-
-  // Emit OP_CREATE for newly created slots (fuses kText fragments into OP_CREATE to avoid a second OP_UPDATE_STATE).
-  const float wScale = wireScale();
-  for (uint16_t slot : ordered) {
-    if (!aux_[slot].createdOnWire) {
-      const int32_t tag = arena_.tagOf(slot);
-      const Kind kind = arena_.kindOf(slot);
-      outBatch.putInt(kOpCreate);
-      outBatch.putInt(tag);
-      outBatch.putInt(kind);
-      const bool fuseText = (kind == kText && aux_[slot].textSpec != nullptr);
-      if (fuseText) ensurePreparedTextForSlot(slot);
-      encodePropsForSlot(outBatch, slot, wScale, activeRtl_, fuseText, activeFontScale_);
-      aux_[slot].createdOnWire = true;
-      aux_[slot].propsDirty = false;
-      if (fuseText) {
-        aux_[slot].stateDirty = false;
-        aux_[slot].lastPreparedHandle = -1;
-      }
-    }
-  }
-
-  // Emit all OP_REMOVEs before any OP_INSERT or OP_DELETE so views are never double-parented.
-  // Detach committed children of parents being deleted in this commit.
-  for (uint16_t delSlot : surfaceDeletes) {
-    auto &a = aux_[delSlot];
-    if (a.committedChildren.empty()) continue;
-    const int32_t parentTag = arena_.tagOf(delSlot);
-    for (size_t i = a.committedChildren.size(); i > 0; --i) {
-      const uint16_t oldCh = a.committedChildren[i - 1];
-      outBatch.putInt(kOpRemove);
-      outBatch.putInt(parentTag);
-      outBatch.putInt(arena_.tagOf(oldCh));
-      outBatch.putInt(static_cast<int32_t>(i - 1));
-      if (aux_[oldCh].committedParent == delSlot) {
-        aux_[oldCh].committedParent = kNoSlot;
-        aux_[oldCh].insertedOnWire = false;
-      }
-    }
-    a.committedChildren.clear();
-  }
-
-  // Minimal diff on dirty live parents (single-rotation O(1) path for list scroll, general diff otherwise).
-  for (uint16_t slot : ordered) {
-    auto &a = aux_[slot];
-    if (!a.childrenDirty && !a.committedChildren.empty()) {
-      bool anyDeleted = false;
-      for (uint16_t oldCh : a.committedChildren) {
-        if (arena_.stateOf(oldCh) == SlotState::PendingReclaim || arena_.stateOf(oldCh) == SlotState::Free) {
-          anyDeleted = true;
-          break;
-        }
-      }
-      if (!anyDeleted) continue;
-      a.childrenDirty = true;
-    }
-    if (!a.childrenDirty) continue;
-
-    auto &nextChildren = scratchNextChildren_;
-    nextChildren.clear();
-    for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-      nextChildren.push_back(static_cast<uint16_t>(ch));
-    }
-    if (nextChildren == a.committedChildren) {
-      a.childrenDirty = false;
-      continue;
-    }
-
-    const int32_t parentTag = arena_.tagOf(slot);
-    const size_t oldN = a.committedChildren.size();
-    const size_t newN = nextChildren.size();
-
-    // Head-to-tail scroll recycle `[0, 1..N-1] -> [1..N-1, 0]` (emits 1 REMOVE + 1 INSERT).
-    if (oldN >= 2 && oldN == newN && a.committedChildren[0] == nextChildren[newN - 1]) {
-      bool isRot = true;
-      for (size_t k = 0; k + 1 < newN; ++k) {
-        if (a.committedChildren[k + 1] != nextChildren[k]) { isRot = false; break; }
-      }
-      if (isRot) {
-        const uint16_t moved = a.committedChildren[0];
-        outBatch.putInt(kOpRemove);
-        outBatch.putInt(parentTag);
-        outBatch.putInt(arena_.tagOf(moved));
-        outBatch.putInt(0);
-        aux_[moved].committedParent = kNoSlot;
-        aux_[moved].insertedOnWire = false;
-        a.committedChildren.erase(a.committedChildren.begin());
-        continue;
-      }
-    }
-    // Fast path: tail-to-head scroll recycle `[0..N-2, N-1] -> [N-1, 0..N-2]`.
-    if (oldN >= 2 && oldN == newN && a.committedChildren[oldN - 1] == nextChildren[0]) {
-      bool isRot = true;
-      for (size_t k = 1; k < newN; ++k) {
-        if (a.committedChildren[k - 1] != nextChildren[k]) { isRot = false; break; }
-      }
-      if (isRot) {
-        const uint16_t moved = a.committedChildren[oldN - 1];
-        outBatch.putInt(kOpRemove);
-        outBatch.putInt(parentTag);
-        outBatch.putInt(arena_.tagOf(moved));
-        outBatch.putInt(static_cast<int32_t>(oldN - 1));
-        aux_[moved].committedParent = kNoSlot;
-        aux_[moved].insertedOnWire = false;
-        a.committedChildren.pop_back();
-        continue;
-      }
-    }
-
-    // General O(oldN + newN) minimal surviving-children diff: keep surviving children whose
-    // target order is strictly increasing attached on Kotlin to avoid redundant removeView/addView.
-    if (scratchSlotToNextIdx_.size() < aux_.size()) {
-      scratchSlotToNextIdx_.assign(aux_.size(), -1);
-    }
-    for (size_t j = 0; j < newN; ++j) {
-      scratchSlotToNextIdx_[nextChildren[j]] = static_cast<int32_t>(j);
-    }
-    scratchKeepOld_.assign(oldN, 0);
-    int32_t lastTarget = -1;
-    for (size_t i = 0; i < oldN; ++i) {
-      const uint16_t oldCh = a.committedChildren[i];
-      const int32_t target = (oldCh < scratchSlotToNextIdx_.size()) ? scratchSlotToNextIdx_[oldCh] : -1;
-      if (target > lastTarget && aux_[oldCh].committedParent == slot && aux_[oldCh].insertedOnWire) {
-        scratchKeepOld_[i] = 1;
-        lastTarget = target;
-      }
-    }
-    for (size_t j = 0; j < newN; ++j) {
-      scratchSlotToNextIdx_[nextChildren[j]] = -1;
-    }
-    for (size_t i = oldN; i > 0; --i) {
-      if (scratchKeepOld_[i - 1] != 0) continue;
-      const uint16_t oldCh = a.committedChildren[i - 1];
-      outBatch.putInt(kOpRemove);
-      outBatch.putInt(parentTag);
-      outBatch.putInt(arena_.tagOf(oldCh));
-      outBatch.putInt(static_cast<int32_t>(i - 1));
-      if (aux_[oldCh].committedParent == slot) {
-        aux_[oldCh].committedParent = kNoSlot;
-        aux_[oldCh].insertedOnWire = false;
-      }
-    }
-    size_t writePos = 0;
-    for (size_t i = 0; i < oldN; ++i) {
-      if (scratchKeepOld_[i] != 0) {
-        a.committedChildren[writePos++] = a.committedChildren[i];
-      }
-    }
-    a.committedChildren.resize(writePos);
-  }
-
-  // Safety net: detach any child about to be inserted that still has a `committedParent` != `slot`.
-  for (uint16_t slot : ordered) {
-    if (!aux_[slot].childrenDirty) continue;
-    for (uint32_t ch32 = arena_.firstChildOf(slot); ch32 != kNoSlot;
-         ch32 = arena_.nextSiblingOf(static_cast<uint16_t>(ch32))) {
-      const uint16_t ch = static_cast<uint16_t>(ch32);
-      const uint32_t oldP32 = aux_[ch].committedParent;
-      if (oldP32 != kNoSlot && oldP32 != slot && oldP32 < aux_.size()) {
-        const uint16_t oldP = static_cast<uint16_t>(oldP32);
-        auto &oldKids = aux_[oldP].committedChildren;
-        int32_t oldIdx = -1;
-        for (size_t k = 0; k < oldKids.size(); ++k) {
-          if (oldKids[k] == ch) {
-            oldIdx = static_cast<int32_t>(k);
-            oldKids.erase(oldKids.begin() + static_cast<ptrdiff_t>(k));
-            break;
-          }
-        }
-        outBatch.putInt(kOpRemove);
-        outBatch.putInt(arena_.tagOf(oldP));
-        outBatch.putInt(arena_.tagOf(ch));
-        outBatch.putInt(oldIdx >= 0 ? oldIdx : 0);
-        aux_[ch].committedParent = kNoSlot;
-        aux_[ch].insertedOnWire = false;
-      }
-    }
-  }
-
-  // Emit root OP_INSERT and unattached child OP_INSERTs.
-  if (surf->rootSlot != kNoSlot) {
-    const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
-    if (!aux_[rootSlot].insertedOnWire) {
-      const int32_t rootTag = arena_.tagOf(rootSlot);
-      const Kind kind = arena_.kindOf(rootSlot);
-      outBatch.putInt(kOpInsert);
-      outBatch.putInt(surfaceId);
-      outBatch.putInt(rootTag);
-      outBatch.putInt(0);
-      if (aux_[rootSlot].propsDirty) {
-        outBatch.putInt(kOpUpdateProps);
-        outBatch.putInt(rootTag);
-        outBatch.putInt(kind);
-        encodePropsForSlot(outBatch, rootSlot, wScale, activeRtl_);
-      }
-      if (kindHasState(kind) && aux_[rootSlot].stateDirty) {
-        if (kind == kText) ensurePreparedTextForSlot(rootSlot);
-        outBatch.putInt(kOpUpdateState);
-        outBatch.putInt(rootTag);
-        outBatch.putInt(kind);
-        encodeStateForSlot(outBatch, rootSlot, wScale, activeFontScale_, activeRtl_);
-        aux_[rootSlot].lastPreparedHandle = -1;
-      }
-      const CommittedLayout lm = computeCommittedLayout(rootSlot, wScale);
-      encodeLayoutOp(outBatch, rootTag, lm);
-      if (ygNodes_[rootSlot]) YGNodeSetHasNewLayout(ygNodes_[rootSlot], false);
-      aux_[rootSlot].committedLayout = lm;
-      aux_[rootSlot].insertedOnWire = true;
-      aux_[rootSlot].propsDirty = false;
-      aux_[rootSlot].stateDirty = false;
-    }
-  }
-
-  for (uint16_t slot : ordered) {
-    auto &a = aux_[slot];
-    if (!a.childrenDirty) continue;
-    auto &nextChildren = scratchNextChildren_;
-    nextChildren.clear();
-    for (uint32_t ch = arena_.firstChildOf(slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-      nextChildren.push_back(static_cast<uint16_t>(ch));
-    }
-    const int32_t parentTag = arena_.tagOf(slot);
-    for (size_t i = 0; i < nextChildren.size(); ++i) {
-      const uint16_t ch = nextChildren[i];
-      if (aux_[ch].committedParent == slot && aux_[ch].insertedOnWire) continue;
-      const int32_t chTag = arena_.tagOf(ch);
-      const Kind chKind = arena_.kindOf(ch);
-      outBatch.putInt(kOpInsert);
-      outBatch.putInt(parentTag);
-      outBatch.putInt(chTag);
-      outBatch.putInt(static_cast<int32_t>(i));
-
-      if (aux_[ch].propsDirty) {
-        outBatch.putInt(kOpUpdateProps);
-        outBatch.putInt(chTag);
-        outBatch.putInt(chKind);
-        encodePropsForSlot(outBatch, ch, wScale, activeRtl_);
-        aux_[ch].propsDirty = false;
-      }
-
-      if (kindHasState(chKind) && (aux_[ch].stateDirty || (chKind != kText && !aux_[ch].committedLayout.valid))) {
-        if (chKind == kText) ensurePreparedTextForSlot(ch);
-        outBatch.putInt(kOpUpdateState);
-        outBatch.putInt(chTag);
-        outBatch.putInt(chKind);
-        encodeStateForSlot(outBatch, ch, wScale, activeFontScale_, activeRtl_);
-        aux_[ch].stateDirty = false;
-        aux_[ch].lastPreparedHandle = -1;
-      }
-      const CommittedLayout lm = computeCommittedLayout(ch, wScale);
-      encodeLayoutOp(outBatch, chTag, lm);
-      if (ygNodes_[ch]) YGNodeSetHasNewLayout(ygNodes_[ch], false);
-      aux_[ch].committedLayout = lm;
-      aux_[ch].insertedOnWire = true;
-      aux_[ch].committedParent = slot;
-
-      if (chKind == kForeign) {
-        appendForeignFrame(outBatch, chTag, lm, wScale, activeDensity_);
-      }
-    }
-    a.committedChildren.assign(nextChildren.begin(), nextChildren.end());
-    a.childrenDirty = false;
-  }
-
-  // Emit differential OP_UPDATE_PROPS / OP_UPDATE_STATE / OP_UPDATE_LAYOUT for changed nodes.
-  for (uint16_t slot : ordered) {
-    auto &a = aux_[slot];
-    const int32_t tag = arena_.tagOf(slot);
-    const Kind kind = arena_.kindOf(slot);
-    if (a.propsDirty) {
-      outBatch.putInt(kOpUpdateProps);
-      outBatch.putInt(tag);
-      outBatch.putInt(kind);
-      encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
-      a.propsDirty = false;
-    }
-    if (a.stateDirty && kindHasState(kind)) {
-      if (kind == kText) ensurePreparedTextForSlot(slot);
-      outBatch.putInt(kOpUpdateState);
-      outBatch.putInt(tag);
-      outBatch.putInt(kind);
-      encodeStateForSlot(outBatch, slot, wScale, activeFontScale_, activeRtl_);
-      a.stateDirty = false;
-      a.lastPreparedHandle = -1;
-    }
-    if (ranLayout || !a.committedLayout.valid || configDirty) {
-      YGNodeRef yg = ygNodes_[slot];
-      if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || configDirty) {
-        const CommittedLayout lm = computeCommittedLayout(slot, wScale);
-        if (yg) YGNodeSetHasNewLayout(yg, false);
-        if (lm != a.committedLayout) {
-          const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
-          encodeLayoutOp(outBatch, tag, lm);
-          a.committedLayout = lm;
-          if (sizeChanged && props_[slot].radiusPercentMask != 0) {
-            outBatch.putInt(kOpUpdateProps);
-            outBatch.putInt(tag);
-            outBatch.putInt(kind);
-            encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
-          }
-          if (kind == kForeign) {
-            appendForeignFrame(outBatch, tag, lm, wScale, activeDensity_);
-          }
-        }
-      }
-    }
-  }
-
-  // Emit OP_DELETE strictly after all OP_REMOVEs.
-  if (dstMutant_ != 3) emitPendingDeletes();
-
-  outBatch.putInt(kOpEnd);
-  return CoreStatus::Ok;
-}
-
-template <typename T>
-static inline void unpackYgVal(const T &v, int32_t &unitOut, float &valOut) noexcept {
-  if constexpr (std::is_same_v<T, YGValue>) {
-    if (v.unit == YGUnitPoint) {
-      unitOut = kUnitPoint;
-      valOut = v.value;
-    } else if (v.unit == YGUnitPercent) {
-      unitOut = kUnitPercent;
-      valOut = v.value;
-    } else if (v.unit == YGUnitAuto) {
-      unitOut = kUnitAuto;
-      valOut = 0.f;
-    } else {
-      unitOut = kUnitUndefined;
-      valOut = 0.f;
-    }
-  } else {
-    const float f = static_cast<float>(v);
-    if (std::isnan(f)) {
-      unitOut = kUnitUndefined;
-      valOut = 0.f;
-    } else {
-      unitOut = kUnitPoint;
-      valOut = f;
-    }
-  }
-}
-
-void DirectEngineCore::snapshotYogaBaseOp(
-    YGNodeRef yg, int32_t propId, int32_t edge, int32_t &outUnit, float &outVal) const noexcept {
-  outUnit = kUnitUndefined;
-  outVal = 0.f;
-  if (!yg) return;
-  switch (propId) {
-    case kStyleWidth: unpackYgVal(YGNodeStyleGetWidth(yg), outUnit, outVal); break;
-    case kStyleHeight: unpackYgVal(YGNodeStyleGetHeight(yg), outUnit, outVal); break;
-    case kStyleMinWidth: unpackYgVal(YGNodeStyleGetMinWidth(yg), outUnit, outVal); break;
-    case kStyleMinHeight: unpackYgVal(YGNodeStyleGetMinHeight(yg), outUnit, outVal); break;
-    case kStyleMaxWidth: unpackYgVal(YGNodeStyleGetMaxWidth(yg), outUnit, outVal); break;
-    case kStyleMaxHeight: unpackYgVal(YGNodeStyleGetMaxHeight(yg), outUnit, outVal); break;
-    case kStyleFlexBasis: unpackYgVal(YGNodeStyleGetFlexBasis(yg), outUnit, outVal); break;
-    case kStyleMargin: unpackYgVal(YGNodeStyleGetMargin(yg, edgeFromCode(edge)), outUnit, outVal); break;
-    case kStylePadding: unpackYgVal(YGNodeStyleGetPadding(yg, edgeFromCode(edge)), outUnit, outVal); break;
-    case kStylePosition: unpackYgVal(YGNodeStyleGetPosition(yg, edgeFromCode(edge)), outUnit, outVal); break;
-    case kStyleGap: unpackYgVal(YGNodeStyleGetGap(yg, gutterFromCode(edge)), outUnit, outVal); break;
-    case kStyleFlex: unpackYgVal(YGNodeStyleGetFlex(yg), outUnit, outVal); break;
-    case kStyleFlexGrow: unpackYgVal(YGNodeStyleGetFlexGrow(yg), outUnit, outVal); break;
-    case kStyleFlexShrink: unpackYgVal(YGNodeStyleGetFlexShrink(yg), outUnit, outVal); break;
-    case kStyleAspectRatio: unpackYgVal(YGNodeStyleGetAspectRatio(yg), outUnit, outVal); break;
-    case kStyleDisplay:
-      outUnit = kUnitPoint;
-      outVal = static_cast<float>(wireCodeFromDisplay(YGNodeStyleGetDisplay(yg)));
-      break;
-    default: break;
-  }
-}
-
-void DirectEngineCore::applyYogaAnimatedOp(YGNodeRef yg, const AnimatedLayoutOp &op) noexcept {
-  if (!yg) return;
-  const int32_t u = op.unit;
-  const float v = op.val;
-  switch (op.propId) {
-    case kStyleWidth:
-      if (u == kUnitPoint) YGNodeStyleSetWidth(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetWidthPercent(yg, v);
-      else if (u == kUnitAuto) YGNodeStyleSetWidthAuto(yg);
-      else YGNodeStyleSetWidth(yg, YGUndefined);
-      break;
-    case kStyleHeight:
-      if (u == kUnitPoint) YGNodeStyleSetHeight(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetHeightPercent(yg, v);
-      else if (u == kUnitAuto) YGNodeStyleSetHeightAuto(yg);
-      else YGNodeStyleSetHeight(yg, YGUndefined);
-      break;
-    case kStyleMinWidth:
-      if (u == kUnitPoint) YGNodeStyleSetMinWidth(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMinWidthPercent(yg, v);
-      else YGNodeStyleSetMinWidth(yg, YGUndefined);
-      break;
-    case kStyleMinHeight:
-      if (u == kUnitPoint) YGNodeStyleSetMinHeight(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMinHeightPercent(yg, v);
-      else YGNodeStyleSetMinHeight(yg, YGUndefined);
-      break;
-    case kStyleMaxWidth:
-      if (u == kUnitPoint) YGNodeStyleSetMaxWidth(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMaxWidthPercent(yg, v);
-      else YGNodeStyleSetMaxWidth(yg, YGUndefined);
-      break;
-    case kStyleMaxHeight:
-      if (u == kUnitPoint) YGNodeStyleSetMaxHeight(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMaxHeightPercent(yg, v);
-      else YGNodeStyleSetMaxHeight(yg, YGUndefined);
-      break;
-    case kStyleFlexBasis:
-      if (u == kUnitPoint) YGNodeStyleSetFlexBasis(yg, v);
-      else if (u == kUnitPercent) YGNodeStyleSetFlexBasisPercent(yg, v);
-      else if (u == kUnitAuto) YGNodeStyleSetFlexBasisAuto(yg);
-      else YGNodeStyleSetFlexBasis(yg, YGUndefined);
-      break;
-    case kStyleMargin: {
-      const YGEdge e = edgeFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetMargin(yg, e, v);
-      else if (u == kUnitPercent) YGNodeStyleSetMarginPercent(yg, e, v);
-      else if (u == kUnitAuto) YGNodeStyleSetMarginAuto(yg, e);
-      else YGNodeStyleSetMargin(yg, e, YGUndefined);
-      break;
-    }
-    case kStylePadding: {
-      const YGEdge e = edgeFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetPadding(yg, e, v);
-      else if (u == kUnitPercent) YGNodeStyleSetPaddingPercent(yg, e, v);
-      else YGNodeStyleSetPadding(yg, e, YGUndefined);
-      break;
-    }
-    case kStylePosition: {
-      const YGEdge e = edgeFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetPosition(yg, e, v);
-      else if (u == kUnitPercent) YGNodeStyleSetPositionPercent(yg, e, v);
-      else YGNodeStyleSetPosition(yg, e, YGUndefined);
-      break;
-    }
-    case kStyleGap: {
-      const YGGutter g = gutterFromCode(op.edge);
-      if (u == kUnitPoint) YGNodeStyleSetGap(yg, g, v);
-      else if (u == kUnitPercent) YGNodeStyleSetGapPercent(yg, g, v);
-      else YGNodeStyleSetGap(yg, g, YGUndefined);
-      break;
-    }
-    case kStyleFlex:
-      YGNodeStyleSetFlex(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleFlexGrow:
-      YGNodeStyleSetFlexGrow(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleFlexShrink:
-      YGNodeStyleSetFlexShrink(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleAspectRatio:
-      YGNodeStyleSetAspectRatio(yg, u == kUnitPoint ? v : YGUndefined);
-      break;
-    case kStyleDisplay: {
-      YGNodeStyleSetDisplay(yg, displayFromCode(static_cast<int32_t>(v)));
-      break;
-    }
-    default: break;
-  }
-}
-
-void DirectEngineCore::restoreAnimatedLayoutBase(uint16_t slot) noexcept {
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg) return;
-  for (const auto &entry : animatedLayoutOverrides_[slot]) {
-    AnimatedLayoutOp baseOp{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
-    applyYogaAnimatedOp(yg, baseOp);
-  }
-}
-
-void DirectEngineCore::reapplyAnimatedLayoutOverrides(uint16_t slot) noexcept {
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg) return;
-  auto &list = animatedLayoutOverrides_[slot];
-  for (auto &entry : list) {
-    // Capture the freshly committed JS base style before re-imposing the active animated override.
-    snapshotYogaBaseOp(yg, entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal);
-    applyYogaAnimatedOp(yg, entry.op);
-  }
-}
-
-CoreStatus DirectEngineCore::runAnimatedLayoutPass(uint16_t changedSlot, std::vector<int32_t> &outLayoutOps) {
-  outLayoutOps.clear();
-  const auto *surf = arena_.surfaceAt(arena_.surfaceIdxOf(changedSlot));
-  if (!surf || surf->rootSlot == kNoSlot) return CoreStatus::Ok;
-  activeDensity_ = surf->density;
-  activeFontScale_ = surf->fontScale;
-  activeRtl_ = surf->rtl;
-
-  // Clear any prepared-text handles left over from prior commits before Yoga runs measure callbacks,
-  // so a text node not re-measured in this batch (e.g. edited under `display:none`) never references
-  // an unrelated node's prepared layout index.
-  {
-    uint32_t hops = 0;
-    for (uint32_t s = surf->headSlot; s != kNoSlot && hops <= arena_.capacity();
-         s = arena_.surfaceNextOf(static_cast<uint16_t>(s)), ++hops) {
-      aux_[static_cast<uint16_t>(s)].lastPreparedHandle = -1;
-    }
-  }
-
-  // Walk upward to see if `changedSlot` lives inside a detached modal Yoga root.
-  uint32_t modalAncestor = kNoSlot;
-  uint32_t cur = changedSlot;
-  uint32_t hops = 0;
-  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
-    const uint16_t s = static_cast<uint16_t>(cur);
-    if (arena_.kindOf(s) == kModal && modalRootYg_[s] != nullptr) {
-      modalAncestor = s;
-      break;
-    }
-    cur = arena_.parentOf(s);
-    ++hops;
-  }
-
-  try {
-    if (lastPointScaleFactor_ != activeDensity_) {
-      YGConfigSetPointScaleFactor(ygConfig_, activeDensity_);
-      lastPointScaleFactor_ = activeDensity_;
-    }
-    const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
-    uint16_t walkRoot = static_cast<uint16_t>(surf->rootSlot);
-    if (modalAncestor != kNoSlot) {
-      const uint16_t ms = static_cast<uint16_t>(modalAncestor);
-      const float mw = props_[ms].modal.widthDp > 0.f ? props_[ms].modal.widthDp : surf->widthDp;
-      const float mh = props_[ms].modal.heightDp > 0.f ? props_[ms].modal.heightDp : surf->heightDp;
-      YGNodeCalculateLayout(modalRootYg_[ms], mw, mh, dir);
-      walkRoot = ms;
-    } else if (ygNodes_[walkRoot] != nullptr) {
-      YGNodeCalculateLayout(ygNodes_[walkRoot], surf->widthDp, surf->heightDp, dir);
-    }
-
-    auto &stack = scratchStack_;
-    stack.clear();
-    stack.push_back({walkRoot, 0});
-    while (!stack.empty()) {
-      const DfsFrame f = stack.back();
-      stack.pop_back();
-      if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
-      const uint16_t s = f.slot;
-      YGNodeRef yg = ygNodes_[s];
-      if (aux_[s].createdOnWire && (!yg || YGNodeGetHasNewLayout(yg))) {
-        const CommittedLayout lm = computeCommittedLayout(s, wireScale());
-        if (yg) YGNodeSetHasNewLayout(yg, false);
-        if (lm != aux_[s].committedLayout) {
-          aux_[s].committedLayout = lm;
-          outLayoutOps.push_back(arena_.tagOf(s));
-          outLayoutOps.push_back(lm.xPxBits);
-          outLayoutOps.push_back(lm.yPxBits);
-          outLayoutOps.push_back(lm.wPxBits);
-          outLayoutOps.push_back(lm.hPxBits);
-          outLayoutOps.push_back(lm.padLPxBits);
-          outLayoutOps.push_back(lm.padTPxBits);
-          outLayoutOps.push_back(lm.padRPxBits);
-          outLayoutOps.push_back(lm.padBPxBits);
-          outLayoutOps.push_back(lm.wireFlags());
-        }
-      }
-      const size_t mark = scratchKids_.size();
-      for (uint32_t ch = arena_.firstChildOf(s); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-        scratchKids_.push_back(static_cast<uint16_t>(ch));
-      }
-      for (size_t i = scratchKids_.size(); i > mark; --i) {
-        stack.push_back({scratchKids_[i - 1], f.depth + 1});
-      }
-      scratchKids_.resize(mark);
-    }
-  } catch (const std::exception &) {
-    return CoreStatus::LayoutException;
-  }
-  return CoreStatus::Ok;
-}
-
-CoreStatus DirectEngineCore::applyAnimatedLayout(
-    int32_t tag,
-    const AnimatedLayoutOp *ops,
-    uint32_t count,
-    std::vector<int32_t> &outLayoutOps) {
-  outLayoutOps.clear();
-  if (!ops || count == 0) return CoreStatus::Ok;
-  if (count > 64) return CoreStatus::CapacityExceeded;
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg) return CoreStatus::Ok;
-
-  auto &list = animatedLayoutOverrides_[slot];
-  for (uint32_t i = 0; i < count; ++i) {
-    const AnimatedLayoutOp &op = ops[i];
-    bool found = false;
-    for (auto &entry : list) {
-      if (entry.op.propId == op.propId && entry.op.edge == op.edge) {
-        entry.op = op;
-        found = true;
-        break;
-      }
-    }
-    if (!found && list.size() < 32) {
-      AnimatedLayoutOverride ov{};
-      ov.op = op;
-      snapshotYogaBaseOp(yg, op.propId, op.edge, ov.baseUnit, ov.baseVal);
-      list.push_back(ov);
-    }
-    applyYogaAnimatedOp(yg, op);
-  }
-  return runAnimatedLayoutPass(slot, outLayoutOps);
-}
-
-CoreStatus DirectEngineCore::clearAnimatedLayout(int32_t tag, std::vector<int32_t> &outLayoutOps) {
-  outLayoutOps.clear();
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return CoreStatus::Ok;
-  auto &list = animatedLayoutOverrides_[slot];
-  if (list.empty()) return CoreStatus::Ok;
-  YGNodeRef yg = ygNodes_[slot];
-  if (yg) {
-    for (const auto &entry : list) {
-      AnimatedLayoutOp restore{entry.op.propId, entry.op.edge, entry.baseUnit, entry.baseVal};
-      applyYogaAnimatedOp(yg, restore);
-    }
-  }
-  list.clear();
-  return runAnimatedLayoutPass(slot, outLayoutOps);
-}
-
-void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float offsetYDp) noexcept {
-  if (!isDirectTag(tag)) return;
-  const uint16_t slot = slotOfTag(tag);
-  std::lock_guard<std::mutex> lock(scrollMutex_);
-  if (slot < scrollOffsetTag_.size()) {
-    scrollOffsetTag_[slot] = tag;
-    scrollOffsetX_[slot] = sanitizeFloat(offsetXDp);
-    scrollOffsetY_[slot] = sanitizeFloat(offsetYDp);
-  }
-}
-
-void DirectEngineCore::updateListItemOffsets(
-    const int32_t *tags,
-    const float *xDp,
-    const float *yDp,
-    uint32_t count) noexcept {
-  if (!tags || !xDp || !yDp || count == 0u) return;
-  std::lock_guard<std::mutex> lock(scrollMutex_);
-  const size_t cap = listPlacedTag_.size();
-  for (uint32_t i = 0u; i < count; ++i) {
-    const int32_t t = tags[i];
-    if (!isDirectTag(t)) continue;
-    const uint16_t slot = slotOfTag(t);
-    if (slot < cap) {
-      listPlacedTag_[slot] = t;
-      listPlacedXDp_[slot] = sanitizeFloat(xDp[i]);
-      listPlacedYDp_[slot] = sanitizeFloat(yDp[i]);
-    }
-  }
-}
-
-void DirectEngineCore::setAnimatedTransform(int32_t tag, float txDp, float tyDp, float sx, float sy) noexcept {
-  if (!isDirectTag(tag)) return;
-  const uint16_t slot = slotOfTag(tag);
-  std::lock_guard<std::mutex> lock(scrollMutex_);
-  if (slot < animTransformTag_.size()) {
-    animTransformTag_[slot] = tag;
-    animTxDp_[slot] = sanitizeFloat(txDp);
-    animTyDp_[slot] = sanitizeFloat(tyDp);
-    animSx_[slot] = sanitizeFloat(sx);
-    animSy_[slot] = sanitizeFloat(sy);
-  }
-}
-
-void DirectEngineCore::clearAnimatedTransform(int32_t tag) noexcept {
-  if (!isDirectTag(tag)) return;
-  const uint16_t slot = slotOfTag(tag);
-  std::lock_guard<std::mutex> lock(scrollMutex_);
-  if (slot < animTransformTag_.size() && animTransformTag_[slot] == tag) {
-    animTransformTag_[slot] = 0;
-  }
-}
-
-bool DirectEngineCore::getLayoutFrame(int32_t tag, LayoutRect &outRect) const noexcept {
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return false;
-  YGNodeRef yg = ygNodes_[slot];
-  if (!yg) return false;
-  outRect.x = layoutLeftDp(slot);
-  outRect.y = sanitizeFloat(YGNodeLayoutGetTop(yg));
-  outRect.width = sanitizeFloat(YGNodeLayoutGetWidth(yg));
-  outRect.height = sanitizeFloat(YGNodeLayoutGetHeight(yg));
-  return true;
-}
-
-bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform, LayoutRect &outRect) const noexcept {
-  uint16_t slot = 0;
-  if (!arena_.resolveTag(tag, slot)) return false;
-  YGNodeRef selfYg = ygNodes_[slot];
-  if (!selfYg) return false;
-
-  float x = layoutLeftDp(slot);
-  float y = sanitizeFloat(YGNodeLayoutGetTop(selfYg));
-  float w = sanitizeFloat(YGNodeLayoutGetWidth(selfYg));
-  float h = sanitizeFloat(YGNodeLayoutGetHeight(selfYg));
-
-  std::lock_guard<std::mutex> lock(scrollMutex_);
-  if (slot < listPlacedTag_.size() && listPlacedTag_[slot] == tag) {
-    x = listPlacedXDp_[slot];
-    y = listPlacedYDp_[slot];
-  }
-  if (includeTransform) {
-    const bool hasAnim = slot < animTransformTag_.size() && animTransformTag_[slot] == tag;
-    const auto &p = props_[slot];
-    const float tx = hasAnim ? animTxDp_[slot] : p.txDp;
-    const float ty = hasAnim ? animTyDp_[slot] : p.tyDp;
-    const float sx = hasAnim ? animSx_[slot] : p.sx;
-    const float sy = hasAnim ? animSy_[slot] : p.sy;
-    const float cx = x + w * 0.5f;
-    const float cy = y + h * 0.5f;
-    w *= std::abs(sx);
-    h *= std::abs(sy);
-    x = cx - w * 0.5f + tx;
-    y = cy - h * 0.5f + ty;
-  }
-
-  uint32_t cur = arena_.parentOf(slot);
-  uint32_t hops = 0;
-  while (cur != kNoSlot && hops <= kMaxTreeDepth) {
-    const uint16_t ps = static_cast<uint16_t>(cur);
-    if (arena_.kindOf(ps) == kModal) break;  // Modal children live in their own Dialog window coordinate space.
-    if (arena_.kindOf(ps) == kScroll && ps < scrollOffsetTag_.size() &&
-        scrollOffsetTag_[ps] == arena_.tagOf(ps)) {
-      x -= scrollOffsetX_[ps];
-      y -= scrollOffsetY_[ps];
-    }
-    if (includeTransform) {
-      const int32_t pTag = arena_.tagOf(ps);
-      const bool hasAnim = ps < animTransformTag_.size() && animTransformTag_[ps] == pTag;
-      const float pTx = hasAnim ? animTxDp_[ps] : props_[ps].txDp;
-      const float pTy = hasAnim ? animTyDp_[ps] : props_[ps].tyDp;
-      const float pSx = hasAnim ? animSx_[ps] : props_[ps].sx;
-      const float pSy = hasAnim ? animSy_[ps] : props_[ps].sy;
-      if (pSx != 1.f || pSy != 1.f) {
-        const float pw = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetWidth(ygNodes_[ps])) : 0.f;
-        const float ph = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetHeight(ygNodes_[ps])) : 0.f;
-        const float pcx = pw * 0.5f;
-        const float pcy = ph * 0.5f;
-        const float absSx = std::abs(pSx);
-        const float absSy = std::abs(pSy);
-        x = pcx + (x - pcx) * pSx - (pSx < 0.f ? w * absSx : 0.f);
-        y = pcy + (y - pcy) * pSy - (pSy < 0.f ? h * absSy : 0.f);
-        w *= absSx;
-        h *= absSy;
-      }
-      x += pTx;
-      y += pTy;
-    }
-    if (ygNodes_[ps] != nullptr) {
-      const int32_t pTag = arena_.tagOf(ps);
-      if (ps < listPlacedTag_.size() && listPlacedTag_[ps] == pTag) {
-        x += listPlacedXDp_[ps];
-        y += listPlacedYDp_[ps];
-      } else {
-        x += layoutLeftDp(ps);
-        y += sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[ps]));
-      }
-    }
-    cur = arena_.parentOf(ps);
-    ++hops;
-  }
-
-  outRect = LayoutRect{x, y, w, h};
-  return true;
-}
-
-uint64_t DirectEngineCore::stateDigest64() const noexcept {
-  uint64_t h = 0xcbf29ce484222325ULL;
-  h = fnv1aMix(h, arena_.liveCount());
-  h = fnv1aMix(h, arena_.allocatedCount());
-  h = fnv1aMix(h, arena_.pendingReclaimCount());
-  h = fnv1aMix(h, yogaAllocatedCount_);
-  for (uint32_t s = 0; s < arena_.capacity(); ++s) {
-    const uint16_t slot = static_cast<uint16_t>(s);
-    const SlotState st = arena_.stateOf(slot);
-    if (st == SlotState::Free) continue;
-    h = fnv1aMix(h, (static_cast<uint64_t>(slot) << 32) | arena_.genOf(slot));
-    h = fnv1aMix(h, (static_cast<uint64_t>(st) << 16) | static_cast<uint32_t>(arena_.kindOf(slot)));
-    h = fnv1aMix(h, arena_.parentOf(slot));
-    const auto &lm = aux_[slot].committedLayout;
-    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.xPxBits)) << 32) | static_cast<uint32_t>(lm.yPxBits));
-    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.wPxBits)) << 32) | static_cast<uint32_t>(lm.hPxBits));
-    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.padLPxBits)) << 32) | static_cast<uint32_t>(lm.padTPxBits));
-    h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(lm.padRPxBits)) << 32) | static_cast<uint32_t>(lm.padBPxBits));
-    h = fnv1aMix(h, (static_cast<uint64_t>(lm.displayNone) << 1) | static_cast<uint64_t>(lm.rtl));
-  }
-  return h;
-}
-
-void DirectEngineCore::assertInvariants() const {
-  arena_.assertInvariants();
-  uint32_t expectedYoga = 0;
-  for (uint32_t s = 0; s < arena_.capacity(); ++s) {
-    const uint16_t slot = static_cast<uint16_t>(s);
-    const SlotState st = arena_.stateOf(slot);
-    if (st == SlotState::Allocated || st == SlotState::Live) {
-      assert(ygNodes_[slot] != nullptr);
-      ++expectedYoga;
-      if (arena_.kindOf(slot) == kModal) {
-        assert(modalRootYg_[slot] != nullptr);
-        ++expectedYoga;
-      } else {
-        assert(modalRootYg_[slot] == nullptr);
-      }
-    } else {
-      assert(ygNodes_[slot] == nullptr);
-      assert(modalRootYg_[slot] == nullptr);
-    }
-  }
-  assert(expectedYoga == yogaAllocatedCount_);
-  (void)expectedYoga;
-}
 
 }  // namespace expo::sveltecore

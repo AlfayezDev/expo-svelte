@@ -8,6 +8,7 @@
  */
 import { type DirectCommitResult, type DirectHostContext, type DirectHostHooks, type DirectRect, type DirectResolvedAsset } from "./host-context.js";
 import type { ForeignSlotAdapter } from "./slot-adapter.js";
+import type { DirectEngineTelemetry } from "./telemetry.js";
 import type { CoreStatusValue } from "./wire-constants.js";
 export interface DirectDrainedEvent {
     readonly tag: number;
@@ -23,6 +24,8 @@ export interface GlobalDirectEngineJsi {
     drainEvents?(): readonly DirectDrainedEvent[];
     motionBatch?(ints: Int32Array, floats: Float32Array): boolean;
     gestureBatch?(ints: Int32Array, floats: Float32Array): boolean;
+    getTelemetry?(): DirectEngineTelemetry | null;
+    resetTelemetry?(): void;
 }
 /** Air-gapped motion backend interface (Android JSI or iOS `SvelteMotion` Expo module). */
 export interface DirectMotionBackend {

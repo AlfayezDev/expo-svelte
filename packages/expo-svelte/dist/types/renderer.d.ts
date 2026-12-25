@@ -226,6 +226,8 @@ export declare function setRefSink(sink: ((node: NativeNode) => void) | null): v
  * again, so a node that is unlinked is only a candidate for being gone: the host looks again when its flush has run.
  */
 export declare function setUnlinkSink(sink: ((node: NativeNode) => void) | null): void;
+/** Lazy inspection reader for `NativeNode.hostState` so production commits allocate zero inspection snapshots. */
+export declare function setHostStateReader(reader: ((node: NativeNode) => unknown) | null): void;
 /**
  * One node of the Svelte host tree. Children form a doubly linked list, so the renderer's
  * sibling queries, inserts and keyed moves are O(1). The host reads an immutable snapshot
@@ -247,8 +249,10 @@ export declare class NativeNode {
     /** The current `props` object went out in a snapshot or was handed in whole: the next change copies it first. */
     private propsShared;
     private text;
-    /** What the host keeps for this node (`fabric/host.ts`): a field, not a WeakMap lookup on every flush. */
-    hostState: unknown;
+    /** Explicit override (virtual spans / legacy tests); falls back to lazy `hostStateReader` only when inspected. */
+    private _hostState;
+    get hostState(): unknown;
+    set hostState(value: unknown);
     /** The host's own root of a surface: the one node it hears about before it has built anything under it. */
     surfaceRoot: boolean;
     /** Created by the first animation or write to `style`: most nodes never have one. */

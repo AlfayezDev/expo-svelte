@@ -24,6 +24,17 @@ export interface BakedAtom {
 }
 /** 4-slot static variant tuple indexed by `(scheme === "dark" ? 1 : 0) | (rtl ? 2 : 0)`. */
 export type VariantAtomTuple = readonly [lightLtr: number, darkLtr: number, lightRtl: number, darkRtl: number];
+export declare function normalizeTransformOriginForNative(val: unknown): [number | string, number | string, number] | null;
+export interface ParsedShadow {
+    offsetX: number;
+    offsetY: number;
+    blurRadius: number;
+    spreadDistance: number;
+    color: number;
+    inset: boolean;
+}
+export declare function isCurrentColorKeyword(v: unknown): boolean;
+export declare function parseBoxShadows(raw: unknown, currentColorArgb?: number): ParsedShadow[];
 /** Flattens arbitrary nested RN/Svelte style arrays into one plain merged object (last key wins, `null` deletes). */
 export declare function flattenStyle(input: unknown, out?: Record<string, unknown>): Record<string, unknown>;
 /**
@@ -41,6 +52,7 @@ export declare class DirectStyleAtomPool {
     private atoms;
     private frozenStyles;
     get size(): number;
+    get opCount(): number;
     /** Bakes one static merged style object into an immutable Tier-1 atom ID. */
     bake(mergedStyle: StyleObject): BakedAtom;
     /** Lazy cold-path readback for `getComputedStyle()`, `List`, `LinearGradient`, `ExpoBlurView`, etc. */
@@ -51,4 +63,6 @@ export declare class DirectStyleAtomPool {
     /** Exports the binary upload payload for `DirectEngineTransport.loadStyleAtomPool(...)`. */
     toUploadPayload(): DirectAtomPoolPayload;
 }
-export declare function encodeStyleDiff(w: CommandWriter, tag: number, prevStyle: StyleObject | null, nextStyle: StyleObject, prevAtomId: number | null, nextAtomId: number | null, pool?: DirectStyleAtomPool, currentColorArgb?: number): void;
+/** True if `style` references CSS `currentColor` on any visual prop so theme/color inheritance triggers a refresh. */
+export declare function styleUsesCurrentColor(style: StyleObject): boolean;
+export declare function encodeStyleDiff(w: CommandWriter, tag: number, prevStyle: StyleObject | null, nextStyle: StyleObject, prevAtomId: number | null, nextAtomId: number | null, pool?: DirectStyleAtomPool, currentColorArgb?: number, currentColorChanged?: boolean): void;

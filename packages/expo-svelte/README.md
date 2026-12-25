@@ -50,7 +50,7 @@ It runs on Expo SDK 59 and React Native 0.89, and bundles with [`vite-native`](h
 
 - Saving a file reloads the screen and loses the state of its components. There is no Fast Refresh.
 - Native views from other libraries (maps, video, SVG) and React components moved out of this package in 0.4.0-rc.24. They will be in `@expo-svelte/foreign`, which is not on npm yet.
-- The guide's pages on native views, React components, SVG, animation and gestures still describe 0.4.0-rc.23, and so do parts of [REFERENCE.md](REFERENCE.md). Reanimated and `expo-svelte/foreign`, `/react`, `/svg`, `/animation` and `/gestures` are gone.
+- The guide's pages on native views, React components and SVG still describe 0.4.0-rc.23, and so do parts of [REFERENCE.md](REFERENCE.md). Reanimated and `expo-svelte/foreign`, `/react`, `/svg`, `/animation` and `/gestures` are gone.
 - Libraries that need a browser's DOM, Expo Go and the Expo dev client do not work.
 - It was tried on one Android phone, one iPhone and an emulator, and never on tablets.
 - Screen readers are only covered by automated checks so far, and the delivery of push notifications was not tested from end to end.

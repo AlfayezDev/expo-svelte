@@ -1,7 +1,8 @@
 #pragma once
 
 // Generational Structure-of-Arrays (SoA) NodeArena + SurfaceSlot[16] with an explicit
-// 5-state lifetime FSM (Free -> Allocated -> Live -> Exiting -> PendingReclaim -> Free).
+// 4-state core lifetime FSM (Free -> Allocated -> Live -> PendingReclaim -> Free; native hosts
+// hold exiting views during `PendingReclaim` until `reclaimSlot` confirms teardown).
 //
 // Design laws (TigerStyle):
 //   - Zero `std::unordered_map`, zero per-node `malloc`, zero `std::vector` per node (intrusive sibling links).
@@ -45,6 +46,17 @@ struct SurfaceSlot {
 
 class NodeArena {
  public:
+  static_assert(kMaxSlots > 0u && kMaxSlots <= 65536u && (kMaxSlots & (kMaxSlots - 1u)) == 0u,
+                "kMaxSlots must be a power of two fitting uint16_t slot indices");
+  static_assert(kNoSlot >= kMaxSlots, "kNoSlot sentinel must be outside [0..kMaxSlots-1]");
+  static_assert(kMaxSurfaces > 0u && kMaxSurfaces <= 254u, "kMaxSurfaces must fit uint8_t with 0xFF sentinel");
+  static_assert(kInitialSlotCapacity > 0u && (kInitialSlotCapacity & (kInitialSlotCapacity - 1u)) == 0u,
+                "kInitialSlotCapacity must be a power of two");
+
+  // Reserve 1 slot below 65536 so live+allocated nodes never exceed SlabPool::kMaxCap (65535, reserving 0xFFFF=kNoSlab).
+  static constexpr uint32_t kMaxActiveSlots = 65535u;
+  static_assert(kMaxActiveSlots < kMaxSlots, "kMaxActiveSlots must fit below kMaxSlots");
+
   NodeArena() { growTo(kInitialSlotCapacity); }
 
   uint32_t capacity() const noexcept { return capacity_; }
@@ -107,6 +119,9 @@ class NodeArena {
     if (!isValidKind(kind)) {
       return {CoreStatus::InvalidKind, {}};
     }
+    if (allocatedCount_ + liveCount_ >= kMaxActiveSlots) {
+      return {CoreStatus::ArenaFull, {}};
+    }
     if (freeCount_ == 0) {
       if (capacity_ >= kMaxSlots) return {CoreStatus::ArenaFull, {}};
       growTo(capacity_ * 2u);
@@ -128,6 +143,7 @@ class NodeArena {
     if (surfaceIdx >= kMaxSurfaces || !surfaces_[surfaceIdx].active) return CoreStatus::SurfaceNotFound;
     if (!isValidKind(kind)) return CoreStatus::InvalidKind;
     if (!isDirectTag(tag) || fullGen == 0u) return CoreStatus::StaleGeneration;
+    if (allocatedCount_ + liveCount_ >= kMaxActiveSlots) return CoreStatus::ArenaFull;
     const uint16_t slot = slotOfTag(tag);
     if (packDirectTag(slot, fullGen) != tag) return CoreStatus::StaleGeneration;
     while (slot >= capacity_) {

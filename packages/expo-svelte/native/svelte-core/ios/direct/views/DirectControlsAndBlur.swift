@@ -38,12 +38,19 @@ public final class DirectSwitchView: UISwitch, DirectNodeView {
       layer.cornerRadius = bounds.height * 0.5
     } else {
       tintColor = nil
+      backgroundColor = nil
     }
   }
 
   @objc private func onValueChanged() {
     guard !suppressingEvent else { return }
     SvelteDirectBridge.dispatchSwitchChange(forTag: directState.tag, value: isOn)
+  }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
   }
 }
 
@@ -76,16 +83,19 @@ public final class DirectSpinnerView: UIActivityIndicatorView, DirectNodeView {
       if isAnimating { stopAnimating() }
     }
   }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
+  }
 }
 
-/// Direct Engine blur view (`Kind::kBlur`), reusing pure-UIKit `SvelteBlurEffectDriver` & `SvelteBlurTint`.
-///
-/// Hard Invariant (Adversarial #6 / Mutant #14):
-/// - All Direct children are inserted/removed strictly inside `effectView.contentView` via `directChildContainer`
-///   (NEVER directly onto `UIVisualEffectView.subviews`, which holds private backdrop views!).
-/// - Outer `DirectBlurView` holds `clipsToBounds` / `cornerRadius` and updates `effectView` via `bounds` + `center`.
-/// - Paused `UIViewPropertyAnimator` is safely stopped/finished in `detach()` / `deinit` and rebuilt on
-///   foreground return and dark/light `traitCollectionDidChange`.
+/// Direct Engine blur view (`Kind::kBlur`), reusing `SvelteBlurEffectDriver` and `SvelteBlurTint`.
+/// Children mount into `effectView.contentView` via `directChildContainer` rather than directly
+/// onto `UIVisualEffectView.subviews` (which holds private backdrop views). Outer `DirectBlurView`
+/// holds `clipsToBounds`/`cornerRadius`, and the paused `UIViewPropertyAnimator` rebuilds on
+/// foreground return and trait changes.
 public final class DirectBlurView: UIView, DirectNodeView {
   public let directState: DirectNodeState
   private let effectView: UIVisualEffectView
@@ -160,16 +170,23 @@ public final class DirectBlurView: UIView, DirectNodeView {
   public func directWillUnmount() {
     driver.detach()
   }
+
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(
+      self, point: point, with: event,
+      isSelfView: { [weak self] h in
+        guard let self else { return false }
+        return h === self.effectView || h === self.effectView.contentView
+      }
+    ) {
+      super.hitTest(point, with: event)
+    }
+  }
 }
 
-/// Direct Engine modal (`Kind::kModal`) with explicit `Idle -> Presenting -> Presented -> Dismissing` FSM.
-///
-/// Hard Invariants (Adversarial #5 & #10 / Mutants #13 & #16):
-/// - Pins the Direct slot in `SlotState::Exiting` while presenting/dismissing until UIKit dismissal finishes
-///   (cancelling cleanly if `visible: true -> false` occurs mid-`Presenting`!).
-/// - Sets `accessibilityViewIsModal = true` on the presented modal container so VoiceOver traps focus
-///   inside the modal and never leaks to background screens.
-/// - Emits `ModalShow`, `ModalDismiss`, `ModalRequestClose`, and `ModalSize` directly into `DirectEventRing`.
+/// Direct Engine modal (`Kind::kModal`) with an `Idle -> Presenting -> Presented -> Dismissing` FSM.
+/// Pins the Direct slot while presenting or dismissing until UIKit dismissal finishes, traps VoiceOver
+/// focus via `accessibilityViewIsModal = true`, and emits modal lifecycle events into `DirectEventRing`.
 public final class DirectModalView: UIView, DirectNodeView {
   public enum ModalState: UInt8 {
     case idle = 0
@@ -188,7 +205,10 @@ public final class DirectModalView: UIView, DirectNodeView {
   private var animationType: Int32 = 0
   private var transparent = true
   private var pendingDelete = false
+  private var syncScheduled = false
+  private var presentRetryCount = 0
   private var lastReportedSize: CGSize = .zero
+  private var holdingRootOcclusion = false
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .modal)
@@ -204,11 +224,23 @@ public final class DirectModalView: UIView, DirectNodeView {
     fatalError("DirectModalView does not support NSCoder")
   }
 
+  deinit {
+    if holdingRootOcclusion {
+      DirectMountingManager.shared.setRootOccludedByModal(false)
+    }
+  }
+
+  private func updateRootOcclusion(_ shouldOcclude: Bool) {
+    if holdingRootOcclusion == shouldOcclude { return }
+    holdingRootOcclusion = shouldOcclude
+    DirectMountingManager.shared.setRootOccludedByModal(shouldOcclude)
+  }
+
   public var directChildContainer: UIView {
     contentHost
   }
 
-  /// True when the modal is mid-presentation or mid-dismissal and its Direct slot MUST remain pinned.
+  /// True while the modal is presenting or dismissing and its Direct slot must remain pinned.
   public var needsExitPinning: Bool {
     modalState == .presenting || modalState == .presented || modalState == .dismissing
   }
@@ -218,20 +250,25 @@ public final class DirectModalView: UIView, DirectNodeView {
     animationType = v.animationType
     transparent = v.transparent
     wantsVisible = v.visible
-    syncPresentation()
+    if wantsVisible { presentRetryCount = 0 }
+    if modalState == .presented {
+      updateRootOcclusion(wantsVisible && !transparent)
+    }
+    scheduleSyncPresentation()
   }
 
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     if window != nil && wantsVisible && modalState == .idle && !pendingDelete {
-      syncPresentation()
+      scheduleSyncPresentation()
     }
   }
 
-  /// Called by `DirectMountingManager` on `OP_DELETE`: pins slot until dismissal completes (Mutant #13).
+  /// Called by `DirectMountingManager` on `OP_DELETE`; pins the slot until dismissal completes.
   public func beginDeleteDismissal(onComplete: @escaping () -> Void) {
     pendingDelete = true
     wantsVisible = false
+    updateRootOcclusion(false)
     directState.exiting = true
     contentHost.accessibilityElementsHidden = true
     onFinishExit = onComplete
@@ -242,6 +279,14 @@ public final class DirectModalView: UIView, DirectNodeView {
       return
     }
     syncPresentation()
+    // Fail-safe reclaim if UIKit drops a concurrent present/dismiss completion block so heldViews never leaks.
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(750)) { [weak self] in
+      guard let self, self.onFinishExit != nil else { return }
+      self.modalVC?.dismiss(animated: false, completion: nil)
+      self.modalVC = nil
+      self.modalState = .idle
+      self.finishExitIfNeeded()
+    }
   }
 
   public func directWillUnmount() {
@@ -251,14 +296,59 @@ public final class DirectModalView: UIView, DirectNodeView {
     }
   }
 
+  private func scheduleSyncPresentation(afterMs delayMs: Int = 0) {
+    if delayMs > 0 {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+        self?.syncPresentation()
+      }
+      return
+    }
+    if syncScheduled { return }
+    syncScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.syncScheduled = false
+      self.syncPresentation()
+    }
+  }
+
   private func syncPresentation() {
     if wantsVisible && !pendingDelete {
       guard modalState == .idle else { return }
-      guard let presenter = nearestPresenter() else { return }
+      guard window != nil, let presenter = nearestPresenter() else { return }
+
+      // If `presenter` is mid-transition or still dismissing a prior VC, wait before presenting;
+      // calling `present(_:animated:)` on a busy presenter makes UIKit silently drop the presentation
+      // without invoking its completion handler.
+      if let blocking = presenter.presentedViewController, blocking.isBeingDismissed {
+        if let coord = blocking.transitionCoordinator ?? presenter.transitionCoordinator {
+          coord.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.scheduleSyncPresentation()
+          }
+        } else if presentRetryCount < 40 {
+          presentRetryCount += 1
+          scheduleSyncPresentation(afterMs: 40)
+        }
+        return
+      }
+      if presenter.isBeingPresented || presenter.isBeingDismissed || presenter.transitionCoordinator != nil {
+        if let coord = presenter.transitionCoordinator {
+          coord.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.scheduleSyncPresentation()
+          }
+        } else if presentRetryCount < 40 {
+          presentRetryCount += 1
+          scheduleSyncPresentation(afterMs: 40)
+        }
+        return
+      }
 
       modalState = .presenting
+      presentRetryCount = 0
       let vc = DirectModalViewController(contentHost: contentHost, transparent: transparent)
-      vc.modalPresentationStyle = transparent ? .overFullScreen : .fullScreen
+      // Use `.overFullScreen` so the root surface remains attached for live Appearance/Dynamic Type
+      // trait updates while opaque modals explicitly pause covered animations via `setRootOccludedByModal`.
+      vc.modalPresentationStyle = .overFullScreen
       switch animationType {
       case 1: vc.modalTransitionStyle = .coverVertical
       case 2: vc.modalTransitionStyle = .crossDissolve
@@ -274,14 +364,24 @@ public final class DirectModalView: UIView, DirectNodeView {
       presenter.present(vc, animated: animated) { [weak self] in
         guard let self else { return }
         if !self.wantsVisible || self.pendingDelete {
-          // Hidden mid-`Presenting` (Adversarial #5): dismiss cleanly immediately!
+          // Hidden mid-`Presenting`: dismiss immediately.
           self.modalState = .presented
           self.syncPresentation()
           return
         }
         self.modalState = .presented
         self.markPresentationModal(vc)
+        self.updateRootOcclusion(!self.transparent)
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 1, width: 0, height: 0)
+      }
+      if vc.presentingViewController == nil && presenter.presentedViewController !== vc {
+        // UIKit refused presentation without running completion; roll back and retry once presenter settles.
+        modalState = .idle
+        modalVC = nil
+        if wantsVisible && !pendingDelete && presentRetryCount < 40 {
+          presentRetryCount += 1
+          scheduleSyncPresentation(afterMs: 50)
+        }
       }
     } else {
       guard modalState == .presented || modalState == .presenting else { return }
@@ -294,11 +394,17 @@ public final class DirectModalView: UIView, DirectNodeView {
       if modalState == .presenting { return }
 
       modalState = .dismissing
+      updateRootOcclusion(false)
       let animated = (animationType != 0) && !pendingDelete
       let finishDismiss = { [weak self] in
         guard let self else { return }
         self.modalVC = nil
         self.modalState = .idle
+        if self.wantsVisible && !self.pendingDelete {
+          // Re-opened while `.dismissing`: re-present without emitting a stale `ModalDismiss`.
+          self.scheduleSyncPresentation()
+          return
+        }
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 2, width: 0, height: 0)
         self.finishExitIfNeeded()
       }
@@ -335,6 +441,13 @@ public final class DirectModalView: UIView, DirectNodeView {
   }
 
   private func nearestPresenter() -> UIViewController? {
+    if let root = window?.rootViewController {
+      var top = root
+      while let presented = top.presentedViewController, !presented.isBeingDismissed {
+        top = presented
+      }
+      return top
+    }
     var responder: UIResponder? = self
     while let next = responder?.next {
       if let vc = next as? UIViewController {
@@ -345,13 +458,6 @@ public final class DirectModalView: UIView, DirectNodeView {
         return top
       }
       responder = next
-    }
-    if let root = window?.rootViewController {
-      var top = root
-      while let presented = top.presentedViewController, !presented.isBeingDismissed {
-        top = presented
-      }
-      return top
     }
     return nil
   }

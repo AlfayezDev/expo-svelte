@@ -36,7 +36,7 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
   ["BUG-TS-09", "src/portal.svelte.ts: toggling onRequestClose re-registers BackHandler ahead of visually topmost portal"],
   ["BUG-TS-10", "src/components/List.svelte: firedFor permanently disables onEndReached after same-length array refresh"],
   ["BUG-TS-11", "src/vsync-batch.ts: re-entrant dispose() inside overflow flush-now crashes with null keyedIndex"],
-  ["BUG-TS-12", "src/list-window.ts: assignRecycleSlots grows mounted slot pool unboundedly across distinct itemTypes"],
+  ["BUG-TS-12", "src/list-recycle.ts: assignRecycleSlots grows mounted slot pool unboundedly across distinct itemTypes"],
   ["BUG-TS-13", "src/push/client.ts: slow native.unregister() racing subscribe() wipes new provider token"],
   ["BUG-TS-14", "src/push/client.ts: concurrent subscribe({ save }) coalesces onto first save and skips second save"],
   ["BUG-TS-15", "src/push/client.ts: notification tap arriving between openLaunchURL() and Router listener is dropped"],
@@ -56,9 +56,6 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
 
 const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
   ["BUG-KT-01", "tx", "TransactionOrder.kt: apply() throwing strands remaining queued transactions with empty looper"],
-  ["BUG-KT-02", "anim", "AnimRules.kt: fixed IntArray(8) drops sink.finished() for animations #9+ completing on one tag"],
-  ["BUG-KT-03", "anim", "AnimRules.kt: replacing animation ID with narrower trackMask leaks dropped tracks without restoreTracks()"],
-  ["BUG-KT-04", "viewport", "ViewportHoldRules.kt: nowMs == 0L collides with holdStartedAtMs == 0L sentinel"],
   ["BUG-KT-05", "updates", "UpdateStore.kt: JSONObject.NULL on embeddedCreatedAt throws JSONException and wipes stored updates"],
   ["BUG-KT-06", "updates", "UpdateStore.kt: matchesFilters lowercases metadata keys but not filter keys"],
   ["BUG-KT-07", "updates", "UpdateStore.kt: commit() overwrites a fatal-blacklisted update ID back to status=ready"],
@@ -77,8 +74,10 @@ const KOTLIN_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: str
 // `tests/dst/direct/`. The remaining 3 regressions stay pinned directly against `core/NavBinaryWire.h`
 // and `core/rules/SvelteScreensCore.h` under ASan+UBSan.
 const CPP_BUGS: ReadonlyArray<readonly [id: string, suite: string, title: string]> = [
-  ["BUG-CPP-07", "nav-binary", "NavBinaryWire.h: empty detentCount falls back to default (0.5, 1.0) detents"],
-  ["BUG-CPP-08", "nav-binary", "NavBinaryWire.h: negative initialDetent=-3 clamps to 0"],
+  ["BUG-KT-02", "motion", "MotionGraphCore.h: 10 simultaneous KeyframeTrack completions on one tag emit all 10 finish events"],
+  ["BUG-KT-03", "motion", "MotionGraphCore.h: replacing track ID with narrower trackMask marks tag for base restore"],
+  ["BUG-CPP-07", "nav-wire", "NavBinaryWire.h: empty detentCount falls back to default (0.5, 1.0) detents"],
+  ["BUG-CPP-08", "nav-wire", "NavBinaryWire.h: negative initialDetent=-3 clamps to 0"],
   ["BUG-CPP-09", "screens", "SvelteScreensCore.h: detentHeight() returns finite height on NaN content (std::clamp UB guard)"],
 ];
 
@@ -99,20 +98,20 @@ describe("Layer 1 (TypeScript) — 29 graduated real production bug regression c
   }
 });
 
-describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM) — 15 graduated real native Android bug regressions", () => {
+describe.if(HAS_KOTLIN)("Layer 2 (Kotlin JVM): 12 graduated native Android bug regressions", () => {
   for (const [id, suite, title] of KOTLIN_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runKotlinVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
-    });
+    }, 60_000);
   }
 });
 
-describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan) — Direct Engine C++ core bug regressions", () => {
+describe.if(HAS_CPP)("Layer 3 (C++20 ASan+UBSan): 5 graduated Direct Engine C++20 bug regressions", () => {
   for (const [id, suite, title] of CPP_BUGS) {
     test(`${id}: ${title}`, () => {
       const res = runCppVopr({ seed: "0x1", steps: 200, suite, hunt: false, probe: id });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe("pass");
-    });
+    }, 60_000);
   }
 });

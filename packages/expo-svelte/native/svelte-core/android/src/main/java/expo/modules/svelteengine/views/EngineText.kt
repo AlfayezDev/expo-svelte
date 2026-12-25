@@ -12,6 +12,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import expo.modules.svelteengine.A11y
 import expo.modules.svelteengine.BoxStyle
+import expo.modules.svelteengine.Fragment
 import expo.modules.svelteengine.TextHitRules
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.TextSpec
@@ -21,6 +22,19 @@ import expo.modules.svelteengine.TextTold
 class EngineText(context: Context) : View(context), EngineNode {
   override val node = NodeState()
   var spec: TextSpec? = null
+    set(value) {
+      field = value
+      val active = motionTextOverride
+      if (value == null) {
+        motionTextOverride = null
+        motionSpec = null
+      } else if (active != null) {
+        // Preserve live UI-thread formatted text across Dark Mode / fontScale commits while picking up updated style attributes.
+        motionSpec = buildMotionSpec(value, active)
+      }
+    }
+  private var motionTextOverride: String? = null
+  private var motionSpec: TextSpec? = null
   var layout: Layout? = null
   /** `textAlignVertical` offset in px, added below the top padding (prepared layouts bring their own). */
   var verticalOffset = 0f
@@ -42,7 +56,7 @@ class EngineText(context: Context) : View(context), EngineNode {
 
   /** Rebuilds the layout for the current spec and frame width. */
   fun rebuild() {
-    val s = spec
+    val s = motionSpec ?: spec
     val width = (node.w - node.padL - node.padR).toInt()
     val height = (node.h - node.padT - node.padB).toInt()
     val built = if (s == null) null else TextLayouts.build(s, width, height)
@@ -55,6 +69,52 @@ class EngineText(context: Context) : View(context), EngineNode {
     // `TextView.setText` tells the platform, which sends the change up to a live region; this view is a plain `View`. The text is remembered on every rebuild and only the
     // announcement is gated on a service listening (asked once per frame, and only for a text that changed).
     if (told.changed(plainText()) && A11y.listening(context)) A11y.textChanged(this)
+  }
+
+  private fun buildMotionSpec(base: TextSpec, text: String): TextSpec? {
+    val baseFrags = base.fragments
+    if (baseFrags.isNullOrEmpty()) return null
+    val first = baseFrags[0]
+    return TextSpec().also { m ->
+      m.align = base.align
+      m.maxLines = base.maxLines
+      m.ellipsize = base.ellipsize
+      m.breakStrategy = base.breakStrategy
+      m.includeFontPadding = base.includeFontPadding
+      m.hyphenation = base.hyphenation
+      m.fit = base.fit
+      m.minFontSize = base.minFontSize
+      m.vAlign = base.vAlign
+      m.rtl = base.rtl
+      m.fragments = arrayListOf(first.restyled(first.size, first.color).also { it.text = text })
+    }
+  }
+
+  /** Invalidates cached prepared layout and refreshes active motion-formatted text after base fragment restyling. */
+  internal fun invalidateStyleAndRebuild() {
+    val base = spec ?: return
+    base.prepared = null
+    val active = motionTextOverride
+    if (active != null) motionSpec = buildMotionSpec(base, active)
+    rebuild()
+  }
+
+  /** UI-thread zero-JS numeric text override driven by `MotionGraphCore` (`TextFormatBinding`). */
+  fun setDirectFormattedText(text: String) {
+    val base = spec ?: return
+    if (motionTextOverride == text && motionSpec != null && layout != null) return
+    val cloned = buildMotionSpec(base, text) ?: return
+    motionTextOverride = text
+    motionSpec = cloned
+    rebuild()
+  }
+
+  /** Clears any UI-thread `TextFormatBinding` override and restores the committed [spec]. */
+  fun clearDirectFormattedText() {
+    if (motionTextOverride == null) return
+    motionTextOverride = null
+    motionSpec = null
+    rebuild()
   }
 
   /** Drops the content so the view can serve another tag ([ViewPool]). */
@@ -78,6 +138,7 @@ class EngineText(context: Context) : View(context), EngineNode {
   /** The visible text, from the built layout or (before the first layout pass) the spec's fragments. */
   private fun plainText(): CharSequence? {
     layout?.text?.let { return it }
+    motionTextOverride?.let { return it }
     val frags = spec?.fragments ?: return null
     if (frags.size == 1) return frags[0].text
     return frags.joinToString("") { it.text }

@@ -101,6 +101,7 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
 
   /** Shown or on its way in: takes touches, the back key and accessibility focus. */
   val active: Boolean get() = phase.active
+  val isTransparentModal: Boolean get() = transparent
 
   private val backCallback = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
@@ -143,6 +144,7 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
     scrim.visibility = if (transparent) GONE else VISIBLE
     if (relayout && phase.state != ModalLayout.Phase.State.HIDDEN) requestLayout()
     applyLook()
+    if (phase.active) root.syncModalOcclusion()
   }
 
   // Show and hide ---------------------------------------------------------------------------------------------------

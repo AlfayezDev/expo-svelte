@@ -6,6 +6,7 @@ import UIKit
 /// Paints the exact `SveltePreparedText` (`CTFramesetterRef` / `CTFrameRef`) measured on the JS thread
 /// by `IosHostMeasurer.mm` (measure == draw parity, zero double-shaping), with tail/head/middle
 /// `CTLineCreateTruncatedLine` ellipsis, vertical alignment, and nested virtual-text fragment hit-testing.
+@objc(SvelteEngineLabel)
 public final class DirectTextView: UIView, DirectNodeView {
   public let directState: DirectNodeState
 
@@ -13,6 +14,8 @@ public final class DirectTextView: UIView, DirectNodeView {
   private var fallbackAttributed: NSAttributedString?
   private var motionTextColorArgb: Int32?
   private var motionColoredAttr: NSAttributedString?
+  private var motionFormattedString: String?
+  private var motionFormattedAttr: NSAttributedString?
   private var maxLines: Int32 = 0
   private var ellipsize: Int32 = 0
   private var textAlignVertical: Int32 = 0
@@ -37,7 +40,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     fatalError("DirectTextView does not support NSCoder")
   }
 
-  public func applyText(from props: DirectPropSet) {
+  public func applyText(from props: DirectPropSet, hasContent: Bool) {
     maxLines = props.maxLines
     ellipsize = props.ellipsize
     textAlignVertical = props.vAlign
@@ -46,33 +49,68 @@ public final class DirectTextView: UIView, DirectNodeView {
     reframedWidth = -1
     motionColoredAttr = nil
 
+    if !hasContent {
+      setNeedsDisplay()
+      return
+    }
+
+    let baseText: String?
     if let prep = props.prepared {
       prepared = prep
       fallbackAttributed = nil
-      let textStr = prep.attributedString.string
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
-        accessibilityLabel = textStr
-        lastAutoA11yLabel = textStr
-      }
+      baseText = prep.attributedString.string
       updateLinkAccessibilityTraits(prep: prep)
     } else if !props.fragments.isEmpty {
       prepared = nil
       let fb = buildFallbackAttributed(from: props)
       fallbackAttributed = fb
-      let textStr = fb.string
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
-        accessibilityLabel = textStr
-        lastAutoA11yLabel = textStr
-      }
+      baseText = fb.string
     } else {
       prepared = nil
       fallbackAttributed = nil
-      if accessibilityLabel == lastAutoA11yLabel {
-        accessibilityLabel = nil
-        lastAutoA11yLabel = nil
-      }
+      baseText = nil
+    }
+    if let activeMotion = motionFormattedString {
+      // Preserve live UI-thread formatted text across Dark Mode / Dynamic Type commits while picking up updated style attributes.
+      motionFormattedAttr = buildMotionFormattedAttr(activeMotion)
+      syncAutoAccessibilityLabel(activeMotion)
+    } else {
+      syncAutoAccessibilityLabel(baseText)
     }
     setNeedsDisplay()
+  }
+
+  private func syncAutoAccessibilityLabel(_ text: String?) {
+    if let text {
+      if (accessibilityLabel?.isEmpty ?? true) || accessibilityLabel == lastAutoA11yLabel {
+        accessibilityLabel = text
+        lastAutoA11yLabel = text
+      }
+    } else if accessibilityLabel == lastAutoA11yLabel {
+      accessibilityLabel = nil
+      lastAutoA11yLabel = nil
+    }
+  }
+
+  /// Restores the auto-derived text `accessibilityLabel` when a style-only prop update clears `p.label`.
+  public func restoreAutoAccessibilityLabelIfNeeded() {
+    if (accessibilityLabel?.isEmpty ?? true), let auto = lastAutoA11yLabel {
+      accessibilityLabel = auto
+    }
+  }
+
+  private func buildMotionFormattedAttr(_ text: String) -> NSAttributedString {
+    let baseAttr = prepared?.attributedString ?? fallbackAttributed
+    var attrs: [NSAttributedString.Key: Any]
+    if let baseAttr, baseAttr.length > 0 {
+      attrs = baseAttr.attributes(at: 0, effectiveRange: nil)
+    } else {
+      attrs = [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.label]
+    }
+    if let colorArgb = motionTextColorArgb {
+      attrs[.foregroundColor] = uiColorFromArgb(colorArgb)
+    }
+    return NSAttributedString(string: text, attributes: attrs)
   }
 
   /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).
@@ -80,9 +118,31 @@ public final class DirectTextView: UIView, DirectNodeView {
     if motionTextColorArgb == argb { return }
     motionTextColorArgb = argb
     motionColoredAttr = nil
+    if let activeMotion = motionFormattedString {
+      motionFormattedAttr = buildMotionFormattedAttr(activeMotion)
+    }
     reframedFrame = nil
     reframedSource = nil
     reframedWidth = -1
+    setNeedsDisplay()
+  }
+
+  /// Applies a UI-thread zero-JS formatted numeric string from `MotionGraphCore` (`TextFormatBinding`),
+  /// preserving font/color/paragraphStyle from the committed text attributes without Yoga or JS commits.
+  public func setMotionFormattedText(_ text: String?) {
+    guard let text else {
+      if motionFormattedString != nil {
+        motionFormattedString = nil
+        motionFormattedAttr = nil
+        syncAutoAccessibilityLabel(prepared?.attributedString.string ?? fallbackAttributed?.string)
+        setNeedsDisplay()
+      }
+      return
+    }
+    if motionFormattedString == text { return }
+    motionFormattedString = text
+    motionFormattedAttr = buildMotionFormattedAttr(text)
+    syncAutoAccessibilityLabel(text)
     setNeedsDisplay()
   }
 
@@ -147,6 +207,36 @@ public final class DirectTextView: UIView, DirectNodeView {
     setNeedsDisplay()
   }
 
+  public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    DirectStyleApplier.hitTestNonContainer(self, point: point, with: event) {
+      super.hitTest(point, with: event)
+    }
+  }
+
+  public func prepareForDirectPoolReuse() {
+    prepared = nil
+    fallbackAttributed = nil
+    motionTextColorArgb = nil
+    motionColoredAttr = nil
+    motionFormattedString = nil
+    motionFormattedAttr = nil
+    maxLines = 0
+    ellipsize = 0
+    textAlignVertical = 0
+    lastAutoA11yLabel = nil
+    reframedFrame = nil
+    reframedWidth = -1
+    reframedHeight = 0
+    reframedTruncated = false
+    reframedSource = nil
+    DirectStyleApplier.resetBaseViewForPoolReuse(self)
+    isOpaque = false
+    contentMode = .redraw
+    isAccessibilityElement = true
+    accessibilityTraits = .staticText
+    setNeedsDisplay()
+  }
+
   /// Resolves nested `<Text onclick>` / link virtual fragment tags using `CTLineGetStringIndexForPosition`.
   public func hitTestFragmentTag(at point: CGPoint) -> Int32? {
     guard let prep = prepared, !prep.fragmentRanges.isEmpty else { return nil }
@@ -202,7 +292,19 @@ public final class DirectTextView: UIView, DirectNodeView {
     let isTruncated: Bool
     let measuredTextH: CGFloat
 
-    if let prep = prepared, let resolved = resolvePreparedFrame(prep, contentWidth: contentW) {
+    if let formatted = motionFormattedAttr, formatted.length > 0 {
+      attr = formatted
+      let fs = CTFramesetterCreateWithAttributedString(attr as CFAttributedString)
+      let path = CGPath(rect: CGRect(x: 0, y: 0, width: contentW, height: 100_000), transform: nil)
+      ctFrame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, nil)
+      effectiveMaxLines = Int(maxLines)
+      effectiveEllipsize = ellipsize
+      let rawLines = CTFrameGetLines(ctFrame) as NSArray
+      isTruncated = (effectiveMaxLines > 0 && rawLines.count > effectiveMaxLines)
+      let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+        fs, CFRangeMake(0, 0), nil, CGSize(width: contentW, height: 100_000), nil)
+      measuredTextH = min(contentBoxH, ceil(suggested.height))
+    } else if let prep = prepared, let resolved = resolvePreparedFrame(prep, contentWidth: contentW) {
       attr = motionColoredAttr ?? prep.attributedString
       ctFrame = resolved.frame
       effectiveMaxLines = Int(prep.maxLines)
@@ -265,7 +367,19 @@ public final class DirectTextView: UIView, DirectNodeView {
         }
         let truncWidth = Double(contentW)
         let finalLine = CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? line
-        ctx.textPosition = origin
+        // Recompute the flush x-origin for `finalLine`: the character-truncated line is often
+        // wider than the original word-wrapped `line`, so reusing `origins[i].x` shifts RTL and
+        // right/center-aligned lines past the right edge and hard-clips leading RTL glyphs.
+        let pStyle = tokenAttrs[.paragraphStyle] as? NSParagraphStyle
+        let flushFactor: CGFloat
+        switch pStyle?.alignment ?? .natural {
+        case .right: flushFactor = 1.0
+        case .center: flushFactor = 0.5
+        case .left: flushFactor = 0.0
+        default: flushFactor = (pStyle?.baseWritingDirection == .rightToLeft) ? 1.0 : 0.0
+        }
+        let penOffset = CGFloat(CTLineGetPenOffsetForFlush(finalLine, flushFactor, truncWidth))
+        ctx.textPosition = CGPoint(x: max(0, penOffset), y: origin.y)
         CTLineDraw(finalLine, ctx)
       } else {
         ctx.textPosition = origin

@@ -92,6 +92,16 @@ internal class TransactionOrder<T : Any>(
     if (next == 0 && !pending.isEmpty()) post(drain)
   }
 
+  /**
+   * Fail-safe timeout release: clears all outstanding holds (e.g. if JS invoked [hold] multiple times
+   * before an exception or settled transition without matching [release] calls) so the UI queue can
+   * never deadlock permanently. Any thread.
+   */
+  fun releaseAll() {
+    val prev = holdDepth.getAndSet(0)
+    if (prev > 0 && !pending.isEmpty()) post(drain)
+  }
+
   private fun take(budgeted: Boolean, all: Boolean) {
     if (applying) return
     applying = true

@@ -12,6 +12,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 export const packageRoot = resolve(import.meta.dirname, "..");
@@ -106,7 +107,8 @@ export function filesUnder(directory: string): string[] {
     .sort();
 }
 
-if (import.meta.main) {
+// Node 22.0-22.17 leaves `import.meta.main` undefined; fall back to `process.argv[1]` URL comparison.
+if (import.meta.main || (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)) {
   const names = await writeNode();
   for (const name of names) console.log(`dist/node/${name}  ${readFileSync(join(outputDirectory, name)).length} bytes`);
   // The type declarations (`dist/types/`) are the other half of the build: `pnpm build` writes both, and `tests/package/types.test.ts` checks them. Loaded here so that

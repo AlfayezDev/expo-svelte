@@ -8,6 +8,8 @@ import type { NativeNode } from "../../src/renderer.ts";
 type Dir = "ltr" | "rtl";
 type State = {
   hasNative: boolean;
+  asyncNativeEvents: boolean;
+  pendingNativeEvents: Dir[];
   nativeLookups: number;
   dir: Dir;
   i18nIsRtl: boolean;
@@ -17,10 +19,13 @@ type State = {
   nativeAdded: number;
   nativeRemoved: number;
   i18nListeners: (() => void)[];
+  flushNativeEvents: () => void;
 };
 
 const stateModule = `export const state = {
   hasNative: true,
+  asyncNativeEvents: false,
+  pendingNativeEvents: [],
   nativeLookups: 0,
   dir: "ltr",
   i18nIsRtl: false,
@@ -30,6 +35,12 @@ const stateModule = `export const state = {
   nativeAdded: 0,
   nativeRemoved: 0,
   i18nListeners: [],
+  flushNativeEvents() {
+    const queue = state.pendingNativeEvents.splice(0);
+    for (const next of queue) {
+      for (const listener of [...state.nativeListeners]) listener({ direction: next });
+    }
+  },
 };`;
 
 const expoCoreStub = `import { state } from "direction-test-state";
@@ -43,7 +54,11 @@ export const requireOptionalNativeModule = (name) => {
       state.setCalls.push(next);
       state.dir = next;
       state.i18nIsRtl = next === "rtl";
-      for (const listener of [...state.nativeListeners]) listener({ direction: next });
+      if (state.asyncNativeEvents) {
+        state.pendingNativeEvents.push(next);
+      } else {
+        for (const listener of [...state.nativeListeners]) listener({ direction: next });
+      }
     },
     addListener: (_name, listener) => {
       state.nativeAdded++;
@@ -182,5 +197,33 @@ describe("live layout direction (expo-svelte)", () => {
 
     m.setDirection("rtl");
     expect(seen).toEqual(["ltr"]);
+  });
+
+  test("delivers synchronously when LiveDirection emits async events, deduplicates delayed echoes, and prevents rapid toggle revert", async () => {
+    const m = await load();
+    m.state.asyncNativeEvents = true;
+    const seen: Dir[] = [];
+    const seenGetDir: Dir[] = [];
+    const sub = m.addDirectionListener(({ direction }) => {
+      seen.push(direction);
+      seenGetDir.push(m.getDirection());
+    });
+
+    // Rapid rtl -> ltr before native async events flush: both fire synchronously with updated getDirection().
+    m.setDirection("rtl");
+    m.setDirection("ltr");
+    expect(seen).toEqual(["rtl", "ltr"]);
+    expect(seenGetDir).toEqual(["rtl", "ltr"]);
+
+    // Delayed native echoes for ["rtl", "ltr"] deduplicate without reverting to "rtl".
+    m.state.flushNativeEvents();
+    expect(seen).toEqual(["rtl", "ltr"]);
+
+    // External native event (not initiated by setDirection) still delivers normally.
+    m.state.dir = "rtl";
+    m.state.pendingNativeEvents.push("rtl");
+    m.state.flushNativeEvents();
+    expect(seen).toEqual(["rtl", "ltr", "rtl"]);
+    sub.remove();
   });
 });

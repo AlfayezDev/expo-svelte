@@ -20,7 +20,31 @@ type ShimmedI18nManager = {
 let cachedNative: LiveDirectionNative | null | undefined;
 let fallbackDirection: LayoutDirection | undefined;
 const localListeners = new Set<(event: DirectionChangeEvent) => void>();
+const nativeSyncListeners = new Set<(dir: LayoutDirection) => void>();
 const reactiveUpdates = new Set<() => void>();
+let inNativeSetDirection = false;
+let nativeDeliveredDuringSet: Set<(dir: LayoutDirection) => void> | null = null;
+const MAX_PENDING_SYNC_ECHOES = 16;
+
+function invokeNativeSetDirection(native: LiveDirectionNative, next: LayoutDirection, refreshI18n: boolean): void {
+  const prevInSet = inNativeSetDirection;
+  const prevDelivered = nativeDeliveredDuringSet;
+  const delivered = new Set<(dir: LayoutDirection) => void>();
+  inNativeSetDirection = true;
+  nativeDeliveredDuringSet = delivered;
+  try {
+    native.setDirection(next);
+  } finally {
+    inNativeSetDirection = prevInSet;
+    nativeDeliveredDuringSet = prevDelivered;
+  }
+  if (refreshI18n) i18nManager()?.__refresh?.();
+  // Deliver synchronously for native modules (Android/iOS ExpoModulesCore) whose `directionChanged`
+  // event fires asynchronously, so `DirectHost.setDirection` commits atomically with Svelte text updates.
+  for (const sync of [...nativeSyncListeners]) {
+    if (!delivered.has(sync)) sync(next);
+  }
+}
 
 function normalize(value: unknown): LayoutDirection {
   return value === "rtl" ? "rtl" : "ltr";
@@ -78,12 +102,10 @@ export function setDirection(next: LayoutDirection): void {
   }
   const native = nativeModule();
   if (native) {
-    native.setDirection(next);
+    invokeNativeSetDirection(native, next, true);
   } else {
     fallbackDirection = next;
-  }
-  i18nManager()?.__refresh?.();
-  if (!native) {
+    i18nManager()?.__refresh?.();
     for (const listener of [...localListeners]) listener({ direction: next });
   }
   notifyReactive();
@@ -93,9 +115,34 @@ export function setDirection(next: LayoutDirection): void {
 export function addDirectionListener(listener: (event: DirectionChangeEvent) => void): DirectionSubscription {
   const native = nativeModule();
   if (native && typeof native.addListener === "function") {
-    return native.addListener("directionChanged", (event) => {
-      listener({ direction: normalize(event?.direction) });
+    const pendingSyncEchoes: LayoutDirection[] = [];
+    const syncEntry = (dir: LayoutDirection) => {
+      if (pendingSyncEchoes.length >= MAX_PENDING_SYNC_ECHOES) pendingSyncEchoes.shift();
+      pendingSyncEchoes.push(dir);
+      listener({ direction: dir });
+    };
+    const sub = native.addListener("directionChanged", (event) => {
+      const dir = normalize(event?.direction);
+      if (inNativeSetDirection) {
+        nativeDeliveredDuringSet?.add(syncEntry);
+        pendingSyncEchoes.length = 0;
+        listener({ direction: dir });
+        return;
+      }
+      if (pendingSyncEchoes.length > 0 && pendingSyncEchoes[0] === dir) {
+        pendingSyncEchoes.shift();
+        return;
+      }
+      pendingSyncEchoes.length = 0;
+      listener({ direction: dir });
     });
+    nativeSyncListeners.add(syncEntry);
+    return {
+      remove() {
+        nativeSyncListeners.delete(syncEntry);
+        sub?.remove?.();
+      },
+    };
   }
   localListeners.add(listener);
   return {
@@ -141,8 +188,9 @@ export function installDirectionBridge(scope: Record<string, unknown> = globalTh
   scope.__RTL_SET_DIRECTION__ = (next: LayoutDirection) => {
     if (next !== "ltr" && next !== "rtl") return;
     const native = nativeModule();
-    if (native) native.setDirection(next);
-    else {
+    if (native) {
+      invokeNativeSetDirection(native, next, false);
+    } else {
       fallbackDirection = next;
       for (const listener of [...localListeners]) listener({ direction: next });
     }

@@ -36,9 +36,11 @@ enum Kind : int32_t {
   kList = 20,
   kSwipeRow = 21,
   kBlur = 22,
+  kDirectPlugin = 23,
+  kCanvas = 24,
 };
 
-constexpr int32_t kMaxKind = kBlur;
+constexpr int32_t kMaxKind = kCanvas;
 
 inline constexpr bool isValidKind(Kind kind) noexcept {
   const int32_t v = static_cast<int32_t>(kind);
@@ -63,6 +65,15 @@ enum MountOp : int32_t {
   kOpUpdateLayout = 6,
   kOpUpdateState = 7,
   kOpEnd = 9,
+  kOpSetVisibility = 10,
+};
+
+// Engine-owned 2-bit subtree visibility/occlusion FSM (`Visible=0 | Offscreen=1 | Occluded=2 | Background=3`).
+enum VisibilityState : uint8_t {
+  kVisVisible = 0,
+  kVisOffscreen = 1,
+  kVisOccluded = 2,
+  kVisBackground = 3,
 };
 
 // Inbound command opcodes (JS DirectHost -> DirectEngineCore)
@@ -81,6 +92,7 @@ enum CmdOp : int32_t {
   kCmdSetModalSize = 12,
   kCmdReclaimSlots = 13,
   kCmdCommit = 14,
+  kCmdSetVisibility = 15,
 };
 
 // Wire property record IDs (DirectEngineCore -> MountingManagerCore `Props.decode`)
@@ -203,7 +215,18 @@ static_assert(!isDirectTag(0) && !isDirectTag(2) && !isDirectTag(1) && !isDirect
 static_assert(!isDirectTag(static_cast<int32_t>(kGestureInternalIdBase)), "INTERNAL_ID_BASE must not look like direct tag");
 static_assert(!isDirectTag(static_cast<int32_t>(kGestureRootId)), "ROOT_ID must not look like direct tag");
 
-// Explicit 5-state slot lifetime machine & auxiliary subsystem bitmask
+// Virtual inline text-span touch/click target handle space (`[0x60000002..0x7FFFFFFC]`, even).
+inline constexpr bool isVirtualSpanTag(int32_t tag) noexcept {
+  const uint32_t u = static_cast<uint32_t>(tag);
+  return (u & 0xE0000000u) == 0x60000000u && (u & 1u) == 0u && u != 0x60000000u;
+}
+
+static_assert(isVirtualSpanTag(static_cast<int32_t>(0x60000002u)), "first virtual span tag must be valid");
+static_assert(!isVirtualSpanTag(static_cast<int32_t>(0x60000000u)) && !isVirtualSpanTag(static_cast<int32_t>(0x60000003u)),
+              "zero or odd virtual span tags must be rejected");
+static_assert(!isVirtualSpanTag(packDirectTag(0, 1)), "direct tags must not look like virtual span tags");
+
+// 4-state core slot lifetime machine (`Exiting` is native-host-only) and auxiliary subsystem bitmask.
 enum class SlotState : uint8_t {
   Free = 0,
   Allocated = 1,

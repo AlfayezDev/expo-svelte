@@ -3,11 +3,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Pure Objective-C umbrella-safe bridge exposing the unified C++20 core rules engines
+// Pure Objective-C umbrella-safe bridge exposing the shared C++20 core rules engines
 // (`ListAnchorCore`, `SwipeRowCore`, `MotionGraphCore`, `GestureArenaCore`, `SvelteScreensCore`)
 // directly to Swift UIKit views (`DirectListView`, `DirectSwipeRowView`, `DirectMotionHost`,
-// `DirectGestureHost`, `DirectStackView`).
-// ZERO C++, Yoga, JSI, Fabric, or Folly headers may ever be imported here.
+// `DirectGestureHost`, `DirectStackView`). Must stay free of C++, Yoga, and JSI headers.
 
 #ifndef SVELTE_DIRECT_EXPORT
 #define SVELTE_DIRECT_EXPORT __attribute__((visibility("default")))
@@ -64,7 +63,7 @@ SVELTE_DIRECT_EXPORT
 - (void)clearCaches;
 
 - (SvelteListLayoutSummary)layoutWithViewport:(float)viewport
-                                 mountedItems:(const SvelteMountedListItem *)mounted
+                                 mountedItems:(nullable const SvelteMountedListItem *)mounted
                                  mountedCount:(int32_t)mountedCount
                                   scrollDelta:(float)scrollDelta
                                velocityPtPerS:(float)velocityPtPerS
@@ -198,6 +197,7 @@ SVELTE_DIRECT_EXPORT
 
 @property(nonatomic, readonly) int32_t activeAnimCount;
 @property(nonatomic, readonly) BOOL hasKeyboardLinks;
+@property(nonatomic, readonly) BOOL hasFlipArms;
 
 - (void)applyBatchInts:(const int32_t *)ints
               intCount:(int32_t)intCount
@@ -210,12 +210,43 @@ SVELTE_DIRECT_EXPORT
 - (BOOL)setValue:(float)value forNodeId:(int32_t)nodeId;
 - (float)valueForNodeId:(int32_t)nodeId;
 - (void)updateKeyboardHeight:(float)heightPt progress:(float)progress;
-- (void)unbindTag:(int32_t)tag;
+- (void)releaseOwnedByTag:(int32_t)tag;
+- (BOOL)setTagVisibility:(int32_t)tag visibility:(int32_t)visibility;
 - (void)clear;
 
-/// Evaluates all dirty target bindings and invokes `visitor` once per dirty target tag with its
-/// full list of active property writes (clearing dirty flags atomically).
+- (BOOL)onLayoutChangedForTag:(int32_t)tag
+                         oldL:(float)oldL
+                         oldT:(float)oldT
+                         oldW:(float)oldW
+                         oldH:(float)oldH
+                         newL:(float)newL
+                         newT:(float)newT
+                         newW:(float)newW
+                         newH:(float)newH
+                        curTx:(float)curTx
+                        curTy:(float)curTy
+                        curSx:(float)curSx
+                        curSy:(float)curSy;
+
+/// Returns YES if `tag` currently has any active property binding or keyframe track.
+- (BOOL)hasTargetBindingsForTag:(int32_t)tag;
+
+/// Evaluates all current bindings and keyframe tracks for `tag` (used to replay pre-created animations on `onViewCreated`).
+- (void)collectWritesForTag:(int32_t)tag
+                 usingBlock:(void (^)(const SvelteMotionPropWrite *writes, int32_t count))block;
+
+/// Drains tags whose active keyframe tracks finished (`FILL_NONE`) or were cancelled and need base prop restore.
+- (void)drainRestoredTagsUsingBlock:(void (^)(int32_t tag))block;
+
+/// Evaluates all dirty target bindings and keyframe tracks and invokes `visitor` once per dirty target tag.
 - (void)drainDirtyTargetsUsingBlock:(void (^)(int32_t tag, const SvelteMotionPropWrite *writes, int32_t count))block;
+
+/// Drains all dirty formatted numeric text bindings (`kCmdBindTextFormat`) on the UI thread.
+- (void)drainDirtyTextWritesUsingBlock:(void (^)(int32_t tag, const char *utf8, int32_t length))block;
+
+/// Evaluates formatted numeric text bindings for a newly created tag (`onViewCreated` replay).
+- (void)collectTextWritesForTag:(int32_t)tag
+                     usingBlock:(void (^)(const char *utf8, int32_t length))block;
 
 /// Drains all completed/cancelled animation finish events since the last drain.
 - (void)drainFinishesUsingBlock:(void (^)(SvelteMotionFinish finish))block;

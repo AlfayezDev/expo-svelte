@@ -31,6 +31,7 @@ interface ForeignSlotBridge {
   fun bindSlot(slotTag: Int, foreignRootTag: Int)
   fun tryAdoptBound(slotTag: Int)
   fun prepareUnmount(slotTag: Int)
+  fun onVisibilityChanged(tag: Int, visibility: Int) {}
   fun viewFor(tag: Int): View?
   fun stats(collect: Boolean): Map<String, Any?>
 }
@@ -47,13 +48,15 @@ object ForeignSlotRegistry {
       val bridge = ctor.newInstance() as ForeignSlotBridge
       factory = { ctor.newInstance() as ForeignSlotBridge }
       bridge
-    } catch (_: Throwable) {
+    } catch (_: ReflectiveOperationException) {
+      null
+    } catch (_: LinkageError) {
       null
     }
   }
 }
 
-/** Synthetic tap/drag helpers for QA lab tests on [EngineRoot] (moved out of `ForeignViews`). */
+/** Synthetic tap/drag helpers for QA lab tests on [EngineRoot]. */
 object LabTouch {
   private const val TAP_HOLD_MS = 80L
 

@@ -1,7 +1,5 @@
 package expo.modules.svelteengine
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewTreeObserver
@@ -16,8 +14,8 @@ import kotlin.math.roundToInt
 /**
  * What follows the keyboard, driven by the IME's own animation (SPEC.md, "Keyboard motion"). `Insets` hands it each frame of a keyboard animation on the main thread,
  * from `WindowInsetsAnimationCompat.Callback.onProgress`, the frame the window itself moves in, and it writes what moves with the keyboard there: the views of
- * `KeyboardStickyView` (a translation), the scroll views of `KeyboardChatScrollView` and `KeyboardAwareScrollView` (their offset), and the Reanimated
- * shared values behind `createKeyboardMotion()` (a synchronous call into the UI runtime, which runs its mappers at once). Nothing of it goes through JavaScript, so a busy
+ * `KeyboardStickyView` (a translation), the scroll views of `KeyboardChatScrollView` and `KeyboardAwareScrollView` (their offset), and `MotionGraph`
+ * keyboard listeners via `onMotionFrame` (a synchronous main-thread callback). Nothing goes through JavaScript, so a busy
  * JavaScript thread does not hold the keyboard's followers back; JavaScript only registers a view once, by tag, and the registration is dropped when the view is gone.
  */
 class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBottom: () -> Int) : KeyboardSink {
@@ -32,23 +30,10 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   private val awares = HashMap<Int, AwareScroll>()
   private val reports = EndReports()
   private val early = HashMap<Int, ArrayList<Pair<String, List<Any?>>>>()
-  private val main = Handler(Looper.getMainLooper())
-
-  /** Who hears the frames (Reanimated's keyboard source, `createKeyboardMotion`): see [KeyboardChannel]. */
-  private val channel = KeyboardChannel(
-    isMain = { Looper.myLooper() == Looper.getMainLooper() },
-    post = { main.post(it) },
-    navigationBar = { navigationBar() },
-    density = { root?.resources?.displayMetrics?.density ?: 1f },
-    dropped = { id, e -> Log.w(TAG, "keyboard listener $id dropped: ${e.javaClass.simpleName} ${e.message}") },
-  )
   private var persistent = 0
   private var progress = 0.0
   private var moving = false
   private var target = 0
-
-  /** The navigation bar's px that a subscriber of Reanimated's that did not say it is translucent has taken off the keyboard's height (0 edge to edge); set by [Insets]. */
-  var navigationBar: () -> Int = { 0 }
 
   /** Told when a scroll view registered with `onEndVisible` has its end in view, and when it has not any more (`tag`, visible); the module sends it to JavaScript. */
   var endVisible: ((Int, Boolean) -> Unit)? = null
@@ -73,6 +58,15 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   fun uninstall() {
     watched?.takeIf { it.isAlive }?.removeOnGlobalFocusChangeListener(focus)
     watched = null
+  }
+
+  /** Drops any pending or active keyboard-follower registrations when a view is deleted. */
+  fun viewDeleted(tag: Int) {
+    early.remove(tag)
+    stickies.remove(tag)
+    lifts.remove(tag)
+    awares.remove(tag)
+    reports.forget(tag)
   }
 
   /**
@@ -154,11 +148,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** The keyboard is about to move to [target] px (0 when it is going away): the root insets hold its end state. */
   override fun start(target: Int) {
-    startFollowers(target)
-    channel.start(target)
-  }
-
-  private fun startFollowers(target: Int) {
     moving = true
     this.target = target
     if (target > 0) {
@@ -171,11 +160,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** One frame of the animation, [px] high. */
   override fun progress(px: Int) {
-    moveFollowers(px)
-    channel.frame(px)
-  }
-
-  private fun moveFollowers(px: Int) {
     height = px
     progress = KeyboardRules.progress(px.toDouble(), persistent.toDouble())
     if (persistent > 0) for (sticky in stickies.values) if (sticky.avoid) sticky.overlap = overlapOf(sticky, persistent)
@@ -187,11 +171,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
 
   /** The keyboard has stopped at [px]. */
   override fun end(px: Int) {
-    endFollowers(px)
-    channel.end(px)
-  }
-
-  private fun endFollowers(px: Int) {
     moving = false
     height = px
     progress = if (px == 0) 0.0 else 1.0
@@ -211,17 +190,15 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
   /**
    * The keyboard changed its height with no animation (another keyboard, a layout): the new height at once. A keyboard that was up and is up goes through [resize]: what
    * is lifted goes by the difference, not by the whole new height again. Otherwise (the keyboard comes or goes with no animation) what it moves goes through a start, a
-   * frame and an end, as an animation of no length. What hears the frames is told that the height changed ([KeyboardChannel.settle]), not that the keyboard started to close
-   * and opened again.
+   * frame and an end, as an animation of no length.
    */
   override fun settle(px: Int) {
     if (moving || px == height) return
     if (KeyboardSteps.resizes(height, px)) resize(px) else {
-      startFollowers(px)
-      moveFollowers(px)
-      endFollowers(px)
+      start(px)
+      progress(px)
+      end(px)
     }
-    channel.settle(px)
   }
 
   private fun resize(px: Int) {
@@ -243,14 +220,6 @@ class KeyboardDrive(private val viewFor: (Int) -> View?, private val overlayBott
     for ((tag, _) in lifts) asScrollContainer(viewFor(tag))?.let { if (inModal(it)) pad(it, 0) }
     for ((tag, _) in awares) asScrollContainer(viewFor(tag))?.let { if (inModal(it)) pad(it, 0) }
   }
-
-  /** The next [subscribe] is the engine's own (`createKeyboardMotion`: kind and px as they are), not one of Reanimated's `useAnimatedKeyboard`; asked synchronously, in the JavaScript thread's order. */
-  fun rawNext() = channel.rawNext()
-
-  /** Subscribes to the frames from any thread (see [KeyboardChannel.subscribe]). */
-  fun subscribe(listener: (Int, Int) -> Unit, navigationBarTranslucent: Boolean = true): Int = channel.subscribe(listener, navigationBarTranslucent)
-
-  fun unsubscribe(id: Int) = channel.unsubscribe(id)
 
   /** How far the keyboard, [target] px high, covers the anchor of [sticky] (px): its bottom edge in the window past the keyboard's top edge and the offset. */
   private fun overlapOf(sticky: Sticky, target: Int): Double {

@@ -144,6 +144,7 @@
     "test": "bun test --timeout 60000",
     "dst": "bun tests/dst/cli.ts",
     "lint": "eslint .",
+    "check:wire": "node scripts/gen-wire.ts --check",
     "build": "node scripts/build-node.ts"
   },
   "dependencies": {

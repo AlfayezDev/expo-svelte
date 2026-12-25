@@ -51,6 +51,7 @@ class MountingManagerCore(
   private var padR = FloatArray(capacity)
   private var padB = FloatArray(capacity)
   private var gone = BooleanArray(capacity)
+  private var visibility = ByteArray(capacity)
   private var bg = IntArray(capacity)
   private var opacity = FloatArray(capacity) { 1f }
   private var tx = FloatArray(capacity)
@@ -88,6 +89,7 @@ class MountingManagerCore(
   fun auxMaskOfSlot(slot: Int): Int = if (slot in 0 until capacity) auxMask[slot] else 0
   fun isHitTestable(slot: Int): Boolean = slot in 0 until capacity && states[slot] == DirectHandle.STATE_LIVE && !gone[slot]
   fun isA11yVisible(slot: Int): Boolean = slot in 0 until capacity && states[slot] == DirectHandle.STATE_LIVE && !gone[slot]
+  fun visibilityOf(slot: Int): Byte = if (slot in 0 until capacity) visibility[slot] else DirectHandle.VIS_VISIBLE.toByte()
   fun frameOf(slot: Int): IntArray = intArrayOf(leftPx[slot], topPx[slot], rightPx[slot], bottomPx[slot])
   fun opacityOf(slot: Int): Float = opacity[slot]
   fun bgOf(slot: Int): Int = bg[slot]
@@ -114,6 +116,7 @@ class MountingManagerCore(
     padR = padR.copyOf(nextCap)
     padB = padB.copyOf(nextCap)
     gone = gone.copyOf(nextCap)
+    visibility = visibility.copyOf(nextCap)
     bg = bg.copyOf(nextCap)
     opacity = opacity.copyOf(nextCap).also { for (i in oldCap until nextCap) it[i] = 1f }
     tx = tx.copyOf(nextCap)
@@ -546,6 +549,17 @@ class MountingManagerCore(
               }
             }
             i += 10
+          }
+
+          DirectHandle.OP_SET_VISIBILITY -> {
+            if (i + 2 > n) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
+            val tag = ops[i++]
+            val vis = ops[i++]
+            if (vis !in 0..3) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
+            val slot = resolveLiveOrAllocated(tag)
+            if (slot != DirectHandle.NO_SLOT) {
+              visibility[slot] = vis.toByte()
+            }
           }
 
           DirectHandle.OP_END -> break@loop

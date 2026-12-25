@@ -329,7 +329,7 @@ private fun text(main: String, name: String): String {
  * stops using it fails here instead of passing every check above. A refactor that keeps the behaviour may have to change them.
  */
 private fun tripwires(main: String, coreDir: String) {
-  val encoder = text(coreDir, "DirectEngineCore.cpp")
+  val encoder = text(coreDir, "CoreInternal.h")
   val props = text(main, "Props.kt")
   val engineText = text(main, "EngineText.kt")
   val root = text(main, "EngineRoot.kt")
@@ -343,7 +343,11 @@ private fun tripwires(main: String, coreDir: String) {
   expect("the view builds the runs and the links with the rules", engineText.contains("TextHitRules.runs(") && engineText.contains("TextHitRules.linkRanges(r, string.length)"), true)
   expect("the view makes the link spans once", engineText.contains("linked = out") && engineText.split("linked = null").size == 3, true)
   expect("the root asks for a touch that starts and for one that joins", root.contains("val tag = tagAt(target, ev.x, ev.y)") && root.contains("tagAt(target, ev.getX(ev.actionIndex), ev.getY(ev.actionIndex))"), true)
-  expect("and checks whether the nested tag is a Direct Engine tag", root.contains("TextHitRules.resolve(") && root.contains("DirectHandle.isDirectTag(it)"), true)
+  expect(
+    "and checks whether the nested tag is a Direct Engine or virtual span tag",
+    root.contains("TextHitRules.resolve(") && root.contains("DirectHandle.isDirectTag(it)") && root.contains("DirectHandle.isVirtualSpanTag(it)"),
+    true,
+  )
   expect("the position JavaScript gets stays the paragraph's", root.contains("HitTest.toLocal(this, views[i], lastX[i], lastY[i], local)"), true)
   // A clickable view the engine hands every touch to must not perform the click on the lift (a second press, on the node, after the touch's own).
   expect("a text does not perform the click of a touch", engineText.contains(clicks), true)

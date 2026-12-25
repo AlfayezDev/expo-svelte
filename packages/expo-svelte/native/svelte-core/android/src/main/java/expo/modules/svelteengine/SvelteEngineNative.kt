@@ -3,7 +3,7 @@ package expo.modules.svelteengine
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 
-/** fbjni hybrid holder for the Direct Svelte Engine C++20 core (zero Fabric). */
+/** fbjni hybrid holder for the Direct Svelte Engine C++20 core. */
 @DoNotStrip
 class SvelteEngineNative(mountingManager: MountingManager) {
   @DoNotStrip
@@ -14,25 +14,6 @@ class SvelteEngineNative(mountingManager: MountingManager) {
 
   /** Installs Direct Svelte Engine Core (`globalThis.__svelteDirectEngine`) onto Hermes's JSI runtime (JS thread). */
   external fun installDirect(jsContextPtr: Long)
-
-  /** Attaches Direct Engine UI-thread Reanimated hooks if present via `dlsym`. */
-  external fun reanimatedLoaded()
-
-  /** Dispatches a Direct Engine entering/layout worklet synchronously on Reanimated's UI worklet runtime. */
-  external fun dispatchDirectLayoutAnim(
-    tag: Int,
-    isEntering: Boolean,
-    curX: Float,
-    curY: Float,
-    curW: Float,
-    curH: Float,
-    targetX: Float,
-    targetY: Float,
-    targetW: Float,
-    targetH: Float,
-    winW: Float,
-    winH: Float,
-  )
 
   /**
    * All active pointers of one gesture; per-pointer arrays are read up to [count]. type: 0 start, 1 move, 2 end,
@@ -83,7 +64,7 @@ class SvelteEngineNative(mountingManager: MountingManager) {
     rtl: Boolean,
   )
 
-  /** Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowRules.EVENT_*`). */
+  /** Direct `EngineSwipeRow` discrete lifecycle/action event (`SwipeRowCoreJni.EVENT_*`). */
   external fun dispatchSwipeEvent(tag: Int, eventCode: Int, side: Int)
 
   /** Coalesced Direct `EngineList` requested-window & viewport update. */

@@ -317,6 +317,8 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
         case StylePropId.ListItem: delete pr.listItem; return CoreStatus.Ok;
         case StylePropId.SwipeRole: delete pr.swipeRole; return CoreStatus.Ok;
         case StylePropId.BlurConfig: delete pr.intensity; delete pr.tint; return CoreStatus.Ok;
+        case StylePropId.PluginProps: delete pr.pluginProps; return CoreStatus.Ok;
+        case StylePropId.CanvasCommands: delete pr.canvasCommands; return CoreStatus.Ok;
         case StylePropId.ScrollSnapOffsets: delete pr.snapToOffsets; return CoreStatus.Ok;
         default: return CoreStatus.Ok;
       }
@@ -653,6 +655,30 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
       }
       case StylePropId.SwipeRole: pr.swipeRole = readInt(); return CoreStatus.Ok;
       case StylePropId.BlurConfig: { pr.intensity = readF(); pr.tint = readStr(readInt(), strings); return CoreStatus.Ok; }
+      case StylePropId.PluginProps: {
+        const pluginType = readStr(readInt(), strings);
+        const ic = readInt();
+        const ints: number[] = [];
+        for (let k = 0; k < ic; k++) ints.push(readInt());
+        const fc = readInt();
+        const floats: number[] = [];
+        for (let k = 0; k < fc; k++) floats.push(readF());
+        const sc = readInt();
+        const strs: string[] = [];
+        for (let k = 0; k < sc; k++) strs.push(readStr(readInt(), strings));
+        pr.pluginProps = { pluginType, ints, floats, strings: strs };
+        return CoreStatus.Ok;
+      }
+      case StylePropId.CanvasCommands: {
+        const ic = readInt();
+        const ops: number[] = [];
+        for (let k = 0; k < ic; k++) ops.push(readInt());
+        const fc = readInt();
+        const floats: number[] = [];
+        for (let k = 0; k < fc; k++) floats.push(readF());
+        pr.canvasCommands = { ops, floats };
+        return CoreStatus.Ok;
+      }
       case StylePropId.ModalProps: {
         pr.animationType = ["none", "slide", "fade"][readInt()] ?? "none";
         pr.transparent = readInt() !== 0;

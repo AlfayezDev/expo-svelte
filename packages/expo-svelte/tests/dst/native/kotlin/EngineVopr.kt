@@ -124,225 +124,11 @@ object EngineVopr {
     return NativeSuiteReport("tx", true, steps, digest)
   }
 
-  fun runAnimTimeline(rng: SimRng, steps: Int, hunt: Boolean, probe: String): NativeSuiteReport {
-    val timeline = AnimTimeline()
-    val finishedIds = ArrayList<Int>()
-    val restoredLog = ArrayList<Pair<Int, Int>>()
-    var sampleCount = 0
-
-    val sink = object : AnimTimeline.Sink {
-      override fun applySample(tag: Int, sample: AnimSample) {
-        sampleCount++
-        checkInv(sample.opacity.isFinite(), "AnimSample emitted non-finite opacity on tag=$tag")
-        checkInv(sample.txDp.isFinite() && sample.tyDp.isFinite() && sample.sx.isFinite() && sample.sy.isFinite() && sample.rotDeg.isFinite(), "AnimSample emitted NaN/Inf transform on tag=$tag")
-      }
-      override fun restoreTracks(tag: Int, restoreMask: Int) {
-        restoredLog.add(tag to restoreMask)
-      }
-      override fun finished(id: Int, completed: Boolean) {
-        finishedIds.add(id)
-      }
-    }
-
-    var nowMs = 100L
-    var nextAnimId = 1
-    val liveIds = ArrayList<Int>()
-
-    for (step in 1..steps) {
-      when (rng.int(0, 5)) {
-        0, 1 -> {
-          val id = nextAnimId++
-          val tag = rng.int(1, 6)
-          val dur = rng.int(16, 200).toFloat()
-          val spec = AnimTrackSpec(
-            id = id,
-            tag = tag,
-            delayMs = rng.int(0, 32).toFloat(),
-            durationMs = dur,
-            easing = rng.int(0, 3),
-            fill = rng.int(0, 3),
-            frames = 2,
-            trackMask = AnimRules.TRACK_OPACITY,
-            opacities = floatArrayOf(0f, 1f),
-          )
-          if (timeline.start(spec, nowMs, sink)) liveIds.add(id)
-        }
-        2 -> {
-          if (liveIds.isNotEmpty()) {
-            val idx = rng.int(0, liveIds.size - 1)
-            val id = liveIds.removeAt(idx)
-            timeline.cancel(id, nowMs, sink)
-          }
-        }
-        3 -> {
-          nowMs += rng.int(8, 120).toLong()
-          timeline.tick(nowMs, sink)
-        }
-        4 -> {
-          val tag = rng.int(1, 6)
-          timeline.armFlip(tag, 120f, AnimRules.EASE_CUBIC_OUT)
-          timeline.onLayoutChanged(tag, 0, 0, 100, 50, 20, 40, 120, 60, 2f, nowMs, sink)
-        }
-        5 -> {}
-      }
-    }
-
-    nowMs += 500L
-    timeline.tick(nowMs, sink)
-
-    if (wantProbe(hunt, probe, "BUG-KT-02")) {
-      val burstIds = ArrayList<Int>()
-      for (k in 0 until 10) {
-        val id = nextAnimId++
-        burstIds.add(id)
-        val ok = timeline.start(
-          AnimTrackSpec(
-            id = id,
-            tag = 99,
-            delayMs = 0f,
-            durationMs = 50f,
-            easing = AnimRules.EASE_LINEAR,
-            fill = AnimRules.FILL_NONE,
-            frames = 2,
-            trackMask = AnimRules.TRACK_OPACITY,
-            opacities = floatArrayOf(0f, 1f),
-          ),
-          nowMs,
-          sink,
-        )
-        checkInv(ok, "Failed to start burst animation #$k")
-      }
-      nowMs += 60L
-      timeline.tick(nowMs, sink)
-      val missed = burstIds.filter { it !in finishedIds }
-      checkInv(
-        missed.isEmpty(),
-        "[BUG-KT-02] AnimTimeline.stepTag dropped finished() callbacks for ${missed.size}/10 simultaneous completions on tag=99 (fixed IntArray(8) cap)",
-      )
-    }
-
-    if (wantProbe(hunt, probe, "BUG-KT-03")) {
-      val beforeRestores = restoredLog.size
-      val ok1 = timeline.start(
-        AnimTrackSpec(
-          id = 50_000,
-          tag = 77,
-          delayMs = 0f,
-          durationMs = 100f,
-          easing = AnimRules.EASE_LINEAR,
-          fill = AnimRules.FILL_NONE,
-          frames = 2,
-          trackMask = AnimRules.TRACK_OPACITY or AnimRules.TRACK_TRANSFORM,
-          opacities = floatArrayOf(0f, 1f),
-          transforms = floatArrayOf(0f, 0f, 1f, 1f, 0f, 20f, 0f, 1f, 1f, 0f),
-        ),
-        nowMs,
-        sink,
-      )
-      checkInv(ok1, "Failed to start anim 50000")
-      timeline.start(
-        AnimTrackSpec(
-          id = 50_000,
-          tag = 77,
-          delayMs = 0f,
-          durationMs = 100f,
-          easing = AnimRules.EASE_LINEAR,
-          fill = AnimRules.FILL_NONE,
-          frames = 2,
-          trackMask = AnimRules.TRACK_OPACITY,
-          opacities = floatArrayOf(0.5f, 1f),
-        ),
-        nowMs,
-        sink,
-      )
-      val restoredTransform = restoredLog.subList(beforeRestores, restoredLog.size)
-        .any { it.first == 77 && (it.second and AnimRules.TRACK_TRANSFORM) != 0 }
-      checkInv(
-        restoredTransform,
-        "[BUG-KT-03] AnimTimeline.start() replacing id=50000 with narrower trackMask leaked TRACK_TRANSFORM without restoreTracks()",
-      )
-    }
-
-    val digest = Digest().mix(sampleCount).mix(finishedIds.size).mix(restoredLog.size).hex()
-    return NativeSuiteReport("anim", true, steps, digest)
-  }
-
-  fun runViewportHold(rng: SimRng, steps: Int, hunt: Boolean, probe: String): NativeSuiteReport {
-    val state = ViewportHoldState()
-    var nowMs = 100L
-    var gen = 0
-    var pos = 0
-    var clampCount = 0
-
-    for (step in 1..steps) {
-      when (rng.int(0, 4)) {
-        0 -> {
-          gen++
-          val minPx = if (rng.bool(25)) ViewportHoldState.UNBOUNDED_MIN else rng.int(0, 500)
-          val maxPx = if (rng.bool(25)) ViewportHoldState.UNBOUNDED_MAX else rng.int(500, 1500)
-          ViewportHoldRules.updateRange(state, minPx, maxPx, gen)
-        }
-        1 -> {
-          // Stale generation MUST be rejected and never alter bounds.
-          if (gen > 1) {
-            val prevMin = state.minOffsetPx
-            val prevMax = state.maxOffsetPx
-            val accepted = ViewportHoldRules.updateRange(state, 0, 10, gen - 1)
-            checkInv(!accepted, "Stale generation accepted by ViewportHoldRules")
-            checkInv(state.minOffsetPx == prevMin && state.maxOffsetPx == prevMax, "Stale generation mutated bounds")
-          }
-        }
-        2, 3 -> {
-          nowMs += 16L
-          val delta = rng.int(-400, 400)
-          val desired = maxOf(0, pos + delta)
-          val res = ViewportHoldRules.evaluateStep(state, desired, nowMs, pos)
-          // Invariant: NEVER yank scroll opposite to fling direction!
-          if (desired > pos) checkInv(res.offsetPx >= pos, "ViewportHoldRules yanked backwards on downward fling")
-          if (desired < pos) checkInv(res.offsetPx <= pos, "ViewportHoldRules yanked backwards on upward fling")
-          if (res.clamped) clampCount++
-          pos = res.offsetPx
-        }
-        4 -> ViewportHoldRules.clear(state)
-      }
-    }
-
-    if (wantProbe(hunt, probe, "BUG-KT-04")) {
-      val s0 = ViewportHoldState()
-      ViewportHoldRules.updateRange(s0, ViewportHoldState.UNBOUNDED_MIN, 500, 1, 48L)
-      val r0 = ViewportHoldRules.evaluateStep(s0, 700, 0L, 450)
-      checkInv(r0.clamped, "Expected clamp at t=0L")
-      val r48 = ViewportHoldRules.evaluateStep(s0, 700, 48L, r0.offsetPx)
-      checkInv(
-        r48.timedOut,
-        "[BUG-KT-04] ViewportHoldRules failed to time out at t=48ms after initial clamp at nowMs=0L (holdStartedAtMs==0L sentinel collision)",
-      )
-    }
-
-    val digest = Digest().mix(pos).mix(clampCount).mix(state.generation).hex()
-    return NativeSuiteReport("viewport", true, steps, digest)
-  }
-
   fun runWireDecoders(rng: SimRng, steps: Int, hunt: Boolean, probe: String): NativeSuiteReport {
     var decodedOk = 0
-    val noopTarget = object : AnimatedWire.Target {
-      override fun opacity(value: Float) {}
-      override fun background(color: Int) {}
-      override fun radius(topLeft: Float, topRight: Float, bottomRight: Float, bottomLeft: Float) {}
-      override fun borderColor(color: Int) {}
-      override fun transform(tx: Float, ty: Float, sx: Float, sy: Float, rotation: Float) {}
-      override fun stacking(zIndex: Float, elevation: Float) {}
-      override fun textColor(color: Int) {}
-    }
 
     for (step in 1..steps) {
-      // 1. AnimatedWire.decodeRecords MUST fail closed (return -1, never throw) on random/truncated buffers.
-      val len = rng.int(0, 12)
-      val arr = IntArray(len) { rng.int(-3, 20) }
-      val nextIdx = AnimatedWire.decodeRecords(arr, 0, rng.int(0, 4), noopTarget)
-      if (nextIdx >= 0) decodedOk++
-
-      // 2. StartupChromeRules.format -> parse roundtrip.
+      // StartupChromeRules.format -> parse roundtrip.
       val spec = StartupChromeRules.Spec(
         bgColor = 0xFFFFFFFF.toInt(),
         headerBg = 0xFF111827.toInt(),
@@ -353,7 +139,13 @@ object EngineVopr {
       val encoded = StartupChromeRules.format(spec)
       val parsed = StartupChromeRules.parse(encoded)
       checkInv(parsed != null && parsed.headerTitle == "Inbox-$step", "StartupChromeRules roundtrip failed")
+      if (parsed != null) decodedOk++
 
+      // Fuzz A11yRecords & StyleRecords fail-closed decode on arbitrary payloads.
+      val len = rng.int(0, 8)
+      val arr = IntArray(len) { rng.int(-3, 20) }
+      A11yRecords().decode(A11yRecords.ACTIONS, arr, 0, emptyArray())
+      StyleRecords().decode(StyleRecords.BOX_SHADOW, arr, 0)
     }
 
     if (wantProbe(hunt, probe, "BUG-KT-14")) {

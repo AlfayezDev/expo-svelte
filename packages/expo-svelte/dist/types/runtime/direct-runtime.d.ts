@@ -1,21 +1,14 @@
 /**
  * Live runtime controller for the Direct Svelte Engine.
  *
- * Bridges `SvelteEngineModule` / `SvelteDirectModule` (`directWake`, `holdMounts`, `dispatchCommand`, `engineAnimate`)
+ * Bridges `SvelteEngineModule` / `SvelteDirectModule` (`directWake`, `holdMounts`, `dispatchCommand`)
  * and `globalThis.__svelteDirectEngine` (Hermes JSI) into `DirectHost`, `createResponder`,
  * `Pressability`, `ResizeObserver`, `colorScheme`, and optional pluggable `ForeignSlotAdapter`.
  */
 import { DirectHost, type DirectResolvedAsset, type DirectSurfaceConfig, type ForeignSlotAdapter, type GlobalDirectEngineJsi } from "../direct/index.js";
 import { type Component } from "./deps-svelte.js";
-import { type EngineAnimatorHost } from "./engine-animator.js";
-export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>, "addListener"> {
+export interface DirectEngineModuleLike {
     addListener?(eventName: "directWake", listener: () => void): {
-        remove(): void;
-    };
-    addListener?(eventName: "animFinish", listener: (payload: {
-        id: number;
-        finished: boolean;
-    }) => void): {
         remove(): void;
     };
     addListener?(eventName: string, listener: (event: Record<string, unknown>) => void): {
@@ -25,7 +18,6 @@ export interface DirectEngineModuleLike extends Omit<Partial<EngineAnimatorHost>
     releaseMounts?(): void;
     dispatchCommand?(tag: number, name: string, args: unknown[]): void;
     setNativeProps?(tag: number, props: Record<string, unknown>): void;
-    engineArmFlip?(tag: number, durationMs: number, easing: number): boolean;
     /** Android: the mode the native header, tab bar, toolbar and system bars draw in. */
     setColorScheme?(dark: boolean): boolean;
 }
@@ -44,6 +36,7 @@ export interface DirectRuntimeStats {
     readonly surfaces: number;
     readonly activeSlots: number;
     readonly pendingReclaimSlots: number;
+    readonly liveRuntimeSlots: number;
     readonly atoms: number;
     readonly foreignSlots: number;
     readonly waiting: number;
@@ -60,7 +53,3 @@ export interface DirectRuntimeController {
 }
 /** Creates a self-contained Direct Engine runtime controller (live Hermes or deterministic unit test). */
 export declare function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntimeController;
-/**
- * Checks whether native `SvelteEngineModule` / `SvelteDirectModule` installed `globalThis.__svelteDirectEngine`.
- */
-export declare function maybeInstallDirectRuntime(engineModule: DirectEngineModuleLike | null, options?: Omit<DirectRuntimeOptions, "jsi" | "engineModule">): DirectRuntimeController | null;

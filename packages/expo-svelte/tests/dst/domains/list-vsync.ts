@@ -1,20 +1,10 @@
 /**
- * Layer 1 Domain 3 — Real `List.svelte` + `src/list-window.ts` + `src/vsync-batch.ts` DST.
- *
- * ZERO hand-written production mirrors:
- * - Mounts REAL `src/components/List.svelte` on REAL `src/renderer.ts` (`NativeNode`) via
- *   `tests/support/bundle.ts` (`load`) with deterministic `SimClock` rAF.
- * - Drives REAL `src/list-window.ts` (`assignRecycleSlots`, `computeOverscanSplit`, `computeViewportHoldBounds`)
- *   and REAL `src/vsync-batch.ts` (`createVsyncBatch`).
+ * Layer 1 Domain 3: `List.svelte` (`<native-list>`), `src/list-recycle.ts`, and `src/vsync-batch.ts` DST.
+ * Mounts `List.svelte` on `NativeNode` via `tests/support/bundle.ts` with deterministic `SimClock` rAF.
  */
 
 import { resolve } from "node:path";
-import {
-  assignRecycleSlots,
-  computeOverscanSplit,
-  computeViewportHoldBounds,
-  type RecycleSlot,
-} from "../../../src/list-window.ts";
+import { assignRecycleSlots, type RecycleSlot } from "../../../src/list-recycle.ts";
 import type { NativeNode } from "../../../src/renderer.ts";
 import { createVsyncBatch } from "../../../src/vsync-batch.ts";
 import { bundle, evaluate, src } from "../../support/bundle.ts";
@@ -45,7 +35,7 @@ function getListBundleCode(): Promise<string> {
       export const start = (props) => mount(Fixture, { target: root, renderer, props });
       export { tick };`,
     converters: false,
-    cacheKey: "dst-real-list-v1",
+    cacheKey: "dst-native-list",
   }).then((b) => b.code);
   return cachedListBundle;
 }
@@ -61,12 +51,11 @@ type ListVsyncOp =
 
 export const listVsyncDomain: DstDomain<ListVsyncOp> = {
   name: "list-vsync",
-  description: "REAL src/components/List.svelte + src/list-window.ts + src/vsync-batch.ts under virtual rAF and adversarial re-entrancy",
+  description: "REAL src/components/List.svelte (<native-list>) + src/list-recycle.ts + src/vsync-batch.ts under virtual rAF and adversarial re-entrancy",
   requiredCoverage: [
     "list-window-scroll",
     "list-end-reached",
     "recycle-slot-coverage",
-    "hold-bounds-computed",
     "vsync-coalesced",
   ],
   knownBugs: [
@@ -84,24 +73,52 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
     const mod = await evaluate<ListBundleExports>(code);
 
     let endReachedCount = 0;
+    const ITEM_COUNT = 120;
+    const ROW_H = 40;
+    const VIEWPORT_H = 400;
     const makeRows = (prefix: string, count: number) =>
       Array.from({ length: count }, (_, i) => ({ id: `${prefix}-${i}`, label: `Row ${i}` }));
 
     const app = mod.start({
-      items: makeRows("init", 120),
+      items: makeRows("init", ITEM_COUNT),
       onEnd: () => {
         endReachedCount++;
       },
     });
     await mod.tick();
 
-    const getScrollProps = () => {
-      const scroll = collectNodes(mod.root).find((n) => n.name === "native-scroll");
-      assertInvariant(scroll !== undefined, "List did not mount native-scroll");
-      return scroll.getSnapshot().props.nativeProps as Record<string, (e: unknown) => void>;
+    const getListProps = () => {
+      const list = collectNodes(mod.root).find((n) => n.name === "native-list");
+      assertInvariant(list !== undefined, "List did not mount native-list");
+      return list.getSnapshot().props.nativeProps as Record<string, (e: unknown) => void>;
     };
 
-    getScrollProps().onLayout?.({ nativeEvent: { layout: { height: 400, width: 320, x: 0, y: 0 } } });
+    const emitListRangeForOffset = (y: number, totalCount = ITEM_COUNT) => {
+      const contentExtent = totalCount * ROW_H;
+      const clampedY = Math.max(0, Math.min(Math.max(0, contentExtent - VIEWPORT_H), y));
+      const firstVisible = Math.max(0, Math.min(totalCount - 1, Math.floor(clampedY / ROW_H)));
+      const lastVisible = Math.max(firstVisible, Math.min(totalCount - 1, Math.ceil((clampedY + VIEWPORT_H) / ROW_H) - 1));
+      const reqStart = Math.max(0, firstVisible - 4);
+      const reqEnd = Math.min(totalCount - 1, lastVisible + 4);
+      const isAtEnd = clampedY + VIEWPORT_H >= contentExtent - 1;
+      getListProps().onListRange?.({
+        nativeEvent: {
+          reqStart,
+          reqEnd,
+          firstVisible,
+          lastVisible,
+          isAtEnd,
+          totalCount,
+          scrollOffset: clampedY,
+          contentExtent,
+          viewport: VIEWPORT_H,
+          velocity: 0,
+        },
+      });
+    };
+
+    getListProps().onLayout?.({ nativeEvent: { layout: { height: VIEWPORT_H, width: 320, x: 0, y: 0 } } });
+    emitListRangeForOffset(0);
     await mod.tick();
     await clock.advanceByAsync(32);
 
@@ -140,7 +157,7 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
       async apply(op): Promise<void> {
         switch (op.kind) {
           case "scroll-list": {
-            getScrollProps().onScroll?.({ nativeEvent: { contentOffset: { x: 0, y: op.y } } });
+            emitListRangeForOffset(op.y);
             await clock.advanceByAsync(32);
             await mod.tick();
             const mountedIds = collectNodes(mod.root)
@@ -158,7 +175,7 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
 
           case "refresh-same-length-list": {
             // Scroll to bottom -> triggers onEndReached once.
-            getScrollProps().onScroll?.({ nativeEvent: { contentOffset: { x: 0, y: 4400 } } });
+            emitListRangeForOffset(4400);
             await clock.advanceByAsync(32);
             await mod.tick();
             const afterFirstBottom = endReachedCount;
@@ -167,12 +184,12 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
             if (!hunt) break;
 
             // Replace list with a brand-new dataset of the EXACT SAME LENGTH (120 items) and scroll to bottom again!
-            app.setItems(makeRows(`gen${op.gen}`, 120));
+            app.setItems(makeRows(`gen${op.gen}`, ITEM_COUNT));
             await mod.tick();
-            getScrollProps().onScroll?.({ nativeEvent: { contentOffset: { x: 0, y: 0 } } });
+            emitListRangeForOffset(0);
             await clock.advanceByAsync(32);
             await mod.tick();
-            getScrollProps().onScroll?.({ nativeEvent: { contentOffset: { x: 0, y: 4400 } } });
+            emitListRangeForOffset(4400);
             await clock.advanceByAsync(32);
             await mod.tick();
             assertInvariant(
@@ -185,9 +202,6 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
 
           case "heterogeneous-recycle-scroll": {
             const typeCount = hunt ? op.types : 2;
-            const split = computeOverscanSplit(4, 1, 2.5);
-            assertInvariant(split.before + split.after <= 8, "Overscan split exceeded 2*overscan");
-
             let slots: RecycleSlot[] = [];
             for (let first = 0; first <= op.count - 10; first += 6) {
               const last = first + 9;
@@ -204,21 +218,7 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
               }
             }
             recycleSlots = slots;
-            const bounds = computeViewportHoldBounds({
-              enabled: true,
-              waiting: false,
-              count: op.count,
-              viewport: 400,
-              reach: 4,
-              headerSize: 0,
-              first: 20,
-              last: 35,
-              firstOffset: 800,
-              lastEndOffset: 1440,
-            });
-            assertEq(bounds.active, true, "computeViewportHoldBounds should be active mid-list");
             ledger.hit("recycle-slot-coverage");
-            ledger.hit("hold-bounds-computed");
 
             if (hunt && typeCount >= 6) {
               // HUNT BUG-TS-12: scrolling across many distinct types grows pool unboundedly instead of capping / reclaiming idle slots!
@@ -257,8 +257,6 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
 
           case "vsync-reentrant-dispose": {
             if (!hunt) break;
-            // HUNT BUG-TS-11: overflow:"flush-now" calls `apply()` synchronously when queue hits maxQueue;
-            // if `apply()` calls `batcher.dispose()`, `vsync-batch.ts:124` crashes with TypeError on null `keyedIndex`!
             const batcher = createVsyncBatch<{ key: number; val: number }>(
               () => {
                 batcher.dispose();

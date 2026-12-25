@@ -5,12 +5,8 @@ import "./expo-runtime.ts"; // Expo's WinterCG runtime: the standard `URL` the r
 import "./intl.ts"; // lazy: `mark("intl")` fires on the first Intl.PluralRules/RelativeTimeFormat/ListFormat/Locale access
 import { defineLazyGlobal } from "./lazy-global.ts";
 import { installDirectionBridge } from "./direction.ts";
-import { loadIndexedDB, PolyfillIDBKeyRange } from "./indexed-db.ts";
-import { loadLocalStorage } from "./local-storage.ts";
 import { installNavigator } from "./navigator.ts";
 import { ResizeObserver as NativeResizeObserver } from "./resize-observer.ts";
-import { loadCrypto } from "./web-crypto.ts";
-import { createStorage, memoryBackend } from "./web-storage.ts";
 import { installWindowEvents } from "./window-events.ts";
 
 if (!("toSorted" in Array.prototype)) Object.defineProperty(Array.prototype, "toSorted", {
@@ -78,12 +74,20 @@ for (const name of ["fetch", "Headers", "Request", "Response", "Blob", "File", "
   }
 }
 
-// `crypto` (react-native-quick-crypto), `localStorage` (MMKV) and `sessionStorage` (memory), each made when it is first read: the boot loads neither library, starts neither Nitro module
-// and creates no file (on Android their native libraries load after the start too, `DeferredLibraries.kt`). A platform or a library that has defined one of the names already keeps it.
-defineLazyGlobal(globalThis, "crypto", loadCrypto);
-defineLazyGlobal(globalThis, "localStorage", loadLocalStorage);
-defineLazyGlobal(globalThis, "sessionStorage", () => createStorage(memoryBackend()));
-defineLazyGlobal(globalThis, "indexedDB", loadIndexedDB);
+// `crypto` (react-native-quick-crypto), `localStorage` (MMKV), `sessionStorage` (memory), and `indexedDB`/`IDBKeyRange`
+// are each required and constructed on first read: boot evaluates none of their modules, starts no Nitro module, and
+// creates no file (on Android their native libraries load after the start too, `DeferredLibraries.kt`). A platform or a
+// library that has defined one of the names already keeps it.
+/* eslint-disable @typescript-eslint/no-require-imports -- lazy module load on first global access */
+defineLazyGlobal(globalThis, "crypto", () => (require("./web-crypto.ts") as typeof import("./web-crypto.ts")).loadCrypto());
+defineLazyGlobal(globalThis, "localStorage", () => (require("./local-storage.ts") as typeof import("./local-storage.ts")).loadLocalStorage());
+defineLazyGlobal(globalThis, "sessionStorage", () => {
+  const ws = require("./web-storage.ts") as typeof import("./web-storage.ts");
+  return ws.createStorage(ws.memoryBackend());
+});
+defineLazyGlobal(globalThis, "indexedDB", () => (require("./indexed-db.ts") as typeof import("./indexed-db.ts")).loadIndexedDB());
+defineLazyGlobal(globalThis, "IDBKeyRange", () => (require("./indexed-db.ts") as typeof import("./indexed-db.ts")).PolyfillIDBKeyRange);
+/* eslint-enable @typescript-eslint/no-require-imports */
 // Override even if React Native canary defines `ResizeObserver`, because RN's implementation checks
 // `target instanceof ReactNativeElement` and throws on Expo Svelte `HostHandle` refs.
 {
@@ -96,9 +100,6 @@ defineLazyGlobal(globalThis, "indexedDB", loadIndexedDB);
       enumerable: previous?.enumerable ?? false,
     });
   }
-}
-if (typeof (globalThis as { IDBKeyRange?: unknown }).IDBKeyRange === "undefined") {
-  Object.defineProperty(globalThis, "IDBKeyRange", { value: PolyfillIDBKeyRange, writable: true, configurable: true, enumerable: false });
 }
 // `navigator.clipboard` (and `ClipboardItem`), `share`, `canShare`, `vibrate`, `language`, `languages`, `geolocation` and `permissions` (`navigator.ts`): each loads what it is
 // made of on first use.

@@ -18,6 +18,9 @@ The main entry: components, navigation, the app's state, animation, gestures and
 | `Image` | A picture from a file or a URL. [Image](image) |
 | `ScrollView` | Content that scrolls. [ScrollView](scroll-view) |
 | `List` | A long list that mounts only the rows near the screen. [List](list) |
+| `SwipeRow` | A swipeable row with native action trays or pull-to-trigger actions. [Gestures](gestures#swipeable-rows) |
+| `RasterIcon` | A monochrome icon rasterised at build time with `currentColor` tint inheritance. |
+| `Portal`, `PortalHost`, `hasActiveModalPortal` | Renders overlays above the current screen. |
 | `Modal` | Content over the whole screen. [Modal](modal) |
 | `SafeAreaView` | A view padded by the safe area. [SafeAreaView](safe-area-view) |
 | `KeyboardAvoidingView` | A view that moves out of the keyboard's way. [KeyboardAvoidingView](keyboard-avoiding-view) |
@@ -42,37 +45,43 @@ The main entry: components, navigation, the app's state, animation, gestures and
 | `NativeResizeObserver` | Native `ResizeObserver` bound to `HostHandle` layout events (also installed as global `ResizeObserver`). [Web APIs](web-apis#resizeobserver) |
 | `saveStartupChrome(manifest \| null)` | Persists or clears the declarative frame-0 native shell painted while Hermes boots on the next cold start. [Hooks](hooks#frame-0-startup-chrome) |
 | `bootSummary()` | How long each phase of the app's start took, as one line of text, for profiling. |
+| `createCanvasCommands()`, `CanvasCommandBuilder`, `CANVAS_OP_*` | Path, gradient, shape, and `scrubSeries` draw commands for `<native-canvas>`. [Animation](animation#scroll-motion-and-chart-scrubbing) |
+| `packPluginProps(pluginType, props?)` | Packs typed `ints`, `floats`, and `strings` for custom `<native-plugin>` views in `DirectViewRegistry`. |
+| `inspectEngineTelemetry()`, `resetEngineTelemetry()`, `enablePerfTripwires()`, `evaluatePerfTripwires()`, `checkActivePerfTripwires()` | Commit and motion counters from the native engine, plus dev performance tripwires. [Animation](animation#telemetry-and-perf-tripwires) |
 
 The types of the options are exported too: `ScreenOptions`, `HeaderOptions`, `SheetOptions`, `ToolbarOptions`, `ToolbarItem`, `TabItem`, `StatusBarOptions`, `NavigationBarOptions`, `SearchOptions`, `Presentation`, `Detent`, `BarStyle`, `ScreenAnimation`, `NavigateOptions`, `NativeLocation`, `NativeRouter`, `HostHandle`, `TextLayoutMetrics`, `TextLayoutLine`, `StartupChromeManifest`, `StartupChromePlaceholder`, `ResizeObserverEntryLike`, `ResizeObserverSizeLike`, `LayoutDirection`, `DirectionChangeEvent`, `DirectionSubscription`, and `MobileHooks`, the exports of [`src/hooks.mobile.ts`](hooks).
 
 ### Animation
 
-Animations on the UI thread, with Reanimated. [Animation](animation) Reanimated loads the first time one of these is used, not when the app starts.
+Animations on the UI thread through the native `MotionGraph` engine (no Reanimated dependency). [Animation](animation)
 
 | Export | Description |
 | --- | --- |
-| `AnimatedView` | A `View` with `animatedStyle`, `animatedProps` and layout animations. |
-| `createSharedValue(initial)` | A value both threads can read, cancelled when the component is destroyed. |
-| `createKeyboardMotion()` | The keyboard's `height`, `progress` and `state` as shared values, moved with every frame of its animation. [Animation](animation#keyboard-motion) |
-| `withTiming`, `withSpring`, `withRepeat`, `withSequence`, `withDelay` | Animate a shared value. |
-| `cancelAnimation(value)` | Stops a shared value's animation. |
-| `Easing`, `ReduceMotion` | Timing curves; the reduce motion setting of an animation. |
-| `runOnUISync`, `runOnUIAsync` | Run a worklet on the UI thread. |
-| `runOnJS`, `scheduleOnRN` | From a worklet, call a function on the JavaScript thread. |
-| `SharedValue` | The type of a shared value. |
+| `createMotionValue(initial)` | A UI-thread number with `.set()`, `.timing()`, `.spring()`, `.decay()`, `.sequence()`, `.cancel()`, and `.dispose()`. |
+| `motionBind(target, bindings)` | Maps motion nodes onto view transforms, paint props, colours, or `<native-canvas>` scrubbing (`canvasScrubX`, `canvasProgress`). |
+| `motionBindText(target, source, options?)` | Formats numbers (currency, percentages, grouping, Eastern Arabic-Indic digits) into a native `Text` view on the UI thread. |
+| `createLazyMotionPress(target, options?)` | Press-scale feedback that allocates no native nodes while idle. |
+| `motionInterp`, `motionAffine`, `motionClamp`, `motionAdd`, `motionSub`, `motionMul`, `motionDiv`, `motionMin`, `motionMax`, `motionAbs`, `motionStep` | Derived graph nodes evaluated on the UI thread. |
+| `motionBindScroll(scrollTarget, value, options?)` | Writes a scroll view or list offset into a `MotionValue` on the UI thread. |
+| `bindScrollDrive`, `scrollInterpolate`, `scrollColor`, `scrollSticky`, `scrollHide`, `scrollThreshold` | Scroll-driven property, sticky, hide-on-scroll, and threshold helpers. |
+| `motionBindKeyboard({ height?, progress? })` | Writes keyboard height and open progress (`0..1`) into `MotionValue`s as the keyboard moves. |
+| `motionSetTagVisibility(target, visibility)`, `VisibilityState` | Marks a view `Visible`, `Offscreen`, `Occluded`, or `Background` so covered animations pause. |
+| `armNativeFlip(target, durationMs, easing?)` | Arms a single-commit native FLIP transition. |
+| `uiState`, `uiDrive`, `attachUiDrive`, `interpolate`, `interpolateColor`, `scrollX`, `scrollY`, `keyboardHeight` | Reactive UI-drive helpers backed by `MotionGraph`. |
+| `flushMotion()`, `measureNodeRect(ref, includeTransform?)`, `resolveMotionTag(ref)` | Synchronous motion flush, native bounds readback, and tag lookup. |
 
 ### Gestures
 
-Native gesture recognisers, with react-native-gesture-handler. [Gestures](gestures) The builders load the first time `Gesture` is read.
+Native UI-thread recognisers backed by `GestureArenaCore` (no `react-native-gesture-handler` dependency). [Gestures](gestures)
 
 | Export | Description |
 | --- | --- |
-| `Gesture` | The builders: `Tap`, `LongPress`, `Pan`, `Fling`, `Pinch`, `Rotation`, `Native`, `Manual`, and `Simultaneous`, `Race`, `Exclusive`. |
-| `GestureDetector` | A `View` that carries a gesture. |
-| `gesture` | The action form: `use:gesture={g}`. |
-| `GestureStateManager` | Activates or fails a gesture by hand, from its touch callbacks. |
-| `State`, `Directions`, `PointerType`, `TouchEventType` | The library's constants. |
-| `runOnJS`, `scheduleOnRN` | The same as in the animation exports above. |
+| `attachPanGesture(target, config)` | Drag recogniser with directional offsets, edge zones, scroll arbitration, `arm` hysteresis, and `driveX`/`driveY` binding. |
+| `attachPinchGesture(target, config)` | Two-finger pinch driving `scaleValue`, `focalXValue`, and `focalYValue` on the UI thread. |
+| `attachTapGesture(target, config)` | Single or multi-tap recogniser. |
+| `attachLongPressGesture(target, config)` | Long-press recogniser with duration and distance thresholds. |
+| `flushGestures()` | Flushes queued gesture commands synchronously. |
+| `GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL` | Lifecycle phase constants on `NativeGestureEvent.phase`. |
 
 ### SVG
 
