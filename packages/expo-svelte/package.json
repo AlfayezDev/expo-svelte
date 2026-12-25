@@ -1,6 +1,7 @@
 {
   "name": "expo-svelte",
   "version": "0.4.0-rc.25",
+  "description": "Write Android and iOS apps as Svelte 5 components, built with Expo",
   "type": "module",
   "license": "MIT",
   "homepage": "https://expo-svelte.alfayez.dev",
@@ -10,7 +11,7 @@
     "directory": "packages/expo-svelte"
   },
   "bugs": {
-    "url": "https://github.com/AlfayezDev/svelte-native/issues"
+    "url": "https://github.com/AlfayezDev/expo-svelte/issues"
   },
   "publishConfig": {
     "access": "public",

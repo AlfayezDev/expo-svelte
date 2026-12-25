@@ -4,7 +4,7 @@
 #   scripts/consumer-check.sh [tarball|git|starter|all]      (default: all)
 #
 # It copies the template app (examples/minimal) to a scratch directory outside the repository and outside any pnpm workspace, so nothing
-# resolves through this repository, then does what the package README ("Install in an app", "Apply the patches") tells an app to do:
+# resolves through this repository, then does what the package's MANUAL.md ("Install in an app") tells an app to do:
 #
 #   tarball   the library is `pnpm pack`ed and installed as a tarball (`pnpm add <tgz>`): exactly what `files` in package.json ships
 #   git       the library is installed as a pnpm git dependency of this repository's own commit:

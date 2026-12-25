@@ -1,4 +1,5 @@
 import {
+  packageRoot,
   sourceDirectory,
   sourceFile
 } from "./chunk-VV3FTVYI.js";
@@ -58,7 +59,7 @@ function splitCompoundExt(filePath) {
 
 // src/remote/kit.ts
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 var require2 = createRequire(import.meta.url);
 var kitRootCache;
 function findKitRoot() {
@@ -72,7 +73,8 @@ function findKitRoot() {
   return kitRootCache;
 }
 function kitMissingMessage(what) {
-  return `${what} needs \`@sveltejs/kit\`, which is not installed (an optional peer dependency of expo-svelte: only remote functions and the web target use it). Install the version the package was written against: \`pnpm add @sveltejs/kit@3.4.0\`, and copy its patch (README, "Apply the patches").`;
+  const { peerDependencies } = require2(join(packageRoot, "package.json"));
+  return `${what} needs \`@sveltejs/kit\`, which is not installed (an optional peer dependency of expo-svelte: only remote functions and the web target use it). Install the version it was written against: \`pnpm add @sveltejs/kit@${peerDependencies["@sveltejs/kit"]}\`.`;
 }
 function kitRoot(what = "The remote function runtime (`expo-svelte/remote`)") {
   const found = findKitRoot();

@@ -7,7 +7,7 @@ import { fakeHost } from "../support/fake-host.ts";
 /**
  * `Text` keeps the whitespace it is given, as React Native's `Text` does: a sentence split across source lines reaches the native text with its line break and the next line's
  * indent, where a browser would show one space. (Svelte's compiler trims what sits at the edges of an element's content and turns a whitespace-only gap between two nodes into one
- * space; it leaves the rest of a text as written, and in a browser it is CSS that collapses it.) This pins that behaviour, documented in REFERENCE.md ("Text") and the README ("Coming from
+ * space; it leaves the rest of a text as written, and in a browser it is CSS that collapses it.) This pins that behaviour, documented in REFERENCE.md ("Text") and MANUAL.md ("Coming from
  * Svelte on the web"), so a change to it is a decision: the pattern for a long sentence is `{"one long string"}` or one source line.
  */
 const host = fakeHost();

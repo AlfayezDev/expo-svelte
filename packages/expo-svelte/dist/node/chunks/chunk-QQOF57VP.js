@@ -17,7 +17,7 @@ import {
   realOr,
   rewriteResolvedFile,
   splitCompoundExt
-} from "./chunk-BGC4QL33.js";
+} from "./chunk-I7LLSOUV.js";
 import {
   assertCustomRenderer,
   requiredSvelte
@@ -28,7 +28,7 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-NWYCWHVU.js";
+} from "./chunk-E3BEE43C.js";
 import {
   buildTree
 } from "./chunk-RAGXMI4K.js";

@@ -13,6 +13,7 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 - **A component's `<style>` sees the app's `@theme`.** `var(--color-brand)` was reported as not defined, and the declaration was left out.
 - **A syntax error in a page names the page.** The app and the terminal show its file, line and code. Before, errors that the route table or the lowering of HTML found first had only the compiler's message.
+- **The error for a missing `@sveltejs/kit` names the right version.** It told you to install 3.4.0 with a patch that no longer exists.
 - **A second save right after the first reaches the app.** A formatter that writes within 50 ms of the editor left the version before it on the screen.
 - **Horizontal `ScrollView` in right-to-left layouts (Android).** The content sat to the left of what scrolling can reach: a screen first shown in Arabic drew its carousels empty, and one switched to Arabic could not scroll them. They now start at the right edge, keep their place when the content or the direction changes, snap from the start edge, and report the right rectangles from `getBoundingClientRect`. iOS and horizontal `List` are unchanged.
 - **`setDirection` survives a configuration change (Android).** The engine took the direction from the configuration, which only has the language's: an app in Arabic on a phone in English turned left to right when the system changed its dark mode, display size or font size. Layout, the native header, the tab bar and the stack's transitions now follow `setDirection`.
