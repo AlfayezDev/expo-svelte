@@ -208,6 +208,7 @@ public final class DirectModalView: UIView, DirectNodeView {
   private var syncScheduled = false
   private var presentRetryCount = 0
   private var lastReportedSize: CGSize = .zero
+  private var holdingRootOcclusion = false
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .modal)
@@ -221,6 +222,19 @@ public final class DirectModalView: UIView, DirectNodeView {
 
   required init?(coder: NSCoder) {
     fatalError("DirectModalView does not support NSCoder")
+  }
+
+  deinit {
+    if holdingRootOcclusion {
+      holdingRootOcclusion = false
+      DirectMountingManager.shared.setRootOccludedByModal(false)
+    }
+  }
+
+  private func updateRootOcclusion(_ shouldOcclude: Bool) {
+    if holdingRootOcclusion == shouldOcclude { return }
+    holdingRootOcclusion = shouldOcclude
+    DirectMountingManager.shared.setRootOccludedByModal(shouldOcclude)
   }
 
   public var directChildContainer: UIView {
@@ -238,6 +252,9 @@ public final class DirectModalView: UIView, DirectNodeView {
     transparent = v.transparent
     wantsVisible = v.visible
     if wantsVisible { presentRetryCount = 0 }
+    if modalState == .presented {
+      updateRootOcclusion(wantsVisible && !transparent)
+    }
     scheduleSyncPresentation()
   }
 
@@ -252,6 +269,7 @@ public final class DirectModalView: UIView, DirectNodeView {
   public func beginDeleteDismissal(onComplete: @escaping () -> Void) {
     pendingDelete = true
     wantsVisible = false
+    updateRootOcclusion(false)
     directState.exiting = true
     contentHost.accessibilityElementsHidden = true
     onFinishExit = onComplete
@@ -329,7 +347,9 @@ public final class DirectModalView: UIView, DirectNodeView {
       modalState = .presenting
       presentRetryCount = 0
       let vc = DirectModalViewController(contentHost: contentHost, transparent: transparent)
-      vc.modalPresentationStyle = transparent ? .overFullScreen : .fullScreen
+      // Use `.overFullScreen` so the root surface remains attached for live Appearance/Dynamic Type
+      // trait updates while opaque modals explicitly pause covered animations via `setRootOccludedByModal`.
+      vc.modalPresentationStyle = .overFullScreen
       switch animationType {
       case 1: vc.modalTransitionStyle = .coverVertical
       case 2: vc.modalTransitionStyle = .crossDissolve
@@ -352,6 +372,7 @@ public final class DirectModalView: UIView, DirectNodeView {
         }
         self.modalState = .presented
         self.markPresentationModal(vc)
+        self.updateRootOcclusion(!self.transparent)
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 1, width: 0, height: 0)
       }
       if vc.presentingViewController == nil && presenter.presentedViewController !== vc {
@@ -374,6 +395,7 @@ public final class DirectModalView: UIView, DirectNodeView {
       if modalState == .presenting { return }
 
       modalState = .dismissing
+      updateRootOcclusion(false)
       let animated = (animationType != 0) && !pendingDelete
       let finishDismiss = { [weak self] in
         guard let self else { return }

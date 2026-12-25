@@ -192,7 +192,13 @@
       orbPulse.dispose();
     });
     flushMotion();
-    setTimeout(refreshTelemetry, 120);
+    const t1 = setTimeout(refreshTelemetry, 120);
+    // Catch slow software-rendered cold boots where Batch #2 (`onTagReady` binds) drains on a later UI frame.
+    const t2 = setTimeout(refreshTelemetry, 450);
+    cleanups.push(() => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    });
   });
 
   onDestroy(() => {
@@ -264,7 +270,7 @@
             <Button label={`Paint Burst (${paintTick})`} variant="secondary" onPress={runFixedBoxPaintBurst} />
           </View>
           <View style={{ flex: 1 }}>
-            <Button label={modalOpen ? "Close Occlusion Modal" : "Open Occlusion Modal"} variant="secondary" onPress={() => { modalOpen = !modalOpen; setTimeout(refreshTelemetry, 120); }} />
+            <Button label={modalOpen ? "Close Modal" : "Occlusion Modal"} variant="secondary" onPress={() => { modalOpen = !modalOpen; setTimeout(refreshTelemetry, 120); }} />
           </View>
         </View>
         <Button label={accordionOpen ? "Collapse 500 Nodes" : "Expand 500 Culled Nodes"} variant="secondary" onPress={() => { accordionOpen = !accordionOpen; setTimeout(refreshTelemetry, 80); }} />

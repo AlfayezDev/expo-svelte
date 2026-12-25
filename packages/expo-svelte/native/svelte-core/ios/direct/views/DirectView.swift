@@ -547,8 +547,9 @@ public final class DirectView: UIView, DirectNodeView {
       clipsToBounds = false
       layer.masksToBounds = false
       if lastUniformRadius {
+        let isCapsuleOrCircle = maxR >= min(b.width, b.height) * 0.5 - 0.5
         inner.layer.cornerRadius = maxR
-        inner.layer.cornerCurve = .continuous
+        inner.layer.cornerCurve = isCapsuleOrCircle ? .circular : .continuous
         inner.layer.mask = nil
         clipMaskLayer = nil
       } else {
@@ -561,8 +562,9 @@ public final class DirectView: UIView, DirectNodeView {
     } else {
       backgroundColor = bgColor
       if lastUniformRadius {
+        let isCapsuleOrCircle = maxR >= min(b.width, b.height) * 0.5 - 0.5
         layer.cornerRadius = maxR
-        layer.cornerCurve = .continuous
+        layer.cornerCurve = isCapsuleOrCircle ? .circular : .continuous
         layer.mask = nil
         clipMaskLayer = nil
         clipsToBounds = lastWantsClip

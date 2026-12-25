@@ -14,6 +14,7 @@ public final class DirectTextView: UIView, DirectNodeView {
   private var fallbackAttributed: NSAttributedString?
   private var motionTextColorArgb: Int32?
   private var motionColoredAttr: NSAttributedString?
+  private var motionFormattedString: String?
   private var motionFormattedAttr: NSAttributedString?
   private var maxLines: Int32 = 0
   private var ellipsize: Int32 = 0
@@ -52,13 +53,12 @@ public final class DirectTextView: UIView, DirectNodeView {
       setNeedsDisplay()
       return
     }
-    motionFormattedAttr = nil
 
     if let prep = props.prepared {
       prepared = prep
       fallbackAttributed = nil
       let textStr = prep.attributedString.string
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
+      if motionFormattedString == nil && (accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel) {
         accessibilityLabel = textStr
         lastAutoA11yLabel = textStr
       }
@@ -68,17 +68,27 @@ public final class DirectTextView: UIView, DirectNodeView {
       let fb = buildFallbackAttributed(from: props)
       fallbackAttributed = fb
       let textStr = fb.string
-      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
+      if motionFormattedString == nil && (accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel) {
         accessibilityLabel = textStr
         lastAutoA11yLabel = textStr
       }
     } else {
       prepared = nil
       fallbackAttributed = nil
-      if accessibilityLabel == lastAutoA11yLabel {
+      if motionFormattedString == nil && accessibilityLabel == lastAutoA11yLabel {
         accessibilityLabel = nil
         lastAutoA11yLabel = nil
       }
+    }
+    if let activeMotion = motionFormattedString {
+      // Preserve live UI-thread formatted text across Dark Mode / Dynamic Type commits while picking up updated style attributes.
+      motionFormattedAttr = buildMotionFormattedAttr(activeMotion)
+      if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
+        accessibilityLabel = activeMotion
+        lastAutoA11yLabel = activeMotion
+      }
+    } else {
+      motionFormattedAttr = nil
     }
     setNeedsDisplay()
   }
@@ -90,28 +100,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     }
   }
 
-  /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).
-  public func setMotionTextColor(_ argb: Int32?) {
-    if motionTextColorArgb == argb { return }
-    motionTextColorArgb = argb
-    motionColoredAttr = nil
-    reframedFrame = nil
-    reframedSource = nil
-    reframedWidth = -1
-    setNeedsDisplay()
-  }
-
-  /// Applies a UI-thread zero-JS formatted numeric string from `MotionGraphCore` (`TextFormatBinding`),
-  /// preserving font/color/paragraphStyle from the committed text attributes without Yoga or JS commits.
-  public func setMotionFormattedText(_ text: String?) {
-    guard let text else {
-      if motionFormattedAttr != nil {
-        motionFormattedAttr = nil
-        setNeedsDisplay()
-      }
-      return
-    }
-    if motionFormattedAttr?.string == text { return }
+  private func buildMotionFormattedAttr(_ text: String) -> NSAttributedString {
     let baseAttr = prepared?.attributedString ?? fallbackAttributed
     var attrs: [NSAttributedString.Key: Any]
     if let baseAttr, baseAttr.length > 0 {
@@ -122,7 +111,42 @@ public final class DirectTextView: UIView, DirectNodeView {
     if let colorArgb = motionTextColorArgb {
       attrs[.foregroundColor] = uiColorFromArgb(colorArgb)
     }
-    motionFormattedAttr = NSAttributedString(string: text, attributes: attrs)
+    return NSAttributedString(string: text, attributes: attrs)
+  }
+
+  /// Applies or clears a UI-thread MotionGraph `textColor` override (propCode 19).
+  public func setMotionTextColor(_ argb: Int32?) {
+    if motionTextColorArgb == argb { return }
+    motionTextColorArgb = argb
+    motionColoredAttr = nil
+    if let activeMotion = motionFormattedString {
+      motionFormattedAttr = buildMotionFormattedAttr(activeMotion)
+    }
+    reframedFrame = nil
+    reframedSource = nil
+    reframedWidth = -1
+    setNeedsDisplay()
+  }
+
+  /// Applies a UI-thread zero-JS formatted numeric string from `MotionGraphCore` (`TextFormatBinding`),
+  /// preserving font/color/paragraphStyle from the committed text attributes without Yoga or JS commits.
+  public func setMotionFormattedText(_ text: String?) {
+    guard let text else {
+      if motionFormattedString != nil || motionFormattedAttr != nil {
+        motionFormattedString = nil
+        motionFormattedAttr = nil
+        if accessibilityLabel == lastAutoA11yLabel {
+          let baseStr = prepared?.attributedString.string ?? fallbackAttributed?.string
+          accessibilityLabel = baseStr
+          lastAutoA11yLabel = baseStr
+        }
+        setNeedsDisplay()
+      }
+      return
+    }
+    if motionFormattedString == text && motionFormattedAttr != nil { return }
+    motionFormattedString = text
+    motionFormattedAttr = buildMotionFormattedAttr(text)
     if accessibilityLabel == nil || accessibilityLabel?.isEmpty == true || accessibilityLabel == lastAutoA11yLabel {
       accessibilityLabel = text
       lastAutoA11yLabel = text
@@ -202,6 +226,7 @@ public final class DirectTextView: UIView, DirectNodeView {
     fallbackAttributed = nil
     motionTextColorArgb = nil
     motionColoredAttr = nil
+    motionFormattedString = nil
     motionFormattedAttr = nil
     maxLines = 0
     ellipsize = 0

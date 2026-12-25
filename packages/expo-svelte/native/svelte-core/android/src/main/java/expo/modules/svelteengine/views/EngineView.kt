@@ -133,6 +133,7 @@ class DirectReanimatedState {
             }
             if (changed) {
               spec.prepared = null
+              view.refreshMotionTextStyle()
               view.rebuild()
             }
           }
@@ -179,6 +180,7 @@ class DirectReanimatedState {
             }
             if (changed) {
               spec.prepared = null
+              view.refreshMotionTextStyle()
               view.rebuild()
             }
           }

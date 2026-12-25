@@ -23,8 +23,16 @@ class EngineText(context: Context) : View(context), EngineNode {
   var spec: TextSpec? = null
     set(value) {
       field = value
-      motionTextOverride = null
-      motionSpec = null
+      val active = motionTextOverride
+      if (value == null) {
+        motionTextOverride = null
+        motionSpec = null
+      } else if (active != null) {
+        // Preserve live UI-thread formatted text across Dark Mode / fontScale commits while picking up updated style attributes.
+        motionSpec = buildMotionSpec(value, active)
+      } else {
+        motionSpec = null
+      }
     }
   private var motionTextOverride: String? = null
   private var motionSpec: TextSpec? = null
@@ -64,14 +72,11 @@ class EngineText(context: Context) : View(context), EngineNode {
     if (told.changed(plainText()) && A11y.listening(context)) A11y.textChanged(this)
   }
 
-  /** UI-thread zero-JS numeric text override driven by `MotionGraphCore` (`TextFormatBinding`). */
-  fun setDirectFormattedText(text: String) {
-    val base = spec ?: return
+  private fun buildMotionSpec(base: TextSpec, text: String): TextSpec? {
     val baseFrags = base.fragments
-    if (baseFrags == null || baseFrags.isEmpty()) return
-    if (motionTextOverride == text && motionSpec != null && layout != null) return
+    if (baseFrags == null || baseFrags.isEmpty()) return null
     val first = baseFrags[0]
-    val cloned = TextSpec().also { m ->
+    return TextSpec().also { m ->
       m.align = base.align
       m.maxLines = base.maxLines
       m.ellipsize = base.ellipsize
@@ -86,6 +91,20 @@ class EngineText(context: Context) : View(context), EngineNode {
         add(first.restyled(first.size, first.color).also { it.text = text })
       }
     }
+  }
+
+  /** Rebuilds the active motion-formatted [TextSpec] after `MASK_TEXT_COLOR` updates base fragment colors. */
+  internal fun refreshMotionTextStyle() {
+    val active = motionTextOverride ?: return
+    val base = spec ?: return
+    motionSpec = buildMotionSpec(base, active)
+  }
+
+  /** UI-thread zero-JS numeric text override driven by `MotionGraphCore` (`TextFormatBinding`). */
+  fun setDirectFormattedText(text: String) {
+    val base = spec ?: return
+    if (motionTextOverride == text && motionSpec != null && layout != null) return
+    val cloned = buildMotionSpec(base, text) ?: return
     motionTextOverride = text
     motionSpec = cloned
     rebuild()
@@ -122,6 +141,7 @@ class EngineText(context: Context) : View(context), EngineNode {
   /** The visible text, from the built layout or (before the first layout pass) the spec's fragments. */
   private fun plainText(): CharSequence? {
     layout?.text?.let { return it }
+    motionTextOverride?.let { return it }
     val frags = spec?.fragments ?: return null
     if (frags.size == 1) return frags[0].text
     return frags.joinToString("") { it.text }

@@ -46,6 +46,7 @@ public final class DirectMountingManager {
 
   public var onFirstCommit: ((Int32) -> Void)?
   private var hasCommittedOnce = false
+  private var opaqueModalCount = 0
 
   public init() {
     self.motionHost = DirectMotionHost { [weak self] tag in
@@ -216,6 +217,7 @@ public final class DirectMountingManager {
       self.dirtyScrolls.removeAll()
       self.clearViewPools()
       self.hasCommittedOnce = false
+      self.opaqueModalCount = 0
       self.reclaimLock.lock()
       self.reclaimedSlots.removeAll()
       self.reclaimLock.unlock()
@@ -346,6 +348,7 @@ public final class DirectMountingManager {
           if let list = v as? DirectListView {
             markDirtyList(list)
           }
+          markEnclosingTabIconDirtyIfNeeded(v)
         }
 
       case .setVisibility:
@@ -437,6 +440,26 @@ public final class DirectMountingManager {
     case .blur: return DirectBlurView(tag: tag)
     case .directPlugin: return DirectPluginHostView(tag: tag, kind: .directPlugin)
     case .canvas: return DirectCanvasView(tag: tag, kind: .canvas)
+    }
+  }
+
+  /// Marks the root surface occluded/visible when an opaque `DirectModalView` presents or dismisses
+  /// so covered `MotionGraph` animations auto-pause (matching Android `EngineRoot.syncModalOcclusion`).
+  public func setRootOccludedByModal(_ occluded: Bool) {
+    let prev = opaqueModalCount > 0
+    if occluded {
+      opaqueModalCount += 1
+    } else if opaqueModalCount > 0 {
+      opaqueModalCount -= 1
+    }
+    let now = opaqueModalCount > 0
+    if now == prev { return }
+    let vis: DirectVisibility = now ? .occluded : .visible
+    let visRaw = vis.rawValue
+    for sub in rootView.subviews {
+      if let node = sub as? DirectNodeView {
+        propagateSubtreeVisibility(rootView: node, visibility: vis, visRaw: visRaw)
+      }
     }
   }
 
@@ -607,6 +630,21 @@ public final class DirectMountingManager {
     default:
       break
     }
+    markEnclosingTabIconDirtyIfNeeded(view)
+  }
+
+  private func markEnclosingTabIconDirtyIfNeeded(_ view: UIView) {
+    if view.window != nil { return }
+    var cur: UIView? = view
+    for _ in 0..<5 {
+      guard let node = cur else { break }
+      if let iconView = node as? DirectTabIconView {
+        iconView.tab?.markSnippetIconDirty()
+        if let tabs = iconView.tab?.tabs { markDirtyTabs(tabs) }
+        return
+      }
+      cur = node.superview
+    }
   }
 
   // MARK: - Hierarchy & Slot Table Operations
@@ -650,6 +688,11 @@ public final class DirectMountingManager {
       markDirtyTabs(tabs)
       return
     }
+    if let tab = parent as? DirectTabView, let iconView = child as? DirectTabIconView {
+      tab.registerIconView(iconView)
+      if let tabs = tab.tabs { markDirtyTabs(tabs) }
+      return
+    }
     if let toolbar = parent as? SvelteToolbarDirectView, let item = child as? SvelteToolbarDirectItemView {
       toolbar.addItem(item, at: index)
       return
@@ -669,6 +712,7 @@ public final class DirectMountingManager {
 
     if let list = parent as? DirectListView { markDirtyList(list) }
     else if let sv = parent as? DirectScrollView { markDirtyScroll(sv) }
+    markEnclosingTabIconDirtyIfNeeded(parent)
   }
 
   private func removeChild(parentTag: Int32, childTag: Int32) {
@@ -697,6 +741,11 @@ public final class DirectMountingManager {
         markDirtyTabs(tabs)
         return
       }
+      if let tab = parent as? DirectTabView, let iconView = child as? DirectTabIconView {
+        tab.unregisterIconView(iconView)
+        if let tabs = tab.tabs { markDirtyTabs(tabs) }
+        return
+      }
       if let toolbar = parent as? SvelteToolbarDirectView, let item = child as? SvelteToolbarDirectItemView {
         toolbar.removeItem(item)
         return
@@ -707,6 +756,7 @@ public final class DirectMountingManager {
       }
       if let list = parent as? DirectListView { markDirtyList(list) }
       else if let sv = parent as? DirectScrollView { markDirtyScroll(sv) }
+      markEnclosingTabIconDirtyIfNeeded(parent)
     }
 
     child.removeFromSuperview()

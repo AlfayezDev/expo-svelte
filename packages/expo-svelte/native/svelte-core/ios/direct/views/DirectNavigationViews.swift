@@ -17,18 +17,48 @@ private func nearestViewController(from view: UIView) -> UIViewController? {
 }
 
 private final class DirectBarContainerView: UIView {
+  let contentHost = UIView()
+
   var contentSize: CGSize = .zero {
     didSet {
       if oldValue != contentSize {
         invalidateIntrinsicContentSize()
-        bounds = CGRect(origin: .zero, size: contentSize)
+        if bounds.size == .zero {
+          bounds = CGRect(origin: .zero, size: contentSize)
+        }
+        setNeedsLayout()
       }
     }
+  }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    backgroundColor = .clear
+    clipsToBounds = false
+    contentHost.backgroundColor = .clear
+    contentHost.clipsToBounds = false
+    addSubview(contentHost)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("DirectBarContainerView does not support NSCoder")
   }
 
   override var intrinsicContentSize: CGSize { contentSize }
 
   override func sizeThatFits(_ size: CGSize) -> CGSize { contentSize }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let sz = (contentSize.width > 0 && contentSize.height > 0) ? contentSize : bounds.size
+    contentHost.bounds = CGRect(origin: .zero, size: sz)
+    contentHost.center = CGPoint(x: bounds.midX, y: bounds.midY)
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    if super.point(inside: point, with: event) { return true }
+    return contentHost.frame.contains(point)
+  }
 }
 
 // MARK: - Kind 10: DirectStackView (`UINavigationController`)
@@ -777,7 +807,7 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     fatalError("DirectHeaderSlotView does not support NSCoder")
   }
 
-  public var directChildContainer: UIView { barContainer }
+  public var directChildContainer: UIView { barContainer.contentHost }
 
   public func applySlotProps(from props: DirectPropSet) {
     let n = props.nav
@@ -829,6 +859,8 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     fatalError("DirectTabsView does not support NSCoder")
   }
 
+  public var isLabelsHidden: Bool { labelsHidden }
+
   public func applyTabsProps(from props: DirectPropSet) {
     let n = props.nav
     if n.tabsSeen {
@@ -837,7 +869,6 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
       tintColorVal = n.hasTabTint ? uiColorFromArgb(n.tabTint) : nil
       inactiveTintVal = n.hasInactiveTint ? uiColorFromArgb(n.inactiveTint) : nil
       bgColorVal = n.hasTabBackground ? uiColorFromArgb(n.tabBackground) : nil
-      syncTabs()
     }
   }
 
@@ -853,14 +884,12 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
       tab.pane.isHidden = false
       hostView.addSubview(tab.pane)
     }
-    syncTabs()
   }
 
   public func removeTab(_ tab: DirectTabView) {
     tabs.removeAll { $0 === tab }
     tab.pane.removeFromSuperview()
     tab.tabs = nil
-    syncTabs()
   }
 
   public func directDidUpdateLayout() {
@@ -894,6 +923,12 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
 
   public func syncTabs() {
     attachIfNeeded()
+    // Populate tabBarItem titles/images/badges BEFORE `setViewControllers` so iOS 26+ UITabBar
+    // lays out unselected icon+label stacks symmetrically on frame 1 instead of text-only geometry.
+    for t in tabs {
+      t.pane.isHidden = false
+      t.applyItem(labelsHidden: labelsHidden)
+    }
     let vcs = tabs.map { $0.placeholderController }
     if tabController.viewControllers != vcs {
       tabController.setViewControllers(vcs, animated: false)
@@ -901,10 +936,6 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     let clampedSel = tabs.isEmpty ? 0 : max(0, min(selectedIndexValue, tabs.count - 1))
     if !tabs.isEmpty && tabController.selectedIndex != clampedSel {
       tabController.selectedIndex = clampedSel
-    }
-    for t in tabs {
-      t.pane.isHidden = false
-      t.applyItem(labelsHidden: labelsHidden)
     }
     if let tint = tintColorVal { tabController.tabBar.tintColor = tint }
     if let inact = inactiveTintVal { tabController.tabBar.unselectedItemTintColor = inact }
@@ -916,6 +947,13 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
       tabController.tabBar.scrollEdgeAppearance = app
     }
     reportBarMetrics()
+  }
+
+  public func relayoutTabBarIfNeeded() {
+    let vcs = tabs.map { $0.placeholderController }
+    if tabController.viewControllers == vcs && !vcs.isEmpty {
+      tabController.tabBar.setNeedsLayout()
+    }
   }
 
   public func reportBarMetrics() {
@@ -944,6 +982,17 @@ public final class DirectTabView: UIView, DirectNodeView {
   public let pane = UIView()
   public var tabKey: String?
   private var tabTitle: String?
+  private var iconUri: String?
+  private var selectedIconUri: String?
+  private var iconIsView = false
+  private var loadedIconUri: String?
+  private var loadedSelectedIconUri: String?
+  private var uriIconImage: UIImage?
+  private var uriSelectedIconImage: UIImage?
+  private var snippetIconImage: UIImage?
+  private var snippetIconDirty = true
+  private var snippetImageCache: [Int: UIImage] = [:]
+  private weak var iconView: DirectTabIconView?
   private var badgeKind: Int32 = 0
   private var badgeText: String?
   private var tabDisabled = false
@@ -960,49 +1009,213 @@ public final class DirectTabView: UIView, DirectNodeView {
 
   public var directChildContainer: UIView { pane }
 
+  public func markSnippetIconDirty() {
+    snippetIconDirty = true
+  }
+
+  public func registerIconView(_ view: DirectTabIconView) {
+    iconView = view
+    view.tab = self
+    view.isUserInteractionEnabled = false
+    view.isAccessibilityElement = false
+    view.accessibilityElementsHidden = true
+    snippetIconDirty = true
+    snippetImageCache.removeAll(keepingCapacity: true)
+    if view.superview !== self {
+      view.removeFromSuperview()
+      addSubview(view)
+    }
+  }
+
+  public func unregisterIconView(_ view: DirectTabIconView) {
+    if iconView === view {
+      iconView = nil
+      snippetIconImage = nil
+      snippetIconDirty = true
+      snippetImageCache.removeAll(keepingCapacity: true)
+    }
+    view.tab = nil
+    if view.superview === self {
+      view.removeFromSuperview()
+    }
+  }
+
   public func applyTabProps(from props: DirectPropSet) {
     let n = props.nav
     if n.tabSeen {
       tabKey = n.tabKey
       tabTitle = n.tabTitle
+      iconUri = n.iconUri
+      selectedIconUri = n.selectedIconUri
+      iconIsView = n.iconIsView
       badgeKind = n.badgeKind
       badgeText = n.badgeText
       tabDisabled = n.tabDisabled
-      tabs?.syncTabs()
+      loadUriIconsIfNeeded()
+    }
+  }
+
+  private static func renderTemplateImage(from source: UIImage, pointSize: CGFloat = 24) -> UIImage {
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.opaque = false
+    fmt.scale = UIScreen.main.scale
+    let target = CGSize(width: pointSize, height: pointSize)
+    let renderer = UIGraphicsImageRenderer(size: target, format: fmt)
+    let img = renderer.image { _ in
+      let sw = max(1, source.size.width)
+      let sh = max(1, source.size.height)
+      let scale = min(pointSize / sw, pointSize / sh)
+      let dw = sw * scale
+      let dh = sh * scale
+      source.draw(in: CGRect(x: (pointSize - dw) * 0.5, y: (pointSize - dh) * 0.5, width: dw, height: dh))
+    }
+    return img.withRenderingMode(.alwaysTemplate)
+  }
+
+  private func loadUriIconsIfNeeded() {
+    if iconIsView {
+      loadedIconUri = nil
+      loadedSelectedIconUri = nil
+      uriIconImage = nil
+      uriSelectedIconImage = nil
+      return
+    }
+    let maxPx = Int((24.0 * UIScreen.main.scale).rounded(.up))
+    if iconUri != loadedIconUri {
+      loadedIconUri = iconUri
+      uriIconImage = nil
+      if let uri = iconUri, !uri.isEmpty {
+        DirectImageCache.shared.load(uri: uri, targetMaxPixel: maxPx, headers: nil, cacheKey: nil, cachePolicy: 0) { [weak self] img, _ in
+          guard let self, !self.iconIsView, self.iconUri == uri else { return }
+          self.uriIconImage = img.map { Self.renderTemplateImage(from: $0) }
+          self.applyItem(labelsHidden: self.tabs?.isLabelsHidden ?? false)
+        }
+      }
+    }
+    if selectedIconUri != loadedSelectedIconUri {
+      loadedSelectedIconUri = selectedIconUri
+      uriSelectedIconImage = nil
+      if let uri = selectedIconUri, !uri.isEmpty {
+        DirectImageCache.shared.load(uri: uri, targetMaxPixel: maxPx, headers: nil, cacheKey: nil, cachePolicy: 0) { [weak self] img, _ in
+          guard let self, !self.iconIsView, self.selectedIconUri == uri else { return }
+          self.uriSelectedIconImage = img.map { Self.renderTemplateImage(from: $0) }
+          self.applyItem(labelsHidden: self.tabs?.isLabelsHidden ?? false)
+        }
+      }
+    }
+  }
+
+  private static func snippetVisualKey(for iv: DirectTabIconView, contentW: CGFloat, contentH: CGFloat) -> Int? {
+    guard iv.subviews.count == 1, let child = iv.subviews.first, child.subviews.isEmpty else { return nil }
+    var h = Hasher()
+    h.combine(Int((contentW * 10).rounded()))
+    h.combine(Int((contentH * 10).rounded()))
+    h.combine(Int((child.frame.origin.x * 10).rounded()))
+    h.combine(Int((child.frame.origin.y * 10).rounded()))
+    h.combine(Int((child.frame.size.width * 10).rounded()))
+    h.combine(Int((child.frame.size.height * 10).rounded()))
+    h.combine(Int((child.alpha * 1000).rounded()))
+    h.combine(Int((child.layer.cornerRadius * 10).rounded()))
+    h.combine(Int((child.layer.borderWidth * 10).rounded()))
+    h.combine(child.layer.cornerCurve == .circular)
+    if let bg = child.backgroundColor { h.combine(bg) }
+    if let bc = child.layer.borderColor { h.combine(UIColor(cgColor: bc)) }
+    return h.finalize()
+  }
+
+  public func refreshSnippetIcon() {
+    guard iconIsView, let iv = iconView, !iv.subviews.isEmpty else { return }
+    if !snippetIconDirty && snippetIconImage != nil { return }
+    var contentW = iv.bounds.width
+    var contentH = iv.bounds.height
+    for sub in iv.subviews {
+      contentW = max(contentW, sub.frame.maxX)
+      contentH = max(contentH, sub.frame.maxY)
+    }
+    guard contentW > 0.5 && contentH > 0.5 else { return }
+    snippetIconDirty = false
+    let cacheKey = Self.snippetVisualKey(for: iv, contentW: contentW, contentH: contentH)
+    if let key = cacheKey, let cached = snippetImageCache[key] {
+      snippetIconImage = cached
+      return
+    }
+    let canvasSize = CGSize(width: max(24, contentW), height: max(24, contentH))
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.opaque = false
+    fmt.scale = UIScreen.main.scale
+    let renderer = UIGraphicsImageRenderer(size: canvasSize, format: fmt)
+    let img = renderer.image { ctx in
+      ctx.cgContext.translateBy(x: (canvasSize.width - contentW) * 0.5, y: (canvasSize.height - contentH) * 0.5)
+      iv.layer.render(in: ctx.cgContext)
+    }.withRenderingMode(.alwaysTemplate)
+    snippetIconImage = img
+    if let key = cacheKey {
+      if snippetImageCache.count >= 4 { snippetImageCache.removeAll(keepingCapacity: true) }
+      snippetImageCache[key] = img
     }
   }
 
   public func applyItem(labelsHidden: Bool) {
     let item = placeholderController.tabBarItem!
-    item.title = labelsHidden ? nil : tabTitle
-    item.isEnabled = !tabDisabled
+    let hadImage = (item.image != nil)
+    let nextTitle = labelsHidden ? nil : tabTitle
+    if item.title != nextTitle { item.title = nextTitle }
+    let nextEnabled = !tabDisabled
+    if item.isEnabled != nextEnabled { item.isEnabled = nextEnabled }
+    let nextImg: UIImage?
+    let nextSelImg: UIImage?
+    if iconIsView {
+      refreshSnippetIcon()
+      nextImg = snippetIconImage
+      nextSelImg = snippetIconImage
+    } else {
+      nextImg = uriIconImage
+      nextSelImg = uriSelectedIconImage ?? uriIconImage
+    }
+    if item.image !== nextImg { item.image = nextImg }
+    if item.selectedImage !== nextSelImg { item.selectedImage = nextSelImg }
+    let nextBadge: String?
+    let nextA11y: String?
     if badgeKind == 1 {
-      item.badgeValue = ""
-      item.accessibilityLabel = tabTitle.map { "\($0), new items" } ?? "new items"
+      nextBadge = ""
+      nextA11y = tabTitle.map { "\($0), new items" } ?? "new items"
     } else if badgeKind == 2 {
-      item.badgeValue = badgeText
+      nextBadge = badgeText
       if let t = tabTitle, let b = badgeText, !b.isEmpty {
-        item.accessibilityLabel = "\(t), \(b)"
+        nextA11y = "\(t), \(b)"
       } else {
-        item.accessibilityLabel = tabTitle
+        nextA11y = tabTitle
       }
     } else {
-      item.badgeValue = nil
-      item.accessibilityLabel = tabTitle
+      nextBadge = nil
+      nextA11y = tabTitle
+    }
+    if item.badgeValue != nextBadge { item.badgeValue = nextBadge }
+    if item.accessibilityLabel != nextA11y { item.accessibilityLabel = nextA11y }
+    if !hadImage && item.image != nil {
+      tabs?.relayoutTabBarIfNeeded()
     }
   }
 }
 
 public final class DirectTabIconView: UIView, DirectNodeView {
   public let directState: DirectNodeState
+  public weak var tab: DirectTabView?
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .tabIcon)
     super.init(frame: .zero)
+    isUserInteractionEnabled = false
+    isAccessibilityElement = false
+    accessibilityElementsHidden = true
   }
 
   required init?(coder: NSCoder) {
     fatalError("DirectTabIconView does not support NSCoder")
+  }
+
+  public func directDidUpdateLayout() {
+    tab?.markSnippetIconDirty()
   }
 }
 
@@ -1171,7 +1384,7 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
     fatalError("SvelteToolbarDirectItemView does not support NSCoder")
   }
 
-  public var directChildContainer: UIView { barContainer }
+  public var directChildContainer: UIView { barContainer.contentHost }
 
   public func applyToolbarItemProps(from props: DirectPropSet) {
     let n = props.nav
@@ -1192,7 +1405,7 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
     if itemSpacer {
       return UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
     }
-    if !barContainer.subviews.isEmpty {
+    if !barContainer.contentHost.subviews.isEmpty {
       return UIBarButtonItem(customView: barContainer)
     }
     let btn = SvelteToolbarButton(type: .system)
