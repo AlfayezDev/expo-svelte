@@ -4,48 +4,16 @@ import type { CompileOptions } from "svelte/compiler";
 import { sourceDirectory } from "./package-root.ts";
 
 /**
- * How this library compiles Svelte, in one place: the Metro transformer, the web target of the Vite plugin and the tests that compile fixtures all ask here.
+ * How this library compiles Svelte, in one place: the Vite 8 native transform, the web target of the Vite plugin,
+ * and the tests that compile fixtures all ask here.
  *
- * Runes mode is the default for the app's own components. Outside runes mode Svelte turns every top-level variable that the markup mutates into reactive state, even a `const`
- * (`const count = createSharedValue(0)` with `count.value = ...` in a handler), and a worklet that captures such a variable captures Svelte's runtime, which the UI runtime
- * does not have (the showcase's animateable-text screen crashed on a device that way). In runes mode state is only what `$state` and `$derived` say it is.
- *
- * What the default does and does not reach:
- * - A file may opt out with `<svelte:options runes={false} />`: Svelte merges a component's own `<svelte:options>` over the compile option, so the file's choice wins.
- * - Svelte modules (`.svelte.ts`, `.svelte.js`) are always compiled in runes mode by Svelte (`compileModule` has no `runes` option), so there is nothing to default there.
- * - A file below a `node_modules` directory keeps Svelte's own default (runes inferred from the file): a third-party Svelte library may still be written in the legacy syntax, and
- *   forcing runes on it would break it. A package of the app's own workspace is linked from outside `node_modules`, so it counts as the app's.
- * - This library's own components are written in runes and are always compiled as such, wherever the package is installed (its path below an app's `node_modules` included).
- * - An app that is migrating legacy components sets `runes: false` (`withExpoSvelte(config, { runes: false })`, `expoSvelte({ runes: false })`): the library then forces nothing
- *   and Svelte infers the mode of each file, as it does without this library.
+ * Runes mode is the default for the app's own components:
+ * - A file may opt out with `<svelte:options runes={false} />`: Svelte merges a component's own `<svelte:options>` over the compile option.
+ * - Svelte modules (`.svelte.ts`, `.svelte.js`) are always compiled in runes mode by Svelte (`compileModule` has no `runes` option).
+ * - A file below `node_modules` keeps Svelte's own default (runes inferred from the file) so third-party Svelte libraries keep working.
+ * - This library's own components are written in runes and are always compiled as such.
+ * - An app migrating legacy components sets `expoSvelte({ runes: false })`.
  */
-
-/**
- * The environment variable that carries the app's `runes` setting to the Metro transformer. Metro hands a babel transformer the file and Metro's own options, and nothing of the
- * app's config, but its workers are processes started by the one that loaded the config, and they inherit its environment. `withExpoSvelte` sets it when it is given `runes`;
- * `0`, `false`, `off` and `no` turn the default off, anything else (and unset) leaves it on.
- */
-export const RUNES_ENVIRONMENT_VARIABLE = "EXPO_SVELTE_RUNES";
-
-/** Whether the app asked for the default: `true` unless the environment turns it off. */
-export function runesDefaultEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !/^(?:0|false|off|no)$/i.test(env[RUNES_ENVIRONMENT_VARIABLE]?.trim() ?? "");
-}
-
-/**
- * Svelte's async mode (`experimental.async`, which `router.prepare` needs and which also allows `await` in `$derived`, in the markup and at the top of a component) is off, and an app
- * turns it on with `withExpoSvelte(config, { async: true })` (`expoSvelte({ async: true })` for the Vite plugin). It reaches the transformer the way `runes` does, through the environment,
- * and is a compile option for every Svelte file the transformer compiles, the library's own and a library's below `node_modules` included: Svelte's flag is one switch for the whole
- * process, turned on by the first module that imports `svelte/internal/flags/async`, which is all a component compiled with the option adds when it has no `await` (`tests/compiler/async-mode-fork.test.ts`).
- * Compiling some files with it and others without would change nothing at run time, so the option is all or none. A precompiled Svelte package that was built with `experimental.async`
- * imports the flag itself, and turns the mode on for an app that did not ask for it.
- */
-export const ASYNC_ENVIRONMENT_VARIABLE = "EXPO_SVELTE_ASYNC";
-
-/** Whether the app asked for async mode: `false` unless the environment turns it on (`1`, `true`, `on` or `yes`). */
-export function asyncEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return /^(?:1|true|on|yes)$/i.test(env[ASYNC_ENVIRONMENT_VARIABLE]?.trim() ?? "");
-}
 
 const IN_NODE_MODULES = /(?:^|[\\/])node_modules[\\/]/;
 const ownSources = sourceDirectory + sep;
@@ -65,7 +33,7 @@ export function isLibrarySource(filename: string): boolean {
  * The compiler's `runes` option for one component: `true` for the library's own sources, and for any file outside `node_modules` while the default is on; `undefined` (Svelte infers
  * the mode of the file) for the rest. The file's own `<svelte:options runes={...} />` overrides either.
  */
-export function runesOption(filename: string, enabled: boolean = runesDefaultEnabled()): true | undefined {
+export function runesOption(filename: string, enabled = true): true | undefined {
   if (isLibrarySource(filename)) return true;
   if (!enabled || IN_NODE_MODULES.test(filename)) return undefined;
   return true;
@@ -98,11 +66,11 @@ export function lowersHtml(filename: string, lowerPackages?: readonly string[]):
 export const CUSTOM_RENDERER = "expo-svelte/renderer";
 
 /**
- * The options the library compiles a native component with: external CSS (a style block is refused by the transformer), production output, the custom renderer, and the runes
- * default. Async mode (`experimental.async`) is on only when the app asked for it (`asyncEnabled`): the native path otherwise depends on `tick()` being a microtask flush
- * (`tests/compiler/svelte-async-mode.test.ts`).
+ * The options the library compiles a native component with: external CSS, production output, the custom renderer, and the runes
+ * default. Async mode (`experimental.async`) is off unless explicitly enabled (`expoSvelte({ async: true })`): the native path
+ * otherwise depends on `tick()` being a microtask flush (`tests/compiler/svelte-async-mode.test.ts`).
  */
-export function componentOptions(filename: string, enabled: boolean = runesDefaultEnabled(), async: boolean = asyncEnabled()) {
+export function componentOptions(filename: string, enabled = true, async = false) {
   return {
     filename,
     dev: false,
@@ -112,8 +80,8 @@ export function componentOptions(filename: string, enabled: boolean = runesDefau
   } as const;
 }
 
-/** The options a Svelte module (`.svelte.ts`, `.svelte.js`) is compiled with: always runes (`compileModule` has no `runes` option), and async mode when the app asked for it. */
-export function moduleOptions(filename: string, async: boolean = asyncEnabled()) {
+/** The options a Svelte module (`.svelte.ts`, `.svelte.js`) is compiled with: always runes (`compileModule` has no `runes` option), and async mode when requested. */
+export function moduleOptions(filename: string, async = false) {
   return { filename, dev: false, generate: "client", ...(async ? { experimental: { async: true } } : {}) } as const;
 }
 

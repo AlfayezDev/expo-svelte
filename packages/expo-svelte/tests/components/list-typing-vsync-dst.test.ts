@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { assignRecycleSlots, type RecycleSlot } from "../../src/list-recycle.ts";
-import { createVsyncBatch } from "../../src/vsync-batch.ts";
 import { baseStubs, bundle, evaluate, src } from "../support/bundle.ts";
 import { type GlobalSnapshot, snapshotGlobals } from "../support/globals.ts";
 import { createHost } from "../support/host.ts";
@@ -222,119 +221,6 @@ describe("single-line typing echo skip and programmatic clear", () => {
     } finally {
       installed.restore();
     }
-  });
-});
-
-describe("createVsyncBatch coalescing, deduplication, and overflow bounds", () => {
-  const scope = globalThis as {
-    requestAnimationFrame?: (cb: () => void) => number;
-    cancelAnimationFrame?: (id: number) => void;
-  };
-
-  function withManualRaf(run: (stepFrame: () => void, scheduledCount: () => number) => void) {
-    const prevRaf = scope.requestAnimationFrame;
-    const prevCancel = scope.cancelAnimationFrame;
-    const queue = new Map<number, () => void>();
-    let nextId = 1;
-    let totalScheduled = 0;
-    scope.requestAnimationFrame = (cb) => {
-      totalScheduled++;
-      const id = nextId++;
-      queue.set(id, cb);
-      return id;
-    };
-    scope.cancelAnimationFrame = (id) => {
-      queue.delete(id);
-    };
-    try {
-      run(
-        () => {
-          const snapshot = [...queue.entries()];
-          queue.clear();
-          for (const [, cb] of snapshot) cb();
-        },
-        () => totalScheduled,
-      );
-    } finally {
-      if (prevRaf === undefined) delete scope.requestAnimationFrame;
-      else scope.requestAnimationFrame = prevRaf;
-      if (prevCancel === undefined) delete scope.cancelAnimationFrame;
-      else scope.cancelAnimationFrame = prevCancel;
-    }
-  }
-
-  test("coalesces 100 pushes into 1 frame commit and deduplicates by keyOf (last-write-wins)", () => {
-    withManualRaf((stepFrame, scheduledCount) => {
-      const delivered: Array<readonly { id: string; v: number }[]> = [];
-      const batch = createVsyncBatch<{ id: string; v: number }>((items) => delivered.push(items), {
-        keyOf: (item) => item.id,
-      });
-
-      for (let i = 0; i < 100; i++) {
-        batch.push({ id: `k${i % 4}`, v: i });
-      }
-      expect(scheduledCount()).toBe(1);
-      expect(batch.pending).toBe(4);
-      expect(delivered).toHaveLength(0);
-
-      stepFrame();
-      expect(delivered).toHaveLength(1);
-      expect(delivered[0]).toEqual([
-        { id: "k0", v: 96 },
-        { id: "k1", v: 97 },
-        { id: "k2", v: 98 },
-        { id: "k3", v: 99 },
-      ]);
-      expect(batch.pending).toBe(0);
-    });
-  });
-
-  test("honors overflow policies (flush-now, drop-oldest, drop-newest) and defers re-entrant pushes to next frame", () => {
-    withManualRaf((stepFrame) => {
-      // flush-now
-      const flushed: number[][] = [];
-      const bFlush = createVsyncBatch<number>((xs) => flushed.push([...xs]), { maxQueue: 3, overflow: "flush-now" });
-      bFlush.pushMany([1, 2, 3, 4]);
-      expect(flushed).toEqual([[1, 2, 3]]);
-      expect(bFlush.pending).toBe(1);
-      bFlush.flushSync();
-      expect(flushed).toEqual([[1, 2, 3], [4]]);
-
-      // drop-oldest
-      const oldest: number[][] = [];
-      const bOld = createVsyncBatch<number>((xs) => oldest.push([...xs]), { maxQueue: 2, overflow: "drop-oldest" });
-      bOld.pushMany([10, 20, 30]);
-      stepFrame();
-      expect(oldest).toEqual([[20, 30]]);
-
-      // drop-newest
-      const newest: number[][] = [];
-      const bNew = createVsyncBatch<number>((xs) => newest.push([...xs]), { maxQueue: 2, overflow: "drop-newest" });
-      bNew.pushMany([10, 20, 30]);
-      stepFrame();
-      expect(newest).toEqual([[10, 20]]);
-
-      // re-entrant push defers to next frame
-      const rounds: number[][] = [];
-      const bReentrant = createVsyncBatch<number>((xs) => {
-        rounds.push([...xs]);
-        if (xs[0] === 1) bReentrant.push(2);
-      });
-      bReentrant.push(1);
-      stepFrame();
-      expect(rounds).toEqual([[1]]);
-      expect(bReentrant.pending).toBe(1);
-      stepFrame();
-      expect(rounds).toEqual([[1], [2]]);
-
-      // cancel + dispose
-      bReentrant.push(9);
-      bReentrant.cancel();
-      expect(bReentrant.pending).toBe(0);
-      bReentrant.dispose();
-      bReentrant.push(10);
-      expect(bReentrant.pending).toBe(0);
-    });
   });
 });
 

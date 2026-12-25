@@ -415,8 +415,6 @@ export interface AnimationDriver {
   layout(node: NativeNode): Rect | null;
   /** The node's own size, before any transform (`clientWidth`, `clientHeight`, a computed `width`). Null when the node has no view yet. */
   size(node: NativeNode): Size | null;
-  /** A node's animations are over and its own values are back: the host lets go of what Reanimated remembers of the node's last animated values (`fabric/animation.ts`, `forgetAnimatedValues`). */
-  forget(node: NativeNode): void;
 }
 let animationDriver: AnimationDriver | null = null;
 export function setAnimationDriver(driver: AnimationDriver | null): void { animationDriver = driver; }
@@ -657,8 +655,6 @@ export class NativeNode {
   getBoundingClientRect(): DOMRectReadOnly { return domRect(animationDriver?.layout(this) ?? { x: 0, y: 0, width: 0, height: 0 }); }
   get clientWidth(): number { return animationDriver?.size(this)?.width ?? 0; }
   get clientHeight(): number { return animationDriver?.size(this)?.height ?? 0; }
-  /** The node's animations are over and its own values are back (`fabric/transitions.ts`): the host lets go of what Reanimated remembers of the node's last animated values. */
-  forgetAnimated(): void { animationDriver?.forget(this); }
   /** `transition:draw` asks an SVG path for its length; a native element has none, so the transition has nothing to draw (its other properties still play). */
   getTotalLength(): number { return 0; }
   /** Svelte's `flip` asks for the zoom: a native view has none, and answering here keeps it from walking up the parents. */

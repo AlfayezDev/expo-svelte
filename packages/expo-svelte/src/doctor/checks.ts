@@ -1,19 +1,16 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { ANDROID_ADAPTIVE_CONFIG_CHANGES } from "../android-adaptive.ts";
-import { declaredPatches } from "./declared.ts";
 import { appJson, expoPluginFinding, record, viteFinding, type Finding } from "./integration.ts";
-import { missingFromPackage } from "./hunks.ts";
-import { patchFiles, patchKey, patchSpecs } from "./patches.ts";
 import { pushChecks } from "./push.ts";
 import { nodeAdvice, requirements } from "./requirements.ts";
-import { findPackage, readerFor, readJson, type InstalledPackage } from "./resolve.ts";
+import { findPackage, readJson } from "./resolve.ts";
 import { satisfies } from "./semver.ts";
 import { requiredSvelte } from "../svelte-build.ts";
 
 export type Status = "pass" | "fail" | "skip" | "unknown";
 export type Check = {
-  group: "environment" | "svelte" | "peer dependencies" | "patches" | "build integration" | "push" | "push server";
+  group: "environment" | "svelte" | "peer dependencies" | "build integration" | "push" | "push server";
   status: Status;
   message: string;
   /** More lines under the message (what exactly is missing). */
@@ -138,57 +135,6 @@ function expoRuntime(context: Context): Check[] {
     message: `expo ${expo.version} has no ${missing.join(", ")} (${expo.directory}): the library's polyfills import expo/src/winter for the standard URL, and the router starts blank without it`,
     fix: `npx expo install expo (the version this library was exercised on is in its peerDependencies)`,
   }];
-}
-
-function patches(context: Context, libraryName: string, optional: ReadonlySet<string>): Check[] {
-  const declared = declaredPatches(context.appRoot);
-  const checks: Check[] = [];
-  for (const patch of patchFiles(join(context.packageRoot, "patches"))) {
-    const key = patchKey(patch);
-    const spec = patchSpecs.find((candidate) => candidate.package === patch.package);
-    if (!spec) continue;
-    const parent = spec.via ? findPackage(spec.via, context.appRoot) : undefined;
-    const installed: InstalledPackage | undefined = findPackage(patch.package, parent?.directory ?? context.appRoot);
-    if (!installed) {
-      checks.push(optional.has(patch.package)
-        ? { group: "patches", status: "skip", message: `${key}: ${patch.package} is not installed (optional), nothing to patch` }
-        : { group: "patches", status: "fail", message: `${key}: ${patch.package} is not installed${spec.via && !parent ? ` (${spec.via} is not either)` : ""}`, fix: `pnpm add ${patch.package}@${patch.version}` });
-      continue;
-    }
-    if (installed.version !== patch.version) {
-      // A package that comes with another one (`expo-modules-core` with `expo`) is asked for by a range there, so a fresh install takes the newest version in it, and the
-      // app does not depend on it: pin it for the whole install, as an override, instead of adding a dependency that nothing in the app uses.
-      const fix = spec.via
-        ? `pin ${patch.package} for the install: \`overrides:\` with \`${patch.package}: ${patch.version}\` in pnpm-workspace.yaml (${spec.via} asks for it by a range, so a fresh install takes a newer version and pnpm reports ERR_PNPM_UNUSED_PATCH), then pnpm install (https://expo-svelte.alfayez.dev/docs/configuration)`
-        : `pnpm add ${patch.package}@${patch.version}`;
-      checks.push({ group: "patches", status: "fail", message: `${patch.package} ${installed.version} is installed, the patch is for exactly ${patch.version}: pnpm would not apply it`, fix });
-      continue;
-    }
-    const reader = readerFor(installed.directory);
-    const patchText = readFileSync(patch.path, "utf8");
-    const changed = spec.inspect(reader, patchText);
-    const differing = changed.length === 0 ? missingFromPackage(patchText, reader) : [];
-    if (changed.length === 0 && differing.length === 0) {
-      checks.push({ group: "patches", status: "pass", message: `${key} applied: ${spec.does}` });
-      continue;
-    }
-    const entry = declared.get(key);
-    const copy = `node_modules/${libraryName}/patches/${patch.file}`;
-    const fix = !entry
-      ? `copy ${copy} into your repository (patches/expo-svelte/), declare "${key}: patches/expo-svelte/${patch.file}" under patchedDependencies in pnpm-workspace.yaml, then pnpm install (README: "Apply the patches")`
-      : !existsSync(entry.file)
-        ? `${entry.source} declares ${key} at ${entry.path}, which does not exist: copy ${copy} there, then pnpm install`
-        : `${entry.source} declares ${key} (${entry.path}); run pnpm install, and if the package is still not patched copy ${copy} over that file (an older copy of the patch does not match this version of the library)`;
-    const problems = changed.length > 0 ? changed : differing;
-    checks.push({
-      group: "patches",
-      status: "fail",
-      message: changed.length > 0 ? `${key} is not applied: ${spec.does}` : `${key} is patched, but not with this version of the library's patch`,
-      details: problems.slice(0, 4).concat(problems.length > 4 ? [`and ${problems.length - 4} more`] : []),
-      fix,
-    });
-  }
-  return checks;
 }
 
 function integration(context: Context, name: string): Check[] {
@@ -351,7 +297,6 @@ export function runChecks(context: Context): Check[] {
     svelte(context, peers),
     ...peerDependencies(context, peers, optional),
     ...expoRuntime(context),
-    ...patches(context, name, optional),
     library(context, name, text(own.version) ?? "?", appPackage),
     ...integration(context, name),
     ...androidAdaptive(context, name),

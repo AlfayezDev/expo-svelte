@@ -8,9 +8,9 @@ export declare function createNativeProps(): (attributes: object, ref?: unknown)
  * Svelte internals, `class`, `id`, `children`, and `data-*` are omitted, except `data-testid` which forwards to native
  * `testID` when no explicit `testID` is set. `ref` stays in the result for the host to peel off (callback or boxed
  * object ref). Svelte stringifies a `style` attribute on every element, so a string `style` is dropped and
- * `nativeStyle` (or `nativeUiStyle` for UI-thread drive bindings) carries the style object. Host markers
- * (`nativeHtml`, `nativeRasterIcon`, `nativeForm`, `nativeButton`, `nativeUiDrive`) stay on the node for the host and
- * renderer to read, `nativeClass` carries compiled class styles, and `nativeBase` carries element defaults (e.g. `hr`).
+ * `nativeStyle` carries the style object. Host markers (`nativeHtml`, `nativeRasterIcon`, `nativeForm`,
+ * `nativeButton`) stay on the node for the host and renderer to read, `nativeClass` carries compiled class
+ * styles, and `nativeBase` carries element defaults (e.g. `hr`).
  */
 export declare function mergeHostProps(attributes: Readonly<Record<string, unknown>>): Record<string, unknown>;
 /**

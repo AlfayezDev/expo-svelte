@@ -51,44 +51,14 @@ function fromPackage(source: unknown): boolean {
   return typeof source === "string" && (source === PACKAGE || source.startsWith(`${PACKAGE}/`));
 }
 
-const UI_SIGNAL_IMPORTS = new Set(["uiState", "scrollY", "scrollX", "keyboardHeight", "interpolate", "interpolateColor"]);
-
-function collectImports(program: Node | null | undefined, locals: Map<string, string>, actions: Set<string>, uiSignals: Set<string>) {
+function collectImports(program: Node | null | undefined, locals: Map<string, string>, actions: Set<string>) {
   for (const statement of program?.body ?? []) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !fromPackage(statement.source?.value)) continue;
     for (const specifier of statement.specifiers) {
       if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
       const imported = specifier.imported.name ?? specifier.imported.value;
       if (Object.hasOwn(LOWERED_TAGS, imported)) locals.set(specifier.local.name, imported);
-      // `use:gesture` and `use:uiDrive` (from `expo-svelte`) are native actions the host tag runs directly.
-      if ((imported === "gesture" || imported === "uiDrive") && statement.source?.value === PACKAGE) actions.add(specifier.local.name);
-      if (UI_SIGNAL_IMPORTS.has(imported) && statement.source?.value === PACKAGE) uiSignals.add(specifier.local.name);
-    }
-  }
-}
-
-/** True when `expr` contains a call to or identifier referencing any known UI-thread signal binding. */
-function exprReferencesUiSignal(expr: Node | null | undefined, uiBindings: ReadonlySet<string>): boolean {
-  if (!expr || uiBindings.size === 0) return false;
-  let found = false;
-  walk(expr, (node) => {
-    if (found) return;
-    if (node.type === "Identifier" && uiBindings.has(node.name)) {
-      found = true;
-    }
-  });
-  return found;
-}
-
-/** Collects top-level variable names initialized from UI-thread signal builders (`scrollY`, `interpolate`, `uiState`, ...). */
-function collectUiBindings(program: Node | null | undefined, uiBindings: Set<string>) {
-  if (!program || uiBindings.size === 0) return;
-  for (const statement of program.body ?? []) {
-    if (statement.type !== "VariableDeclaration") continue;
-    for (const decl of statement.declarations ?? []) {
-      if (decl.id?.type === "Identifier" && decl.init && exprReferencesUiSignal(decl.init, uiBindings)) {
-        uiBindings.add(decl.id.name);
-      }
+      if (imported === "gesture" && statement.source?.value === PACKAGE) actions.add(specifier.local.name);
     }
   }
 }
@@ -226,11 +196,8 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
   }
   const locals = new Map<string, string>();
   const actions = new Set<string>();
-  const uiBindings = new Set<string>();
-  collectImports(ast.instance?.content, locals, actions, uiBindings);
-  collectImports(ast.module?.content, locals, actions, uiBindings);
-  collectUiBindings(ast.module?.content, uiBindings);
-  collectUiBindings(ast.instance?.content, uiBindings);
+  collectImports(ast.instance?.content, locals, actions);
+  collectImports(ast.module?.content, locals, actions);
   const warn = options.warn ?? ((message: string) => console.warn(message));
   const rawStyleText = hasStyleTag && typeof ast.css?.content?.styles === "string" ? (ast.css.content.styles as string) : "";
   let scoped: ScopedStyleResult | undefined;
@@ -453,12 +420,9 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
         else edits.push({ start: attribute.start, end: attribute.start + attribute.name.length, text: renamed });
       }
       // Svelte compiles a `style` attribute on any element to `set_style`, which stringifies the object before the
-      // renderer sees it; the hosts read the object from `nativeStyle` instead (or `nativeUiStyle` when the expression
-      // references UI-thread signals such as `interpolate(scrollY(...))` / `uiState` / `keyboardHeight`).
+      // renderer sees it; the hosts read the object from `nativeStyle` instead.
       if (attribute.type === "Attribute" && attribute.name === "style" && content.startsWith("style", attribute.start)) {
-        const isUiStyle = uiBindings.size > 0 && attribute.value !== true && !Array.isArray(attribute.value)
-          && attribute.value.type === "ExpressionTag" && exprReferencesUiSignal(attribute.value.expression, uiBindings);
-        edits.push({ start: attribute.start, end: attribute.start + "style".length, text: isUiStyle ? "nativeUiStyle" : "nativeStyle" });
+        edits.push({ start: attribute.start, end: attribute.start + "style".length, text: "nativeStyle" });
       }
       // A valueless attribute is `true` on a component but the empty string on an element; keep the component meaning.
       if (attribute.type === "Attribute" && attribute.value === true) {

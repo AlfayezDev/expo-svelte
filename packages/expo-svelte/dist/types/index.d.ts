@@ -1,5 +1,4 @@
 export * from "./core.js";
-export { bindScrollDrive, scrollColor, scrollHide, scrollInterpolate, scrollSticky, scrollThreshold, type ScrollAxis, type ScrollColorBinding, type ScrollDriveBinding, type ScrollDriveColorProperty, type ScrollDriveHandle, type ScrollDriveProperty, type ScrollExtrapolate, type ScrollHideBinding, type ScrollInterpolateBinding, type ScrollStickyBinding, type ScrollTargetRef, type ScrollThresholdBinding, } from "./scroll-drive.js";
 export { armNativeFlip, type EngineAnimEasing } from "./runtime/engine-animator.js";
 export { default as BlurView } from "./components/BlurView.svelte";
 export { default as Native } from "./components/Host.svelte";
@@ -21,8 +20,6 @@ export { setImageSourceResolver, type ImageSourceResolver } from "./renderer.js"
 export { clearImageDiskCache, clearImageMemoryCache, prefetchImage, type NativeImageCachePolicy, type NativeImageContentFit, type NativeImageDecodeFormat, type NativeImagePrefetchCachePolicy, type NativeImagePrefetchOptions, type NativeImageSource, type NativeImageSource as ImageSource, } from "./image-cache.js";
 export { registerForeignSlotAdapterFactory, saveStartupChrome, type HostHandle, type StartupChromeManifest, type StartupChromePlaceholder, type TextLayoutLine, type TextLayoutMetrics, } from "./runtime/host.js";
 export { ResizeObserver as NativeResizeObserver, type ResizeObserverEntryLike, type ResizeObserverSizeLike } from "./resize-observer.js";
-export { createVsyncBatch, type VsyncBatch, type VsyncBatchOptions, type VsyncOverflowPolicy } from "./vsync-batch.js";
-export { attachUiDrive, interpolate, interpolateColor, keyboardHeight, scrollX, scrollY, uiDrive, uiState, type UiAnimEasing, type UiAnimateOptions, type UiAnySignal, type UiAxis, type UiDriveAttachment, type UiDriveColorKey, type UiDriveKey, type UiDriveScalarKey, type UiExtrapolate, type UiInterpolatedColor, type UiInterpolatedNumber, type UiKeyboardSignal, type UiNumericSource, type UiScrollSignal, type UiStateListener, type UiStateSignal, type UiStyleSpec, type UiTargetRef, } from "./ui-state.js";
 export type { BarStyle, Detent, DetentChange, HeaderMetrics, HeaderOptions, NavigationBarOptions, Presentation, RouterScopeOptions, ScreenAnimation, ScreenOptions, SearchOptions, SheetOptions, StatusBarOptions, TabHandle, TabIconSource, TabItem, ToolbarItem, ToolbarOptions, } from "./runtime/navigation.js";
 export type { BlurTint } from "./runtime/blur.js";
 export type { StackDefaults } from "./navigator-context.js";

@@ -358,7 +358,6 @@ describe("#164 universal .web.* shims, Vite resolution, and SSR safety", () => {
       expect(mod.tokens.current).toEqual({ "--primary": "#2563eb", "--bg": "#ffffff" });
 
       // useRouter history fallback + SvelteKit adapter delegation
-      // biome-ignore lint/correctness/useHookAtTopLevel: Svelte router accessor, not a React hook
       const router = mod.useRouter();
       router.goto("/inbox");
       expect(router.current.url.pathname).toBe("/inbox");

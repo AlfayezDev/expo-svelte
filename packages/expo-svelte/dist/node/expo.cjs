@@ -1286,21 +1286,10 @@ var xcodeViteBegin = "# Svelte native: Vite 8 / Rolldown bundler (generated, do 
 var xcodeViteEnd = "# Svelte native: end of Vite 8 / Rolldown bundler";
 var libraryPackage = "expo-svelte";
 var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function recyclingOverrides(option) {
-  const recycling = option === true ? { view: true, text: true } : option || {};
-  const names = [
-    recycling.view && "enableViewRecyclingForView",
-    recycling.text && "enableViewRecyclingForText",
-    recycling.image && "enableViewRecyclingForImage",
-    recycling.scrollView && "enableViewRecyclingForScrollView"
-  ].filter((name) => typeof name === "string");
-  return names.length ? ["enableViewRecycling", ...names] : [];
-}
 var defaultAndroidFeatureFlags = { disableViewPreallocationAndroid: true, enablePreparedTextLayout: true };
 function androidFeatureFlagsFor(options) {
   return {
     ...defaultAndroidFeatureFlags,
-    ...Object.fromEntries(recyclingOverrides(options?.androidViewRecycling).map((name) => [name, true])),
     ...options?.androidFeatureFlags
   };
 }
@@ -1763,11 +1752,6 @@ var withExpoSvelte = (config, options) => {
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config2.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
-    const appMeta = application["meta-data"];
-    const directMetaName = "expo.modules.svelteengine.direct";
-    const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
-    filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
-    application["meta-data"] = filteredMeta;
     applyAndroidAdaptiveConfig(config2.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config2.modResults, locales);
     applyUserInterfaceStyle(application, hasSystemUi(config2.modRequest.projectRoot) ? null : userInterfaceStyleOf(config2));
@@ -1775,7 +1759,6 @@ var withExpoSvelte = (config, options) => {
   });
   config = (0, import_config_plugins3.withInfoPlist)(config, (config2) => {
     applyIosDirectionConfig(config2.modResults, locales);
-    delete config2.modResults.ExpoSvelteDirectEngine;
     return config2;
   });
   if (locales.length > 0) {

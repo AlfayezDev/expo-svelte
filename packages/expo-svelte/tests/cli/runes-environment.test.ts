@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { expoEnvironment } from "../../src/build.ts";
-import { componentOptions, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesOption } from "../../src/compile-options.ts";
+import { componentOptions, runesOption } from "../../src/compile-options.ts";
 import { resolveSvelteOptions } from "../../src/vite-native/options.ts";
 
 /**
  * What the runes-mode default (`compiler/runes-default.test.ts`) does outside the compiler: the Vite plugin's web target hands SvelteKit the option and vite-plugin-svelte applies it
- * (`fixtures/web-runes-probe.ts`, under Node, in the QA app), and native options default `runes` to `true` while honoring explicit `runes: false` / `EXPO_SVELTE_RUNES`.
+ * (`fixtures/web-runes-probe.ts`, under Node, in the QA app), and native options default `runes` to `true` while honoring explicit `runes: false`.
  */
 const root = resolve(import.meta.dirname, "../../../..");
 const app = "/work/app/src/routes/counter/+mobile.svelte";
@@ -30,24 +30,13 @@ describe("the web target of the Vite plugin", () => {
   }, 60_000);
 });
 
-describe("the native Vite options and environment", () => {
-  const saved = process.env[RUNES_ENVIRONMENT_VARIABLE];
-  afterEach(() => {
-    if (saved === undefined) delete process.env[RUNES_ENVIRONMENT_VARIABLE]; else process.env[RUNES_ENVIRONMENT_VARIABLE] = saved;
-  });
-
-  test("runes defaults to true and respects explicit false / EXPO_SVELTE_RUNES", () => {
-    delete process.env[RUNES_ENVIRONMENT_VARIABLE];
-    expect(runesDefaultEnabled()).toBe(true);
+describe("the native Vite options", () => {
+  test("runes defaults to true and respects explicit false", () => {
     expect(resolveSvelteOptions({ root }).runes).toBe(true);
     expect(resolveSvelteOptions({ root, runes: false }).runes).toBe(false);
-    process.env[RUNES_ENVIRONMENT_VARIABLE] = "0";
-    expect(runesDefaultEnabled()).toBe(false);
-    expect(runesOption(app)).toBeUndefined();
-    expect(componentOptions(app).runes).toBeUndefined();
-    process.env[RUNES_ENVIRONMENT_VARIABLE] = "1";
-    expect(runesDefaultEnabled()).toBe(true);
-    expect(componentOptions(app).runes).toBe(true);
+    expect(runesOption(app, false)).toBeUndefined();
+    expect(componentOptions(app, false).runes).toBeUndefined();
+    expect(componentOptions(app, true).runes).toBe(true);
   });
 
   test("expoEnvironment resolves localhost IPv4-first", () => {

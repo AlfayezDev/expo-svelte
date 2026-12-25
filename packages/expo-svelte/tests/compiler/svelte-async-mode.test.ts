@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { compile } from "svelte/compiler";
-import { ASYNC_ENVIRONMENT_VARIABLE, componentOptions, moduleOptions } from "../../src/compile-options.ts";
+import { componentOptions, moduleOptions } from "../../src/compile-options.ts";
 import { repoRoot } from "../support/paths.ts";
 
 /**
@@ -34,21 +34,12 @@ test("the Vite native transform compiles components and modules without Svelte's
   expect(transformSrc).toContain("componentOptions(id, options.runes, options.async)");
   expect(transformSrc).toContain("moduleOptions(id, options.async)");
   // Without the app's setting there is no async option for either.
-  const saved = process.env[ASYNC_ENVIRONMENT_VARIABLE];
-  delete process.env[ASYNC_ENVIRONMENT_VARIABLE];
-  try {
-    const options = componentOptions("/app/src/Probe.svelte");
-    expect(options.experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
-    expect(moduleOptions("/app/src/probe.svelte.ts")).toEqual({ filename: "/app/src/probe.svelte.ts", dev: false, generate: "client" });
-    // With those options a component imports no flag module; with `async: true` added (the probe's control, and what the app's setting does) it does, so the assertion can fail.
-    const probe = "<script>let { a } = $props();</script><native-view>{a}</native-view>";
-    expect(compile(probe, options).js.code).not.toContain("svelte/internal/flags/async");
-    expect(compile(probe, { ...options, experimental: { ...options.experimental, async: true } }).js.code).toContain("svelte/internal/flags/async");
-    process.env[ASYNC_ENVIRONMENT_VARIABLE] = "1";
-    expect(compile(probe, componentOptions("/app/src/Probe.svelte")).js.code).toContain("svelte/internal/flags/async");
-  } finally {
-    if (saved === undefined) delete process.env[ASYNC_ENVIRONMENT_VARIABLE]; else process.env[ASYNC_ENVIRONMENT_VARIABLE] = saved;
-  }
+  const options = componentOptions("/app/src/Probe.svelte");
+  expect(options.experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
+  expect(moduleOptions("/app/src/probe.svelte.ts")).toEqual({ filename: "/app/src/probe.svelte.ts", dev: false, generate: "client" });
+  const probe = "<script>let { a } = $props();</script><native-view>{a}</native-view>";
+  expect(compile(probe, options).js.code).not.toContain("svelte/internal/flags/async");
+  expect(compile(probe, componentOptions("/app/src/Probe.svelte", true, true)).js.code).toContain("svelte/internal/flags/async");
 });
 
 test("the Vite plugin forwards the SvelteKit options, where the web build turns async mode on, to the web target only", () => {

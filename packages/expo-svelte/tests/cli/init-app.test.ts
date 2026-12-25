@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { patchFiles } from "../../src/doctor/patches.ts";
 import { createProject } from "../support/project.ts";
 import { peerVersion } from "../support/versions.ts";
 import { fixture, library, readJson, initProjects } from "./support/init-project.ts";
@@ -71,7 +70,6 @@ describe("init in a fresh sv project", () => {
     expect(yaml).toContain(`  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(yaml).not.toContain("patchedDependencies:");
     expect(existsSync(join(root, "patches/expo-svelte"))).toBe(false);
-    expect(patchFiles()).toEqual([]);
   });
 
   test("scaffolds Vite-native (no metro.config.cjs), app.json named after the project, peer expoSvelte() in vite.config.ts, first routes and .gitignore", () => {
@@ -289,7 +287,6 @@ describe("init in a project that already has things", () => {
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
     for (const name of ["lottie-react-native", "react-native-maps", "react-native-pdf", "react-native-video"]) {
       expect([name, yaml.includes(name)]).toEqual([name, false]);
-      expect(patchFiles().some((patch) => patch.package === name)).toBe(false);
     }
     expect(result.out).toContain("expo-modules-core@59.0.1");
     expect(result.out).toContain("no longer needed");

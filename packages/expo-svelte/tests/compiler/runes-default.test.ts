@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compile } from "svelte/compiler";
-import { componentOptions, isLibrarySource, RUNES_ENVIRONMENT_VARIABLE, runesDefaultEnabled, runesOption, webDynamicCompileOptions, withWebRunes } from "../../src/compile-options.ts";
+import { componentOptions, isLibrarySource, runesOption, webDynamicCompileOptions, withWebRunes } from "../../src/compile-options.ts";
 import { sourceDirectory } from "../../src/package-root.ts";
 import { createProject } from "../support/project.ts";
 
@@ -73,13 +73,6 @@ describe("which files are compiled in runes mode", () => {
     // The control: without the default some of them would be inferred as legacy.
     const inferred = files.filter((file) => !compile(readFileSync(file, "utf8"), { filename: file, generate: "client", experimental: { customRenderer: "expo-svelte/renderer" } }).metadata.runes);
     expect(inferred.length).toBeGreaterThan(0);
-  });
-
-  test("`runes` is read from the environment: unset or anything but off leaves the default on", () => {
-    expect(runesDefaultEnabled({})).toBe(true);
-    expect(runesDefaultEnabled({ [RUNES_ENVIRONMENT_VARIABLE]: "" })).toBe(true);
-    expect(runesDefaultEnabled({ [RUNES_ENVIRONMENT_VARIABLE]: "1" })).toBe(true);
-    for (const off of ["0", "false", "FALSE", "off", "no", " 0 "]) expect(runesDefaultEnabled({ [RUNES_ENVIRONMENT_VARIABLE]: off })).toBe(false);
   });
 });
 

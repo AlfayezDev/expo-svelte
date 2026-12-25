@@ -6,6 +6,6 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/lib/native/**/*", "src/routes/**/+mobile.svelte", "src/routes/**/+layout.mobile.svelte", "src/routes/**/+error.mobile.svelte", "metro.config.cjs"],
+  "include": ["src/lib/native/**/*", "src/routes/**/+mobile.svelte", "src/routes/**/+layout.mobile.svelte", "src/routes/**/+error.mobile.svelte"],
   "exclude": ["node_modules", "build", ".expo-svelte"]
 }

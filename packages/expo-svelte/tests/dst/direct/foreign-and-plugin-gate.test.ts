@@ -3,8 +3,7 @@
  *   - Topologies T1-T4: pure Svelte (0 Fabric), Foreign leaf (intrinsic measure, no double-transform,
  *     passive touch forwarding, live `expoViewHandle.nativeTag` getter, disjoint Fabric tags),
  *     T3/T4 cohesive `F_FOREIGN` subtree islands with 0 `registryLeaks`.
- *   - Opt-in `fabric: false` Android plugin gate (`linkVendored`, `splitLinks`, `applyHeadlessSettings`,
- *     and no worklets transform).
+ *   - Headless Android plugin gate (`applyHeadlessSettings` and no worklets transform).
  */
 
 import { describe, test, expect } from 'bun:test';

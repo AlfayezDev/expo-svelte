@@ -175,8 +175,6 @@ export interface AnimationDriver {
     layout(node: NativeNode): Rect | null;
     /** The node's own size, before any transform (`clientWidth`, `clientHeight`, a computed `width`). Null when the node has no view yet. */
     size(node: NativeNode): Size | null;
-    /** A node's animations are over and its own values are back: the host lets go of what Reanimated remembers of the node's last animated values (`fabric/animation.ts`, `forgetAnimatedValues`). */
-    forget(node: NativeNode): void;
 }
 export declare function setAnimationDriver(driver: AnimationDriver | null): void;
 /** What plays when there is no host (a tree built without a surface): nothing moves, and the animation finishes at once, so a transition's outro still ends and its node still goes. */
@@ -297,8 +295,6 @@ export declare class NativeNode {
     getBoundingClientRect(): DOMRectReadOnly;
     get clientWidth(): number;
     get clientHeight(): number;
-    /** The node's animations are over and its own values are back (`fabric/transitions.ts`): the host lets go of what Reanimated remembers of the node's last animated values. */
-    forgetAnimated(): void;
     /** `transition:draw` asks an SVG path for its length; a native element has none, so the transition has nothing to draw (its other properties still play). */
     getTotalLength(): number;
     /** Svelte's `flip` asks for the zoom: a native view has none, and answering here keeps it from walking up the parents. */

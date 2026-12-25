@@ -2,12 +2,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { androidAdaptive, runChecks, storePath, type Check, type Context } from "../../src/doctor/checks.ts";
-import { patchedDependenciesOfYaml } from "../../src/doctor/declared.ts";
-import { parsePatch } from "../../src/doctor/hunks.ts";
 import { formatReport, runDoctor } from "../../src/doctor/index.ts";
 import { findPackage } from "../../src/doctor/resolve.ts";
 import { expoPluginFinding, viteFinding, withoutJsComments } from "../../src/doctor/integration.ts";
-import { patchFiles, patchKey, patchSpecs } from "../../src/doctor/patches.ts";
 import { compareVersions, parseVersion, satisfies } from "../../src/doctor/semver.ts";
 import { createRequire } from "node:module";
 import { peerRange, peerVersion } from "../support/versions.ts";
@@ -28,7 +25,6 @@ function check(options: FakeApp = {}, context: Partial<Context> = {}): { root: s
 }
 const failed = (checks: Check[]) => checks.filter((entry) => entry.status === "fail");
 const find = (checks: Check[], text: string) => checks.find((entry) => entry.message.includes(text));
-const patchChecks = (checks: Check[]) => checks.filter((entry) => entry.group === "patches");
 
 describe("an app that is set up", () => {
   const { checks } = check();
@@ -36,12 +32,6 @@ describe("an app that is set up", () => {
   test("passes every check", () => {
     expect(failed(checks)).toEqual([]);
     expect(checks.filter((entry) => entry.status === "unknown")).toEqual([]);
-  });
-
-  test("looks at every patch of the library, each as applied", () => {
-    const patches = patchFiles();
-    expect(patchChecks(checks).map((entry) => entry.status)).toEqual(patches.map(() => "pass"));
-    for (const patch of patches) expect(find(checks, `${patchKey(patch)} applied`), patchKey(patch)).toBeDefined();
   });
 
   test("names the versions it found, the renderer build of Svelte among them", () => {
@@ -136,14 +126,8 @@ describe("a library installed at a path with an \"=\" in it", () => {
   });
 });
 
-describe("consumer patches (none required)", () => {
-  test("the library ships zero consumer patches", () => {
-    expect(patchFiles()).toEqual([]);
-    expect(patchChecks(check().checks)).toEqual([]);
-    expect(patchSpecs).toEqual([]);
-  });
-
-  test("optional SvelteKit needs no patch and is skipped cleanly when absent", () => {
+describe("optional peers", () => {
+  test("optional SvelteKit is skipped cleanly when absent", () => {
     const optional = check({ without: ["@sveltejs/kit"] }).checks;
     expect(failed(optional)).toEqual([]);
     expect(find(optional, "optional peer dependencies not installed, nothing to check:")?.message).toContain("@sveltejs/kit");
@@ -423,39 +407,6 @@ describe("the app's configs", () => {
   });
 });
 
-describe("what is declared", () => {
-  test("patchedDependencies of a pnpm-workspace.yaml, quoted or not, and what follows it", () => {
-    const yaml = [
-      "packages:", "  - apps/*", "patchedDependencies:", "# the library's patches", '  "@sveltejs/kit@3.0.0-next.27": packages/expo-svelte/patches/kit.patch  # a comment', "  expo-modules-core@59.0.1: 'patches/a b.patch'",
-      `  react-native-pdf@7.0.3: "patches/pdf.patch"`, "overrides:", "  other@1.0.0: patches/not-a-patch", "",
-    ].join("\n");
-    expect([...patchedDependenciesOfYaml(yaml)]).toEqual([
-      ["@sveltejs/kit@3.0.0-next.27", "packages/expo-svelte/patches/kit.patch"], ["expo-modules-core@59.0.1", "patches/a b.patch"], ["react-native-pdf@7.0.3", "patches/pdf.patch"],
-    ]);
-    expect(patchedDependenciesOfYaml("packages: []\n").size).toBe(0);
-  });
-});
-
-describe("the patch files", () => {
-  test("a file of the library parses into its files and hunks, a removed line that looks like a header included", () => {
-    const patch = ["diff --git a/x.txt b/x.txt", "index 1..2 100644", "--- a/x.txt", "+++ b/x.txt", "@@ -1,3 +1,3 @@", " keep", "--- looks like a header", "+++ looks like a header", " end",
-      "diff --git a/new.txt b/new.txt", "new file mode 100644", "--- /dev/null", "+++ b/new.txt", "@@ -0,0 +1,2 @@", "+one", "+two", "\\ No newline at end of file", ""].join("\n");
-    expect(parsePatch(patch)).toEqual([
-      { path: "x.txt", created: false, removed: false, hunks: [{ before: ["keep", "-- looks like a header", "end"], after: ["keep", "++ looks like a header", "end"] }] },
-      { path: "new.txt", created: true, removed: false, hunks: [{ before: [], after: ["one", "two"] }] },
-    ]);
-  });
-
-  test("every patch of the library parses, with hunks, and names a package the doctor knows", () => {
-    for (const patch of patchFiles()) {
-      const files = parsePatch(readFileSync(patch.path, "utf8"));
-      expect(files.length, patch.file).toBeGreaterThan(0);
-      for (const file of files) expect(file.hunks.length, `${patch.file}: ${file.path}`).toBeGreaterThan(0);
-      expect(patchSpecs.some((spec) => spec.package === patch.package), patch.file).toBe(true);
-    }
-  });
-});
-
 describe("the report and the exit status", () => {
   const output = () => { const lines: string[] = []; return { lines, write: (text: string) => { lines.push(text); }, text: () => lines.join("") }; };
 
@@ -513,7 +464,7 @@ describe("the report and the exit status", () => {
   });
 
   test("the words are coloured only when asked", () => {
-    const text = formatReport([{ group: "patches", status: "fail", message: "m", fix: "f" }], { color: true });
+    const text = formatReport([{ group: "environment", status: "fail", message: "m", fix: "f" }], { color: true });
     expect(text).toContain("\u001b[31mFAIL\u001b[0m");
   });
 });

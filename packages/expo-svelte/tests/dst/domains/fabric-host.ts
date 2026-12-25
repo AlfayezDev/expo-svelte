@@ -6,7 +6,7 @@
  *   fresh per seed via `tests/support/bundle.ts` (`bundle` + `evaluate`) against a strict Fabric
  *   ShadowTree + `SvelteEngine` (`flushVisualBatch` / `setInteractiveState`) model.
  * - Drives REAL `src/runtime/responder.ts` (`createResponder`), REAL `src/runtime/pressability.ts`
- *   (`Pressability`), REAL `src/fabric/engine-animator.ts` (`tryEngineAnimate`, `engineDrawnTransform`),
+ *   (`Pressability`), REAL `src/runtime/engine-animator.ts` (`tryEngineAnimate`),
  *   and REAL `src/runtime/navigation.ts` (`encodeNativeID` / `decodeRecords`).
  */
 

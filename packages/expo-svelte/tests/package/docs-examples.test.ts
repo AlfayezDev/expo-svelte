@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { patchFiles } from "../../src/doctor/patches.ts";
 import { satisfies } from "../../src/doctor/semver.ts";
 import { appDependencies } from "../../src/init-app.ts";
 import { requiredSvelte } from "../../src/svelte-build.ts";
@@ -32,9 +31,6 @@ describe("examples/minimal is what init writes", () => {
     for (const [name, version] of Object.entries(appDependencies)) expect(minimal.dependencies[name], name).toBe(version);
     const peers = (JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")) as { peerDependencies: Record<string, string> }).peerDependencies;
     for (const [name, version] of Object.entries(appDependencies)) expect(satisfies(version.replace(/^[\^~]/, ""), peers[name] ?? "*"), `${name} ${version} satisfies ${peers[name]}`).toBe(true);
-    for (const patch of patchFiles().filter((entry) => ["react-native-gesture-handler", "react-native-reanimated", "react-native-worklets"].includes(entry.package))) {
-      expect(appDependencies[patch.package]).toBe(patch.version);
-    }
     expect(minimal.main).toBe(".expo-svelte/entry.ts");
     // examples/minimal's script for the doctor has the name init gives it (`pnpm doctor` is pnpm's own command).
     expect(minimal.scripts["check-setup"]).toBe("expo-svelte doctor");

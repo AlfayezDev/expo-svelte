@@ -1,15 +1,13 @@
 /**
- * Layer 1 Domain 3: `List.svelte` (`<native-list>`), `src/list-recycle.ts`, and `src/vsync-batch.ts` DST.
+ * Layer 1 Domain 3: `List.svelte` (`<native-list>`) and `src/list-recycle.ts` DST.
  * Mounts `List.svelte` on `NativeNode` via `tests/support/bundle.ts` with deterministic `SimClock` rAF.
  */
 
 import { resolve } from "node:path";
 import { assignRecycleSlots, type RecycleSlot } from "../../../src/list-recycle.ts";
 import type { NativeNode } from "../../../src/renderer.ts";
-import { createVsyncBatch } from "../../../src/vsync-batch.ts";
 import { bundle, evaluate, src } from "../../support/bundle.ts";
 import {
-  assertEq,
   assertInvariant,
   SimClock,
   type DstDomain,
@@ -45,22 +43,18 @@ const collectNodes = (node: NativeNode): NativeNode[] => [node, ...node.getSnaps
 type ListVsyncOp =
   | { kind: "scroll-list"; y: number }
   | { kind: "refresh-same-length-list"; gen: number }
-  | { kind: "heterogeneous-recycle-scroll"; types: number; count: number }
-  | { kind: "vsync-keyed-coalesce"; updates: Array<{ key: number; val: number }> }
-  | { kind: "vsync-reentrant-dispose" };
+  | { kind: "heterogeneous-recycle-scroll"; types: number; count: number };
 
 export const listVsyncDomain: DstDomain<ListVsyncOp> = {
   name: "list-vsync",
-  description: "REAL src/components/List.svelte (<native-list>) + src/list-recycle.ts + src/vsync-batch.ts under virtual rAF and adversarial re-entrancy",
+  description: "REAL src/components/List.svelte (<native-list>) + src/list-recycle.ts under virtual rAF",
   requiredCoverage: [
     "list-window-scroll",
     "list-end-reached",
     "recycle-slot-coverage",
-    "vsync-coalesced",
   ],
   knownBugs: [
     "BUG-TS-10:list-end-reached-stuck-on-same-length-refresh",
-    "BUG-TS-11:vsync-batch-reentrant-dispose-crash",
     "BUG-TS-12:list-window-heterogeneous-slot-leak",
   ],
 
@@ -124,16 +118,13 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
 
     let recycleSlots: RecycleSlot[] = [];
     let lastWindowSize = 0;
-    let vsyncBatchesApplied = 0;
 
     return {
       nextOp(): ListVsyncOp {
         const kind = opRng.weighted<ListVsyncOp["kind"]>([
-          ["scroll-list", 30],
-          ["refresh-same-length-list", hunt ? 15 : 5],
-          ["heterogeneous-recycle-scroll", hunt ? 15 : 15],
-          ["vsync-keyed-coalesce", 22],
-          ["vsync-reentrant-dispose", hunt ? 15 : 5],
+          ["scroll-list", 45],
+          ["refresh-same-length-list", hunt ? 25 : 15],
+          ["heterogeneous-recycle-scroll", hunt ? 30 : 40],
         ]);
         switch (kind) {
           case "scroll-list":
@@ -142,15 +133,6 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
             return { kind: "refresh-same-length-list", gen: opRng.int(1, 1000) };
           case "heterogeneous-recycle-scroll":
             return { kind: "heterogeneous-recycle-scroll", types: hunt ? opRng.int(22, 36) : 2, count: 80 };
-          case "vsync-keyed-coalesce": {
-            const n = opRng.int(3, 10);
-            return {
-              kind: "vsync-keyed-coalesce",
-              updates: Array.from({ length: n }, () => ({ key: opRng.int(1, 4), val: opRng.int(1, 500) })),
-            };
-          }
-          case "vsync-reentrant-dispose":
-            return { kind: "vsync-reentrant-dispose" };
         }
       },
 
@@ -231,55 +213,11 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
             }
             break;
           }
-
-          case "vsync-keyed-coalesce": {
-            const expected = new Map<number, number>();
-            const applied = new Map<number, number>();
-            const batcher = createVsyncBatch<{ key: number; val: number }>(
-              (batch) => {
-                vsyncBatchesApplied++;
-                for (const item of batch) applied.set(item.key, item.val);
-              },
-              { keyOf: (item) => item.key, overflow: "flush-now" },
-            );
-            for (const u of op.updates) {
-              expected.set(u.key, u.val);
-              batcher.push(u);
-            }
-            await clock.advanceByAsync(32);
-            for (const [k, v] of expected) {
-              assertEq(applied.get(k), v, `VsyncBatch coalesced value mismatch for key=${k}`);
-            }
-            batcher.dispose();
-            ledger.hit("vsync-coalesced");
-            break;
-          }
-
-          case "vsync-reentrant-dispose": {
-            if (!hunt) break;
-            const batcher = createVsyncBatch<{ key: number; val: number }>(
-              () => {
-                batcher.dispose();
-              },
-              { keyOf: (item) => item.key, maxQueue: 2, overflow: "flush-now" },
-            );
-            batcher.push({ key: 1, val: 10 });
-            batcher.push({ key: 2, val: 20 });
-            try {
-              batcher.push({ key: 3, val: 30 });
-            } catch (err) {
-              throw new Error(
-                `[BUG-TS-11] createVsyncBatch crashed on re-entrant dispose() during overflow flush-now: ${err instanceof Error ? err.message : String(err)}`,
-                { cause: err },
-              );
-            }
-            break;
-          }
         }
       },
 
       checkInvariants(): void {
-        assertInvariant(lastWindowSize >= 0 && vsyncBatchesApplied >= 0, "Counter invariant");
+        assertInvariant(lastWindowSize >= 0, "Counter invariant");
       },
 
       snapshot() {
@@ -287,7 +225,6 @@ export const listVsyncDomain: DstDomain<ListVsyncOp> = {
           endReachedCount,
           lastWindowSize,
           recycleSlotsLen: recycleSlots.length,
-          vsyncBatchesApplied,
         };
       },
 

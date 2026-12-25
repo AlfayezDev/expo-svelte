@@ -4,10 +4,9 @@
  */
 import { classStyle, dynamicStyleOf, stateStylesOf } from "./classes.ts";
 import { parseStyleStrings } from "./html-style.ts";
-import { extractUiStyle, hasUiSignal, isUiSignal } from "./ui-state-core.ts";
 
 function plainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype && !("_isReanimatedSharedValue" in value) && !isUiSignal(value);
+  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 }
 
 function cloneFirstStyle(value: unknown): unknown {
@@ -106,7 +105,7 @@ const PRESS_ATTRIBUTES: Readonly<Record<string, string>> = {
 
 const HIDDEN_PROPS = new Set([
   "nativeProps", "nativeClass", "nativeBase", "nativeStyle", "nativeHtml", "nativeRasterIcon",
-  "nativeForm", "nativeButton", "nativeUiDrive", "nativeUiStyle", "children", "class", "id",
+  "nativeForm", "nativeButton", "children", "class", "id",
 ]);
 
 function hidden(key: string): boolean {
@@ -118,9 +117,9 @@ function hidden(key: string): boolean {
  * Svelte internals, `class`, `id`, `children`, and `data-*` are omitted, except `data-testid` which forwards to native
  * `testID` when no explicit `testID` is set. `ref` stays in the result for the host to peel off (callback or boxed
  * object ref). Svelte stringifies a `style` attribute on every element, so a string `style` is dropped and
- * `nativeStyle` (or `nativeUiStyle` for UI-thread drive bindings) carries the style object. Host markers
- * (`nativeHtml`, `nativeRasterIcon`, `nativeForm`, `nativeButton`, `nativeUiDrive`) stay on the node for the host and
- * renderer to read, `nativeClass` carries compiled class styles, and `nativeBase` carries element defaults (e.g. `hr`).
+ * `nativeStyle` carries the style object. Host markers (`nativeHtml`, `nativeRasterIcon`, `nativeForm`,
+ * `nativeButton`) stay on the node for the host and renderer to read, `nativeClass` carries compiled class
+ * styles, and `nativeBase` carries element defaults (e.g. `hr`).
  */
 export function mergeHostProps(attributes: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const legacy = attributes.nativeProps;
@@ -150,12 +149,8 @@ export function mergeHostProps(attributes: Readonly<Record<string, unknown>>): R
   }
   if (merged.testID === undefined && dataTestId !== undefined) merged.testID = dataTestId;
   // A style that is text only when the app runs (`style={text}` of an HTML element, alone or beside `style:` directives, which makes an array of it) is parsed; one written in the source was converted when the file was built.
-  const rawStyle = attributes.nativeUiStyle !== undefined ? attributes.nativeUiStyle : attributes.nativeStyle;
-  if (rawStyle !== undefined) {
-    const parsed = parseStyleStrings(rawStyle);
-    merged.style = hasUiSignal(parsed) ? extractUiStyle(parsed).staticStyle : parsed;
-  } else if (merged.style !== undefined && hasUiSignal(merged.style)) {
-    merged.style = extractUiStyle(merged.style).staticStyle;
+  if (attributes.nativeStyle !== undefined) {
+    merged.style = parseStyleStrings(attributes.nativeStyle);
   }
   // The style of a lowered tag's `class` (`hostClass`), under its own style as on a component.
   const fromClass = attributes.nativeClass;
@@ -187,7 +182,7 @@ export function peekMergedHostProps(attributes: Readonly<Record<string, unknown>
   if (!anyKeys) return EMPTY_READONLY_PROPS;
   if (!extraKeys && legacy && typeof legacy === "object") {
     const rec = legacy as Record<string, unknown>;
-    if (!("data-testid" in rec) && (rec.style === undefined || !hasUiSignal(rec.style))) {
+    if (!("data-testid" in rec)) {
       return rec;
     }
   }

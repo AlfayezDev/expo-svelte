@@ -415,7 +415,6 @@ describe("the React Native flags every app gets", () => {
     expect(defaultAndroidFeatureFlags).toEqual({ disableViewPreallocationAndroid: true, enablePreparedTextLayout: true });
     expect(androidFeatureFlagsFor()).toEqual({ disableViewPreallocationAndroid: true, enablePreparedTextLayout: true });
     expect(androidFeatureFlagsFor({ androidFeatureFlags: { enablePreparedTextLayout: false } })).toEqual({ disableViewPreallocationAndroid: true, enablePreparedTextLayout: false });
-    expect(androidFeatureFlagsFor({ androidViewRecycling: true })).toMatchObject({ disableViewPreallocationAndroid: true, enableViewRecyclingForView: true });
   });
 });
 

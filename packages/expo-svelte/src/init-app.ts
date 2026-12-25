@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
-import { patchFiles, patchKey, type PatchFile } from "./doctor/patches.ts";
 import { packageRoot } from "./package-root.ts";
 import { isMobileLayoutFile, isMobilePageFile } from "./route-tree.ts";
 import { requiredSvelte } from "./svelte-build.ts";
@@ -33,8 +32,6 @@ export const expoNativePackages: Readonly<Record<string, string>> = {
   "expo-modules-jsi": "59.0.1",
 };
 
-/** Packages whose patch every app needs (none for core Direct Svelte Engine apps). */
-const alwaysPatched: readonly string[] = [];
 // The package's own name: Expo finds the package's `app.plugin.js`, the same plugin as `expo-svelte/app.plugin` and `expo-svelte/app.plugin.js` (the file's name, which a hand-written entry may have: init keeps it and adds no second one).
 const plugin = "expo-svelte";
 const pluginNames: readonly string[] = [plugin, `${plugin}/app.plugin`, `${plugin}/app.plugin.js`];
@@ -492,11 +489,10 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
     return plan;
   }
   if (!existsSync(join(root, "pnpm-lock.yaml")) && !existsSync(join(root, "pnpm-workspace.yaml")) && (existsSync(join(root, "package-lock.json")) || existsSync(join(root, "yarn.lock")) || existsSync(join(root, "bun.lock")) || existsSync(join(root, "bun.lockb")))) {
-    plan.problems.push("This project uses another package manager than pnpm. The library's patches are pnpm's (`patchedDependencies`): create the project with pnpm (`npx sv create`, then choose pnpm) or move it to pnpm first.");
+    plan.problems.push("This project uses another package manager than pnpm. `expo-svelte init` manages overrides and store settings in `pnpm-workspace.yaml`: create the project with pnpm (`npx sv create`, then choose pnpm) or move it to pnpm first.");
     return plan;
   }
   let manifestText = packageText;
-  const patches = patchFiles();
   let pkg: PackagePlan;
   try {
     pkg = planPackageJson(manifestText, options);
@@ -509,22 +505,16 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   plan.changes.push(pkg.changed ? { path: "package.json", action: "edit", summary: pkg.summary.join(", "), text: pkg.text } : { path: "package.json", action: "keep", summary: "has everything" });
 
   const names = appNames(pkg.name, options);
-  const manifest = JSON.parse(manifestText) as Manifest;
 
-  // Consumer apps need zero patches (`@sveltejs/kit` routes are filtered at runtime; `expo-modules-core` runs unpatched).
-  const needed: PatchFile[] = patches.filter((patch) => alwaysPatched.includes(patch.package));
-
-  // pnpm-workspace.yaml: allowBuilds, overrides, patchedDependencies.
+  // pnpm-workspace.yaml: allowBuilds, overrides.
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
   const overrides: Record<string, string> = { ...expoNativePackages };
   const reactNative = appDependencies["react-native"];
   if (reactNative !== undefined) overrides["@react-native/metro-config"] = reactNative;
-  const patched: Record<string, string> = Object.fromEntries(needed.map((patch) => [patchKey(patch), `patches/expo-svelte/${patch.file}`]));
   const workspaceBlocks: Record<string, Readonly<Record<string, string>>> = {
     allowBuilds: { esbuild: "true" },
     overrides,
-    ...(Object.keys(patched).length > 0 ? { patchedDependencies: patched } : {}),
   };
   const merged = mergeWorkspaceYaml(workspaceText ?? "", workspaceBlocks, { virtualStoreDirMaxLength: virtualStoreDirMaxLength });
   // What init can edit is written (a block next to one in flow style, the limit), and what it cannot is listed: the entries of a block written in flow style, and everything for a file that is one flow mapping.
@@ -550,23 +540,7 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
         plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, which is no longer needed: you can remove that entry and patches/expo-svelte/expo-modules-core@*.patch.`);
         continue;
       }
-      const same = needed.find((patch) => patch.package === pkgName && patch.version !== key.slice(at + 1));
-      if (same) plan.warnings.push(`pnpm-workspace.yaml declares a patch for ${key}, and the library's is for ${same.version}: remove the entry, or pnpm stops with ERR_PNPM_UNUSED_PATCH.`);
     }
-  }
-
-  if (needed.length > 0) {
-    const copied: string[] = [];
-    const replaced: string[] = [];
-    for (const patch of needed) {
-      const target = join(root, "patches/expo-svelte", patch.file);
-      const content = readFileSync(patch.path);
-      const current = existsSync(target) ? readFileSync(target) : undefined;
-      if (current?.equals(content)) continue;
-      plan.changes.push({ path: relative(root, target), action: current === undefined ? "create" : "edit", summary: current === undefined ? "the library's patch" : "differs from the installed library's copy: replaced", text: content });
-      (current === undefined ? copied : replaced).push(patch.file);
-    }
-    if (copied.length === 0 && replaced.length === 0) plan.changes.push({ path: "patches/expo-svelte", action: "keep", summary: `${plural(needed.length, "patch")} up to date` });
   }
 
   // Warn if a legacy metro.config.* exists: Expo Svelte bundles natively with Vite 8 via vite.config.
@@ -609,6 +583,7 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
     return isMobilePageFile(name);
   });
   // The starter's routes share a theme that follows the system's light or dark mode.
+  const manifest = JSON.parse(manifestText) as Record<string, unknown>;
   const theme = starterTheme(root, manifest);
   if ((createLayout || createScreens) && !theme.exists) plan.changes.push({ path: theme.path, action: "create", summary: "light and dark colours for the native screens", text: themeModule });
   if (createLayout) plan.changes.push({ path: "src/routes/+layout.mobile.svelte", action: "create", summary: "the app shell", text: layoutRoute(theme.from("src/routes")) });

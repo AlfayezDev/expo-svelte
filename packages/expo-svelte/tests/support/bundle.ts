@@ -96,7 +96,7 @@ function keyOf(options: BundleOptions): string | undefined {
   if (uncacheable && !options.cacheKey) return undefined;
   const serialisable = Object.fromEntries(Object.entries(options).filter(([name]) => name !== "plugins" && name !== "compiled"));
   // The environment the compile options read: a test that changes it gets a bundle of its own.
-  const environment = [process.env.EXPO_SVELTE_RUNES, process.env.EXPO_SVELTE_ASYNC, process.env.EXPO_SVELTE_TEST_ASYNC];
+  const environment = [process.env.EXPO_SVELTE_TEST_ASYNC];
   return JSON.stringify({ ...serialisable, compiled: typeof options.compiled === "function" ? "function" : options.compiled, environment });
 }
 

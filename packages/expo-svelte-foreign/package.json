@@ -43,8 +43,5 @@
     "react": {
       "optional": true
     }
-  },
-  "scripts": {
-    "test": "bun test --timeout 60000"
   }
 }

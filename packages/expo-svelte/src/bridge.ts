@@ -6,7 +6,6 @@
  * `expo-svelte/bridge` and register their adapter factory on startup.
  */
 export {
-  flush,
   flushHostNode,
   hostHandleFor,
   registerForeignSlotAdapterFactory,
@@ -33,11 +32,9 @@ export const resolveAssetSource: (
   source: unknown,
 ) => { uri?: string; width?: number; height?: number; scale?: number } | null = _resolveAssetSource as never;
 
-export { requireOptionalNativeModule } from "./runtime/deps-expo.ts";
-export { wantsAnimation } from "./runtime/animation-keys.ts";
 export { parseColorArgb, parseColorRgba } from "./runtime/color-parse.ts";
 export { flattenStyle } from "./runtime/flatten-style.ts";
-export { nativeModule, turboModule } from "./native-modules.ts";
+export { turboModule } from "./native-modules.ts";
 export { registerRasterIconSvgFallback, type RasterIconSvgFallback } from "./components/RasterIcon.svelte";
 export {
   clearImageDiskCache,
@@ -47,4 +44,3 @@ export {
   type NativeImagePrefetchOptions,
   type NativeImageSource,
 } from "./image-cache.ts";
-export type { BlurTint } from "./runtime/blur.ts";

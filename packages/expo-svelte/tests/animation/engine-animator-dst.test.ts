@@ -12,7 +12,7 @@ beforeAll(() => {
 });
 afterAll(() => { globals.restore(); });
 
-describe("EngineAnimator spec packing and scroll interpolation", () => {
+describe("EngineAnimator spec packing", () => {
   test("packEngineSpec packs paint-only opacity/transform/color/radius tracks and rejects layout/3D/%", () => {
     const paint = parseKeyframes([
       { opacity: "0", transform: "translate(12px, -8px) scale(0.9) rotate(15deg)", backgroundColor: "#ff0000", borderRadius: "4px", borderColor: "#00ff00" },
@@ -39,31 +39,9 @@ describe("EngineAnimator spec packing and scroll interpolation", () => {
     const originSpec = parseKeyframes([{ transformOrigin: "0% 0%", transform: "scale(0.5)" }, { transformOrigin: "0% 0%", transform: "scale(1)" }], { duration: 200 }, () => {});
     expect(packEngineSpec(originSpec)).toBeNull();
   });
-
-  test("evalScrollInterpolate & evalScrollSticky match ScrollRules edge cases", async () => {
-    const built = await bundle({
-      entry: `export { evalScrollInterpolate, evalScrollSticky } from ${JSON.stringify(src("scroll-drive.ts"))};`,
-      stubs: baseStubs("android"),
-    });
-    const { evalScrollInterpolate, evalScrollSticky } = await evaluate<{
-      evalScrollInterpolate: (x: number, ins: number[], outs: number[], l?: string, r?: string) => number;
-      evalScrollSticky: (s: number, start: number, end?: number) => number;
-    }>(built.code);
-    const ins = [0, 100, 300];
-    const outs = [1, 0.5, 0];
-    expect(evalScrollInterpolate(-50, ins, outs, "clamp", "clamp")).toBe(1);
-    expect(evalScrollInterpolate(50, ins, outs)).toBeCloseTo(0.75, 5);
-    expect(evalScrollInterpolate(200, ins, outs)).toBeCloseTo(0.25, 5);
-    expect(evalScrollInterpolate(500, ins, outs, "clamp", "extend")).toBeCloseTo(-0.5, 5);
-    expect(evalScrollInterpolate(-25, ins, outs, "identity", "clamp")).toBe(-25);
-    expect(evalScrollSticky(40, 100, 300)).toBe(0);
-    expect(evalScrollSticky(180, 100, 300)).toBe(80);
-    expect(evalScrollSticky(500, 100, 300)).toBe(200);
-    expect(evalScrollSticky(500, 100)).toBe(400);
-  });
 });
 
-describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and ScrollDrive)", () => {
+describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator)", () => {
   async function mountHarness() {
     const animStarts: Array<{ id: number; tag: number; delayMs: number; durationMs: number; fill: number; trackMask: number; transforms: number[] | null; opacities: number[] | null }> = [];
     const animCancels: Array<{ id: number; tag: number }> = [];
@@ -205,26 +183,15 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
 
     const appSource = `
       <script lang="ts">
-        import {
-          bindScrollDrive, scrollInterpolate, scrollColor, scrollSticky, scrollHide, scrollThreshold,
-        } from ${JSON.stringify(src("scroll-drive.ts"))};
-        import { uiDrive, scrollY, interpolate } from ${JSON.stringify(src("ui-state.ts"))};
         import { armNativeFlip } from ${JSON.stringify(src("runtime/engine-animator.ts"))};
         import type { HostHandle } from ${JSON.stringify(src("runtime/host.ts"))};
         let scrollRef: HostHandle | null = $state(null);
         let boxRef: HostHandle | null = $state(null);
-        let dynRef: HostHandle | null = $state(null);
-        let showDyn = $state(false);
-        const sy = scrollY(() => scrollRef);
-        export function setShowDyn(v: boolean) { showDyn = v; }
-        export function refs() { return { scrollRef, boxRef, dynRef }; }
-        export { bindScrollDrive, scrollInterpolate, scrollColor, scrollSticky, scrollHide, scrollThreshold, armNativeFlip };
+        export function refs() { return { scrollRef, boxRef }; }
+        export { armNativeFlip };
       </script>
       <native-scroll ref={(h) => { scrollRef = h; }}>
         <native-view ref={(h) => { boxRef = h; }} style={{ width: 100, height: 40 }} />
-        {#if showDyn}
-          <native-view ref={(h) => { dynRef = h; }} use:uiDrive={{ opacity: interpolate(sy, [0, 100], [1, 0]) }} style={{ width: 80, height: 30 }} />
-        {/if}
       </native-scroll>
     `;
 
@@ -261,22 +228,14 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       App: unknown;
       startSurface: (rootTag: number, App: unknown, props: Record<string, unknown>) => Record<string, unknown>;
       stopSurface: (rootTag: number) => void;
-      fabricStats: () => { animationLoaded: boolean; engineInstalled: boolean };
+      fabricStats: () => { directEngine: boolean; engineInstalled: boolean };
     }>(built.code);
 
     const instance = mod.startSurface(11, mod.App, {}) as {
       refs: () => {
         scrollRef: { tag: number; _nativeTag?: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
         boxRef: { tag: number; _nativeTag?: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
-        dynRef: { tag: number; _nativeTag?: number; node: unknown; getBoundingClientRect: () => DOMRectReadOnly } | null;
       };
-      setShowDyn: (v: boolean) => void;
-      bindScrollDrive: typeof import("../../src/scroll-drive.ts").bindScrollDrive;
-      scrollInterpolate: typeof import("../../src/scroll-drive.ts").scrollInterpolate;
-      scrollColor: typeof import("../../src/scroll-drive.ts").scrollColor;
-      scrollSticky: typeof import("../../src/scroll-drive.ts").scrollSticky;
-      scrollHide: typeof import("../../src/scroll-drive.ts").scrollHide;
-      scrollThreshold: typeof import("../../src/scroll-drive.ts").scrollThreshold;
       armNativeFlip: typeof import("../../src/runtime/engine-animator.ts").armNativeFlip;
     };
 
@@ -324,7 +283,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       const r0 = boxNode.getBoundingClientRect();
       expect(r0.x).toBe(10);
       expect(r0.y).toBe(20);
-      expect(h.mod.fabricStats().animationLoaded).toBe(false);
+      expect(h.mod.fabricStats().directEngine).toBe(true);
 
       let finished = false;
       const anim = boxNode.animate(
@@ -336,7 +295,7 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
       );
       anim.onfinish = () => { finished = true; };
 
-      expect(h.mod.fabricStats().animationLoaded).toBe(false);
+      expect(h.mod.fabricStats().directEngine).toBe(true);
       expect(h.animStarts.length).toBe(1);
       expect(h.animStarts[0]!.tag).toBe(boxRef!.tag);
       expect(h.animStarts[0]!.opacities).toEqual([0, 1]);
@@ -361,102 +320,6 @@ describe("mounted Direct Engine with unified MotionGraphCore (EngineAnimator and
 
       expect(h.instance.armNativeFlip(boxRef!, 220, "cubicOut")).toBe(true);
       expect(h.flipArms).toEqual([{ tag: boxRef!.tag, durationMs: 220, easing: 1 }]);
-
-      h.mod.stopSurface(11);
-    } finally {
-      h.installed.restore();
-    }
-  });
-
-  test("bindScrollDrive registers interpolate/color/sticky/hide/threshold via MotionGraphCore and routes threshold events + clean dispose", async () => {
-    const h = await mountHarness();
-    try {
-      const { scrollRef, boxRef } = h.instance.refs();
-      expect(scrollRef).not.toBeNull();
-      expect(boxRef).not.toBeNull();
-
-      const crossings: boolean[] = [];
-      const handle = h.instance.bindScrollDrive(scrollRef!, [
-        h.instance.scrollInterpolate(boxRef!, "opacity", [0, 120], [1, 0]),
-        h.instance.scrollColor(boxRef!, "backgroundColor", [0, 100], ["#00000000", "#ff0000ff"]),
-        h.instance.scrollSticky(boxRef!, 50, 300),
-        h.instance.scrollHide(boxRef!, 56, { threshold: 10, hideUp: true }),
-        h.instance.scrollThreshold(100, (above) => crossings.push(above), { hysteresis: 8 }),
-      ]);
-      await Promise.resolve();
-
-      expect(handle.native).toBe(true);
-      expect(h.scrollLinks).toHaveLength(1);
-      expect(h.scrollLinks[0]!.scrollTag).toBe(scrollRef!.tag);
-      expect(h.propBinds.filter((b) => b.targetTag === boxRef!.tag)).toHaveLength(4);
-      expect(h.derivedOps.map((d) => d.op)).toEqual([12, 13, 14]); // sticky, hide, threshold
-
-      const threshId = h.derivedOps[2]!.id;
-      const THRESHOLD_SEQ = 0x3fffffff;
-      h.host.emit(threshId, "motionFinish", { id: threshId, seq: THRESHOLD_SEQ, finished: true, value: 110 });
-      h.host.emit(threshId, "motionFinish", { id: threshId, seq: THRESHOLD_SEQ, finished: false, value: 80 });
-      expect(crossings).toEqual([true, false]);
-
-      // Dispose unbinds all 4 prop bindings, releases derived+scroll nodes, and ignores subsequent threshold events
-      handle.dispose();
-      await Promise.resolve();
-      expect(h.propUnbinds.length).toBe(4);
-      expect(h.releasedNodes).toContain(threshId);
-      h.host.emit(threshId, "motionFinish", { id: threshId, seq: THRESHOLD_SEQ, finished: true, value: 120 });
-      expect(crossings).toEqual([true, false]);
-
-      h.mod.stopSurface(11);
-    } finally {
-      h.installed.restore();
-    }
-  });
-
-  test("dynamic {#if} use:uiDrive and deferred onTagReady bindScrollDrive attach after flush", async () => {
-    const h = await mountHarness();
-    try {
-      // Dynamically mount {#if showDyn} node with use:uiDrive after initial boot.
-      h.instance.setShowDyn(true);
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      const { dynRef } = h.instance.refs();
-      expect(dynRef).not.toBeNull();
-      expect(dynRef!.tag).toBeGreaterThan(0);
-      expect(h.propBinds.some((b) => b.targetTag === dynRef!.tag)).toBe(true);
-
-      // Deferred bindScrollDrive with uncommitted onTagReady handles attaches when ready.
-      let readyScroll: ((tag: number) => void) | null = null;
-      let readyTarget: ((tag: number) => void) | null = null;
-      const deferredScroll = {
-        tag: -1,
-        onTagReady(fn: (t: number) => void) {
-          readyScroll = fn;
-          return () => { readyScroll = null; };
-        },
-      };
-      const deferredTarget = {
-        tag: -1,
-        onTagReady(fn: (t: number) => void) {
-          readyTarget = fn;
-          return () => { readyTarget = null; };
-        },
-      };
-      const beforeScrolls = h.scrollLinks.length;
-      const beforeBinds = h.propBinds.length;
-      const sd = h.instance.bindScrollDrive(deferredScroll, [
-        h.instance.scrollInterpolate(deferredTarget, "opacity", [0, 100], [1, 0]),
-      ]);
-      expect(sd.native).toBe(true);
-      await Promise.resolve();
-      expect(h.scrollLinks.length).toBe(beforeScrolls);
-      expect(h.propBinds.length).toBe(beforeBinds);
-      readyScroll?.(501);
-      readyTarget?.(502);
-      await Promise.resolve();
-      expect(h.scrollLinks.some((s) => s.scrollTag === 501)).toBe(true);
-      expect(h.propBinds.some((b) => b.targetTag === 502)).toBe(true);
-      sd.dispose();
-      await Promise.resolve();
 
       h.mod.stopSurface(11);
     } finally {

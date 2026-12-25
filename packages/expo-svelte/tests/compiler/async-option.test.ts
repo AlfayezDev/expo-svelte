@@ -1,47 +1,28 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { compile, compileModule } from "svelte/compiler";
-import { ASYNC_ENVIRONMENT_VARIABLE, RUNES_ENVIRONMENT_VARIABLE, asyncEnabled, componentOptions, moduleOptions, withWebAsync } from "../../src/compile-options.ts";
+import { componentOptions, moduleOptions, withWebAsync } from "../../src/compile-options.ts";
 import { sourceDirectory } from "../../src/package-root.ts";
 import { resolveSvelteOptions } from "../../src/vite-native/options.ts";
 import { asyncRun } from "../support/async-run.ts";
 
 /**
- * `withExpoSvelte(config, { async: true })` (and `expoSvelte({ async: true })`): Svelte's async mode, which `router.prepare` needs, as an option of the library instead of an import of Svelte's
- * private flag module. It reaches the transformer through the environment, as `runes` does (`runes-default.test.ts`), is part of Metro's cache key, and compiles every Svelte file the
- * transformer sees with `experimental.async`. `node-modules.test.ts` runs the built transformer with it under plain Node.
+ * `expoSvelte({ async: true })`: Svelte's async mode, which `router.prepare` needs, compiled with `experimental.async`.
  */
 const root = resolve(import.meta.dirname, "../../../..");
 const app = "/work/app/src/routes/counter/+mobile.svelte";
 const library = "/work/app/node_modules/some-svelte-lib/Counter.svelte";
 const own = join(sourceDirectory, "Router.svelte");
 
-const saved = { async: process.env[ASYNC_ENVIRONMENT_VARIABLE], runes: process.env[RUNES_ENVIRONMENT_VARIABLE] };
-afterEach(() => {
-  for (const [name, value] of [[ASYNC_ENVIRONMENT_VARIABLE, saved.async], [RUNES_ENVIRONMENT_VARIABLE, saved.runes]] as const) {
-    if (value === undefined) delete process.env[name]; else process.env[name] = value;
-  }
-});
-
 describe("the setting", () => {
-  test("is off unless the environment turns it on", () => {
-    expect(asyncEnabled({})).toBe(false);
-    expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: "" })).toBe(false);
-    for (const on of ["1", "true", "TRUE", "on", "yes", " 1 "]) expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: on })).toBe(true);
-    for (const off of ["0", "false", "off", "no", "2", "async"]) expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: off })).toBe(false);
-  });
-
   test("resolveSvelteOptions defaults async to false and respects explicit async: true/false", () => {
-    delete process.env[ASYNC_ENVIRONMENT_VARIABLE];
     expect(resolveSvelteOptions({ root }).async).toBe(false);
     expect(resolveSvelteOptions({ root, async: true }).async).toBe(true);
     expect(resolveSvelteOptions({ root, async: false }).async).toBe(false);
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
-    process.env[ASYNC_ENVIRONMENT_VARIABLE] = "1";
-    expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer", async: true });
-    expect(moduleOptions("/work/app/src/lib/state.svelte.ts")).toEqual({ filename: "/work/app/src/lib/state.svelte.ts", dev: false, generate: "client", experimental: { async: true } });
-    process.env[ASYNC_ENVIRONMENT_VARIABLE] = "0";
-    expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
+    expect(componentOptions(app, true, true).experimental).toEqual({ customRenderer: "expo-svelte/renderer", async: true });
+    expect(moduleOptions("/work/app/src/lib/state.svelte.ts", true)).toEqual({ filename: "/work/app/src/lib/state.svelte.ts", dev: false, generate: "client", experimental: { async: true } });
+    expect(componentOptions(app, true, false).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
   });
 });
 

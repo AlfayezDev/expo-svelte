@@ -2,8 +2,7 @@
   import type {} from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import type { ImageProps, ImageStyle } from "react-native";
-  import type { UiStyleProp } from "../ui-state-core.ts";
+  import type { ImageProps } from "react-native";
   import type {
     NativeImageCachePolicy,
     NativeImageContentFit,
@@ -11,9 +10,8 @@
     NativeImageSource,
   } from "../image-cache.ts";
 
-  type NativeImageProps = Omit<ImageProps, "style" | "source"> & {
+  type NativeImageProps = Omit<ImageProps, "source"> & {
     source?: ImageProps["source"] | NativeImageSource | string | null;
-    style?: UiStyleProp<ImageStyle, ImageProps["style"]>;
     contentFit?: NativeImageContentFit;
     cachePolicy?: NativeImageCachePolicy;
     decodeFormat?: NativeImageDecodeFormat;

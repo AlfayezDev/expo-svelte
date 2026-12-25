@@ -2,20 +2,7 @@ import { type AndroidConfig, type ConfigPlugin } from "expo/config-plugins";
 import { type Capabilities } from "./capabilities.js";
 export type { Capabilities, LocationCapability, PushCapability } from "./capabilities.js";
 import { type RemoteHostConfig } from "./remote/host.js";
-export type ViewRecycling = {
-    view?: boolean;
-    text?: boolean;
-    image?: boolean;
-    scrollView?: boolean;
-};
 export type ExpoSvelteOptions = {
-    /**
-     * Reuse Android native views across mounts through React Native's view recycling flags.
-     * `true` recycles `<View>` and `<Text>`; pass an object to choose per view manager.
-     * Keyed Svelte lists replace many native views at once, and creating a React Native
-     * Android view costs about half a millisecond on mid-range phones.
-     */
-    androidViewRecycling?: boolean | ViewRecycling;
     /** Marks the Android app `<profileable android:shell="true">`, so Perfetto and simpleperf can sample its stacks on a release build. For QA builds. */
     androidProfileable?: boolean;
     /**
@@ -92,16 +79,15 @@ export type ExpoSvelteOptions = {
 export declare const headlessExcludedPackages: string[];
 /** TurboModules the headless `MainReactPackage` replacement does not offer. Fresco is `needsEagerInit`; ImageLoader and ImageStore need it. */
 export declare const headlessDroppedTurboModules: string[];
-/** Rewrites the generated feature-flag block after `loadReactNative(this)`, which installs React Native's own stable overrides first. */
 /**
  * The React Native flags the engine is built and measured with, which every app gets unless it overrides one: view preallocation off (the
  * engine mounts its own views; React Native's preallocation creates views when shadow nodes are made, before the eager modules exist, so an
  * `Image` on the first screen reached Fresco before `FrescoModule` initialised it and the app crashed: the showcase, 9 Nov 2026), and
- * prepared text layouts (the engine draws React Native's `PreparedLayout` as is). Both were set only by the QA app's config before.
+ * prepared text layouts (the engine draws React Native's `PreparedLayout` as is).
  */
 export declare const defaultAndroidFeatureFlags: Readonly<Record<string, boolean>>;
-/** The flags the plugin writes: the library's defaults, the view-recycling overrides, then the app's own `androidFeatureFlags`. */
-export declare function androidFeatureFlagsFor(options?: Pick<ExpoSvelteOptions, "androidViewRecycling" | "androidFeatureFlags">): Record<string, boolean>;
+/** The flags the plugin writes: the library's defaults, then the app's own `androidFeatureFlags`. */
+export declare function androidFeatureFlagsFor(options?: Pick<ExpoSvelteOptions, "androidFeatureFlags">): Record<string, boolean>;
 export declare function applyFeatureFlags(contents: string, overrides: string[] | Record<string, boolean>): string;
 /** `MainApplication.kt`: swaps `MainReactPackage` and starts the React host in `onCreate`. Idempotent (prebuild re-runs on the same file). */
 export declare function applyHeadlessApplication(contents: string, onDemand?: Record<string, string[]>): string;

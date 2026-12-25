@@ -8,15 +8,7 @@ import { type RemoteHostConfig } from "./remote/host.ts";
 import { withRemoteHost } from "./remote/plugin.ts";
 import { applyUserInterfaceStyle, hasSystemUi, userInterfaceStyleOf } from "./user-interface-style.ts";
 
-export type ViewRecycling = { view?: boolean; text?: boolean; image?: boolean; scrollView?: boolean };
 export type ExpoSvelteOptions = {
-  /**
-   * Reuse Android native views across mounts through React Native's view recycling flags.
-   * `true` recycles `<View>` and `<Text>`; pass an object to choose per view manager.
-   * Keyed Svelte lists replace many native views at once, and creating a React Native
-   * Android view costs about half a millisecond on mid-range phones.
-   */
-  androidViewRecycling?: boolean | ViewRecycling;
   /** Marks the Android app `<profileable android:shell="true">`, so Perfetto and simpleperf can sample its stacks on a release build. For QA builds. */
   androidProfileable?: boolean;
   /**
@@ -150,31 +142,18 @@ const xcodeViteEnd = "# Svelte native: end of Vite 8 / Rolldown bundler";
 const libraryPackage = "expo-svelte";
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function recyclingOverrides(option: boolean | ViewRecycling | undefined): string[] {
-  const recycling = option === true ? { view: true, text: true } : option || {};
-  const names = [
-    recycling.view && "enableViewRecyclingForView",
-    recycling.text && "enableViewRecyclingForText",
-    recycling.image && "enableViewRecyclingForImage",
-    recycling.scrollView && "enableViewRecyclingForScrollView",
-  ].filter((name): name is string => typeof name === "string");
-  return names.length ? ["enableViewRecycling", ...names] : [];
-}
-
-/** Rewrites the generated feature-flag block after `loadReactNative(this)`, which installs React Native's own stable overrides first. */
 /**
  * The React Native flags the engine is built and measured with, which every app gets unless it overrides one: view preallocation off (the
  * engine mounts its own views; React Native's preallocation creates views when shadow nodes are made, before the eager modules exist, so an
  * `Image` on the first screen reached Fresco before `FrescoModule` initialised it and the app crashed: the showcase, 9 Nov 2026), and
- * prepared text layouts (the engine draws React Native's `PreparedLayout` as is). Both were set only by the QA app's config before.
+ * prepared text layouts (the engine draws React Native's `PreparedLayout` as is).
  */
 export const defaultAndroidFeatureFlags: Readonly<Record<string, boolean>> = { disableViewPreallocationAndroid: true, enablePreparedTextLayout: true };
 
-/** The flags the plugin writes: the library's defaults, the view-recycling overrides, then the app's own `androidFeatureFlags`. */
-export function androidFeatureFlagsFor(options?: Pick<ExpoSvelteOptions, "androidViewRecycling" | "androidFeatureFlags">): Record<string, boolean> {
+/** The flags the plugin writes: the library's defaults, then the app's own `androidFeatureFlags`. */
+export function androidFeatureFlagsFor(options?: Pick<ExpoSvelteOptions, "androidFeatureFlags">): Record<string, boolean> {
   return {
     ...defaultAndroidFeatureFlags,
-    ...Object.fromEntries(recyclingOverrides(options?.androidViewRecycling).map((name) => [name, true])),
     ...options?.androidFeatureFlags,
   };
 }
@@ -743,11 +722,6 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     if (startup) startup["meta-data"] = [...(startup["meta-data"] ?? []).filter((item) => item.$["android:name"] !== emoji), entry];
     else providers.push({ $: { "android:name": "androidx.startup.InitializationProvider", "android:authorities": `${config.android?.package}.androidx-startup`, "android:exported": "false", "tools:node": "merge" }, "meta-data": [entry] });
     application.provider = providers;
-    const appMeta = application["meta-data"] as { $: Record<string, string> }[] | undefined;
-    const directMetaName = "expo.modules.svelteengine.direct";
-    const filteredMeta = (appMeta ?? []).filter((item) => item.$["android:name"] !== directMetaName);
-    filteredMeta.push({ $: { "android:name": directMetaName, "android:value": "true" } });
-    application["meta-data"] = filteredMeta;
     applyAndroidAdaptiveConfig(config.modResults, adaptiveConfigChanges);
     applyAndroidDirectionConfig(config.modResults, locales);
     applyUserInterfaceStyle(application as AndroidConfig.Manifest.ManifestApplication, hasSystemUi(config.modRequest.projectRoot) ? null : userInterfaceStyleOf(config));
@@ -755,7 +729,6 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   });
   config = withInfoPlist(config, (config) => {
     applyIosDirectionConfig(config.modResults as Record<string, unknown>, locales);
-    delete (config.modResults as Record<string, unknown>).ExpoSvelteDirectEngine;
     return config;
   });
   if (locales.length > 0) {

@@ -4,16 +4,11 @@
   import type { HostHandle } from "../runtime/host.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import type { PressableProps, ViewStyle } from "react-native";
-  import type { UiStyleProp } from "../ui-state-core.ts";
-  let { children, ref, ...attributes }: Omit<PressableProps, "children" | "style"> & PressConfig & {
+  import type { PressableProps } from "react-native";
+  let { children, ref, ...attributes }: Omit<PressableProps, "children"> & PressConfig & {
     children?: Snippet;
-    style?: UiStyleProp<ViewStyle, PressableProps["style"]>;
     /** Receives the host handle (`HostHandle` in `runtime/host.ts`), or null on unmount. */
     ref?: (handle: HostHandle | null) => void;
-    /** A Reanimated style worklet (or array of worklets) run directly on this pressable's native view. */
-    animatedStyle?: (() => ViewStyle) | ReadonlyArray<() => ViewStyle>;
-    animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>>;
   } & ClassProps = $props();
   const resolveProps = createNativeProps();
 </script>

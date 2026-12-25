@@ -6,12 +6,12 @@ import { readReproCapsule, runSeed } from "./kernel/index.ts";
 import { runCppVopr, runKotlinVopr } from "./native-runner.ts";
 
 /**
- * Discovered Real Production Bugs — All 53 Graduated to Permanent Passing Regression Tests
+ * Discovered Real Production Bugs — Graduated to Permanent Passing Regression Tests
  * across all 3 Layers (TS, Kotlin JVM, C++20 ASan+UBSan).
  *
  * ZERO theatre: every `test(...)` below replays a REAL historical failing reproducer directly against
  * live production code (`src/`, `native/svelte-core/android/`, `native/svelte-core/ios/`), ensuring
- * none of the 53 fixed bugs can ever regress.
+ * none of these fixed bugs can ever regress.
  *
  * Full root-cause catalog & source file:line citations live in `tests/dst/FINDINGS.md`.
  */
@@ -26,7 +26,7 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
   ["BUG-TS-01", "src/runtime/host.ts: F_VISUAL_AHEAD revert + layout commit leaves native opacity/bg stuck"],
   ["BUG-TS-02", "src/runtime/responder.ts: multi-touch dropped topTouchEnd permanently wedges responder"],
   ["BUG-TS-03", "src/runtime/pressability.ts: receive() overwrites synchronous reset() inside onPressIn"],
-  ["BUG-TS-04", "src/fabric/engine-animator.ts: ignores native finished=false cancel and fires safety-timer onfinish"],
+  ["BUG-TS-04", "src/runtime/engine-animator.ts: ignores native finished=false cancel and fires safety-timer onfinish"],
   ["BUG-TS-05", "src/runtime/navigation.ts: decodeRecords throws unhandled URIError on malformed percent sequence"],
   ["BUG-TS-05b", "src/runtime/navigation.ts: decodeRecords produces sheetInitialDetent=-1 on empty dt="],
   ["BUG-TS-06", "src/router.svelte.ts: prepareLink + discardLink leaves autoPrepared set and drops next navigate()"],
@@ -35,7 +35,6 @@ const TS_BUGS: ReadonlyArray<readonly [id: string, title: string]> = [
   ["BUG-TS-08b", "src/router.svelte.ts: fork() mutates non-reactive parkOrder so discard() leaks keepAlive screens past cap"],
   ["BUG-TS-09", "src/portal.svelte.ts: toggling onRequestClose re-registers BackHandler ahead of visually topmost portal"],
   ["BUG-TS-10", "src/components/List.svelte: firedFor permanently disables onEndReached after same-length array refresh"],
-  ["BUG-TS-11", "src/vsync-batch.ts: re-entrant dispose() inside overflow flush-now crashes with null keyedIndex"],
   ["BUG-TS-12", "src/list-recycle.ts: assignRecycleSlots grows mounted slot pool unboundedly across distinct itemTypes"],
   ["BUG-TS-13", "src/push/client.ts: slow native.unregister() racing subscribe() wipes new provider token"],
   ["BUG-TS-14", "src/push/client.ts: concurrent subscribe({ save }) coalesces onto first save and skips second save"],

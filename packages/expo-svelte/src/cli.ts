@@ -10,7 +10,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   console.log(`Usage: expo-svelte <command>
 
   init       turn a SvelteKit project (npx sv create) into an Expo Svelte app; \`init --help\` lists its options
-  doctor     check the app's setup (peer versions, patches, Vite and Expo wiring, push); \`doctor --server\` checks the push server's credentials instead
+  doctor     check the app's setup (peer versions, Vite and Expo wiring, push); \`doctor --server\` checks the push server's credentials instead
   push       \`push send\` sends one push message to one device with the server's credentials; \`push --help\` and \`push send --help\` list the options
   android    sync, prebuild if android/ is missing, build and run on a device or emulator (arguments go to expo run:android)
   ios        the same for iOS (a Mac with Xcode)
@@ -45,11 +45,6 @@ if (command === "android-autolinking") {
   // Not a command for people: settings.gradle runs it around React Native's autolinking config command (`autolinking.ts`). Before the sync: it needs no routes.
   const { runAndroidAutolinking } = await import("./autolinking.ts");
   await exitAfterFlush(runAndroidAutolinking(args));
-}
-if (command === "ios-autolinking") {
-  // Not a command for people either: the Podfile runs it around React Native's autolinking config command, as settings.gradle runs the Android one. Before the sync: it needs no routes.
-  const { runIosAutolinking } = await import("./autolinking.ts");
-  await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
   // Compiles an app's CSS file into the native class table (also run standalone to inspect output). Before the sync: needs no routes.

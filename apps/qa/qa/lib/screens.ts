@@ -552,11 +552,6 @@ export const notCovered: NotCovered[] = [
 			"the gesture lab (`native-qa gestures`): every page draws boxes, rows and sheets that move under injected touches and report counters, which the lab's own checks and the gestures gates judge; a frozen frame of one would only record where a drag stopped",
 	},
 	{
-		route: "/__dev/gesture-probe",
-		reason:
-			"the iOS gesture probe page (`native-qa probe`): it exists to be inspected through UIKit's recogniser list, with views whose only content is a handler attached by hand, so there is no screen to freeze",
-	},
-	{
 		route: "/__dev/foreign",
 		reason:
 			"the foreign-views lab (WebView, map, video, and the sections for expo-image, expo-blur, the library's own blur, expo-linear-gradient, react-native-video, datetimepicker, lottie-react-native, react-native-pdf, react-native-view-shot, rive-react-native, expo-conic-gradient, react-native-fast-shadow, react-native-animateable-text and react-native-svg) draws third-party content that is not ours to freeze: remote pages and Rive's file, map tiles, video frames, the looping animations, the counting text and the SVG section's progress ring change between runs (the ring is animated by a shared value, so no frame of the screen is stable), and the blurs, date picker, PDF renderer, shadow, image decoders and the SVG rasteriser are the libraries' own rendering that a pixel reference would pin to one device and library version; the foreign-views stress scenario of the lab checks these views functionally",

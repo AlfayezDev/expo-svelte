@@ -10,7 +10,6 @@ import { dynamicStyleOf, stateStylesOf } from "../classes.ts";
 import { getColorSchemeOverride, onColorSchemeOverride } from "../color-scheme-state.ts";
 import {
   DirectHost,
-  Kind,
   createDefaultDirectHostContext,
   dispatchMotionFinishEvent,
   dispatchNativeGestureEvent,
@@ -39,8 +38,6 @@ import renderer, {
 } from "../renderer.ts";
 import { registerHostResizeObserver } from "../resize-observer.ts";
 import { getLinkPrepareSink } from "../router-hooks.ts";
-import { extractUiStyle, hasUiSignal, type UiStyleEntry } from "../ui-state-core.ts";
-import type { UiDriveAttachment } from "../ui-state.ts";
 import { mount, unmount, untrack, type Component } from "./deps-svelte.ts";
 import { parseOrigin, transformRect } from "./dom-style.ts";
 import { engineDrawnTransform, engineGetAnimations, tryEngineAnimate } from "./engine-animator.ts";
@@ -268,8 +265,6 @@ interface RuntimeSlotState {
   focusWithinCount: number;
   focusedAncestors: readonly NativeNode[] | null;
   pressability: Pressability | null;
-  uiEntries: readonly UiStyleEntry[] | null;
-  uiHandle: UiDriveAttachment | null;
 }
 
 /** Creates a self-contained Direct Engine runtime controller (live Hermes or deterministic unit test). */
@@ -282,7 +277,6 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const runtimeSlots: Array<RuntimeSlotState | undefined> = [];
   const virtualPressabilities = new WeakMap<NativeNode, Pressability>();
   let liveRuntimeSlots = 0;
-  const pendingUiSlots = new Set<number>();
 
   const getRuntimeSlot = (slot: number): RuntimeSlotState | undefined =>
     slot >= 0 && slot < runtimeSlots.length ? runtimeSlots[slot] : undefined;
@@ -291,7 +285,6 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     let st = runtimeSlots[slot];
     if (!st || st.tag !== tag) {
       if (st) {
-        st.uiHandle?.dispose();
         st.pressability?.reset();
       } else {
         liveRuntimeSlots++;
@@ -306,8 +299,6 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         focusWithinCount: 0,
         focusedAncestors: null,
         pressability: null,
-        uiEntries: null,
-        uiHandle: null,
       };
       runtimeSlots[slot] = st;
     }
@@ -317,12 +308,6 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   const releaseRuntimeSlot = (slot: number): void => {
     const st = getRuntimeSlot(slot);
     if (!st) return;
-    pendingUiSlots.delete(slot);
-    if (st.uiHandle) {
-      st.uiHandle.dispose();
-      st.uiHandle = null;
-    }
-    st.uiEntries = null;
     if (st.focused) {
       st.focused = false;
       applyFocusWithin(st.node, st, false);
@@ -366,67 +351,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         st.interactiveFlags = 0;
       }
 
-      // Read from raw `node.peekProps()` because `mergeHostProps` strips `UiSignal` values into `staticStyle`.
-      const rawProps = node.peekProps();
-      const rawUiDrive = rawProps.nativeUiDrive;
-      const rawUiStyle =
-        rawProps.nativeUiStyle ??
-        rawProps.nativeStyle ??
-        (rawProps.nativeProps && typeof rawProps.nativeProps === "object"
-          ? (rawProps.nativeProps as Record<string, unknown>).style
-          : undefined);
-      if (kind !== Kind.Foreign && slot >= 0 && (st?.uiEntries != null || rawUiDrive !== undefined || hasUiSignal(rawUiStyle))) {
-        const extracted = hasUiSignal(rawUiStyle) ? extractUiStyle(rawUiStyle) : null;
-        const driveExtracted = rawUiDrive !== undefined ? extractUiStyle(rawUiDrive) : null;
-        const combinedEntries = [
-          ...(extracted?.entries ?? []),
-          ...(driveExtracted?.entries ?? []),
-        ];
-        if (combinedEntries.length > 0) {
-          st = ensureRuntimeSlot(slot, tag, node);
-          st.uiEntries = combinedEntries;
-          pendingUiSlots.add(slot);
-        } else if (st && (st.uiEntries !== null || st.uiHandle !== null)) {
-          st.uiHandle?.dispose();
-          st.uiHandle = null;
-          st.uiEntries = null;
-          pendingUiSlots.delete(slot);
-        }
-      }
-
       return next;
-    },
-
-    onPostFlush() {
-      const attachPending = (allowRetry: boolean): void => {
-        if (pendingUiSlots.size === 0) return;
-        const retry: number[] = [];
-        for (const slot of [...pendingUiSlots]) {
-          pendingUiSlots.delete(slot);
-          const st = getRuntimeSlot(slot);
-          if (!st || !st.uiEntries) continue;
-          st.uiHandle?.dispose();
-          st.uiHandle = null;
-          if (!host.isLiveNode(st.node)) {
-            releaseRuntimeSlot(slot);
-            continue;
-          }
-          // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy native ui-state binder only when a node actually uses uiStyle signals
-          const uiMod = require("../ui-state.ts") as typeof import("../ui-state.ts");
-          const handle = uiMod.attachUiEntries(st.tag, st.uiEntries);
-          st.uiHandle = handle;
-          if (!handle.resolvedAll && allowRetry) retry.push(slot);
-        }
-        if (retry.length > 0) {
-          queueMicrotask(() => {
-            for (const s of retry) {
-              if (getRuntimeSlot(s)?.uiEntries) pendingUiSlots.add(s);
-            }
-            attachPending(false);
-          });
-        }
-      };
-      attachPending(true);
     },
 
     onNodeUnmounted(rawNode, tag) {
@@ -723,7 +648,6 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       const r = host.getBoundingClientRect(node);
       return { width: r.width, height: r.height };
     },
-    forget: () => {},
   };
 
   let installedSinks = false;
@@ -797,7 +721,6 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       for (let s = 0; s < runtimeSlots.length; s++) {
         if (runtimeSlots[s] !== undefined) releaseRuntimeSlot(s);
       }
-      pendingUiSlots.clear();
       for (const rootTag of [...surfaces.keys()]) {
         this.stopSurface(rootTag);
       }

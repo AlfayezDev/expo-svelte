@@ -6,7 +6,7 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- a script of `declare module`s: it cannot be imported, only referenced
 /// <reference path="./runtime/react-native-internals.d.ts" />
 import "svelte/elements";
-import type { ActivityIndicatorProps, ImageProps, Insets, KeyboardAvoidingViewProps, ModalProps, PressableProps, ScrollViewProps, SwitchProps, TextInputProps, TextProps, ViewProps, ViewStyle } from "react-native";
+import type { ActivityIndicatorProps, ImageProps, Insets, KeyboardAvoidingViewProps, ModalProps, PressableProps, ScrollViewProps, SwitchProps, TextInputProps, TextProps, ViewProps } from "react-native";
 import type { BarStyle, Detent, DetentChange, HeaderMetrics, Presentation, ScreenAnimation } from "./runtime/navigation.ts";
 
 /** What a `ref` attribute on a host element receives: the host's handle for the element (see `runtime/host.ts`), or null on unmount. */
@@ -270,7 +270,7 @@ declare module "svelte/elements" {
     "native-view": NativeElementAttributes<ViewProps & PressHandlers & { listItem?: NativeListItemMeta; swipeRole?: 0 | 1 | 2 | 3 }>;
     "native-text": NativeElementAttributes<TextProps & PressConfig>;
     "native-input": NativeElementAttributes<TextInputProps>;
-    "native-pressable": NativeElementAttributes<PressableProps & PressConfig & { animatedStyle?: (() => ViewStyle) | ReadonlyArray<() => ViewStyle>; animatedProps?: (() => Record<string, unknown>) | ReadonlyArray<() => Record<string, unknown>> }>;
+    "native-pressable": NativeElementAttributes<PressableProps & PressConfig>;
     "native-scroll": NativeElementAttributes<ScrollViewProps>;
     "native-list": NativeListProps;
     "native-swipe-row": NativeSwipeRowProps;

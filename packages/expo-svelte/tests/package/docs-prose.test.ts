@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { patchKey, patchFiles } from "../../src/doctor/patches.ts";
 import { requirements } from "../../src/doctor/requirements.ts";
 import { satisfies } from "../../src/doctor/semver.ts";
 
@@ -9,14 +8,9 @@ import { satisfies } from "../../src/doctor/semver.ts";
 const repository = resolve(import.meta.dirname, "../../../..");
 const read = (path: string) => readFileSync(join(repository, path), "utf8");
 
-test("the README's table and YAML block name every patch with its version and file", () => {
+test("the README declares zero consumer patches", () => {
   const readme = read("packages/expo-svelte/README.md");
-  for (const patch of patchFiles()) {
-    const key = patch.package.startsWith("@") ? `"${patchKey(patch)}"` : patchKey(patch);
-    expect(readme, `YAML entry of ${patch.file}`).toContain(`  ${key}: patches/expo-svelte/${patch.file}\n`);
-    expect(readme, `table row of ${patch.file}`).toContain(`| \`${patch.package}\` ${patch.version} |`);
-  }
-  expect(readme.match(/^ {2}"?[@\w/.-]+@[\w.-]+"?: patches\/expo-svelte\//gm) ?? []).toHaveLength(patchFiles().length);
+  expect(readme.match(/^ {2}"?[@\w/.-]+@[\w.-]+"?: patches\/expo-svelte\//gm) ?? []).toHaveLength(0);
 });
 
 test("every place that tells a user the Node says the range the doctor holds an app to, and that Node 25 is not in it", () => {

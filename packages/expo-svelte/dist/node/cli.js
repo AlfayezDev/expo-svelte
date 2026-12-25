@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-N2KK6IZP.js";
+} from "./chunks/chunk-HROBWVYD.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 import {
@@ -19,7 +19,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   console.log(`Usage: expo-svelte <command>
 
   init       turn a SvelteKit project (npx sv create) into an Expo Svelte app; \`init --help\` lists its options
-  doctor     check the app's setup (peer versions, patches, Vite and Expo wiring, push); \`doctor --server\` checks the push server's credentials instead
+  doctor     check the app's setup (peer versions, Vite and Expo wiring, push); \`doctor --server\` checks the push server's credentials instead
   push       \`push send\` sends one push message to one device with the server's credentials; \`push --help\` and \`push send --help\` list the options
   android    sync, prebuild if android/ is missing, build and run on a device or emulator (arguments go to expo run:android)
   ios        the same for iOS (a Mac with Xcode)
@@ -31,7 +31,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   process.exit(0);
 }
 if (command === "init") {
-  const { runInit } = await import("./chunks/init-app-HBLTHLAE.js");
+  const { runInit } = await import("./chunks/init-app-UV6MQYQF.js");
   process.exit(runInit(root, args));
 }
 async function exitAfterFlush(status) {
@@ -39,7 +39,7 @@ async function exitAfterFlush(status) {
   process.exit(status);
 }
 if (command === "doctor") {
-  const { runDoctor } = await import("./chunks/doctor-HIY72SKM.js");
+  const { runDoctor } = await import("./chunks/doctor-QRHMYSXQ.js");
   await exitAfterFlush(await runDoctor(root, args));
 }
 if (command === "push") {
@@ -47,12 +47,8 @@ if (command === "push") {
   await exitAfterFlush(await runPush(root, args));
 }
 if (command === "android-autolinking") {
-  const { runAndroidAutolinking } = await import("./chunks/autolinking-3U5FJAOZ.js");
+  const { runAndroidAutolinking } = await import("./chunks/autolinking-G4YU5IPZ.js");
   await exitAfterFlush(runAndroidAutolinking(args));
-}
-if (command === "ios-autolinking") {
-  const { runIosAutolinking } = await import("./chunks/autolinking-3U5FJAOZ.js");
-  await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
   const { buildClasses } = await import("./chunks/build-J7DJHQGI.js");
@@ -74,7 +70,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-QGGT42I6.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-WJ6Q4RQL.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
@@ -116,7 +112,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/bundler-MXN6XORO.js");
+    const { startNativeDevServer } = await import("./chunks/bundler-OPAXXXUV.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -152,7 +148,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/bundler-MXN6XORO.js");
+  const { startNativeDevServer } = await import("./chunks/bundler-OPAXXXUV.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

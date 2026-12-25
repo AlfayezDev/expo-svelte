@@ -332,7 +332,6 @@ export function fabricStats() {
   const direct = directRuntime?.stats() ?? null;
   return {
     engineInstalled,
-    animationLoaded: false,
     directEngine: directRuntime !== null,
     waiting: direct?.waiting ?? 0,
     direct,

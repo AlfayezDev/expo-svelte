@@ -1,7 +1,6 @@
 /**
  * The box styles the Android engine draws (React Native's own drawables, or the engine's one drawable for a fill and a border of one width and one colour) and the transform origin (SPEC.md, "Box styles"; qa/README "Box styles"): one
- * tile per case, plain style objects. The lab page (`src/routes/__dev/styles`) draws them with the engine; `qa/styles-reference/entry.js` draws the same objects
- * with React Native's own views (a plain React Native app), so the two can be laid side by side. Plain data and no import: both bundlers take this file.
+ * tile per case, plain style objects. The lab page (`src/routes/__dev/styles`) draws them with the engine. Plain data and no import.
  */
 export type Tile = {
   id: string;

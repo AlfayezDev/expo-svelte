@@ -1,52 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runChecks } from "../../src/doctor/checks.ts";
-import { patchedDependenciesOfYaml } from "../../src/doctor/declared.ts";
 import { isRepositoryApp } from "../../src/doctor/index.ts";
-import { patchesDirectory, patchFiles, patchKey, patchSpecs } from "../../src/doctor/patches.ts";
 import { requirements } from "../../src/doctor/requirements.ts";
 import { library, repository } from "./support/doctor-fixture.ts";
 
-// The doctor and the repository it comes from: the patches in `patches/` are the ones the repository's own install applies, each has a doctor entry,
-// the tools it asks for are the ones the repository names, and the example app passes it.
-
 const read = (path: string) => readFileSync(join(repository, path), "utf8");
-const packagePatches = "packages/expo-svelte/patches";
 
-test("every patch file of the package is one the doctor knows, and every entry of the doctor has its file", () => {
-  expect(patchesDirectory).toBe(join(repository, packagePatches));
-  // Consumer apps need zero patches (`patches/` is absent); the libraries the package carries (`vendored: true`) are patched in their copies (`vendor-patches/`).
-  expect(patchFiles()).toEqual([]);
-  expect(patchSpecs.filter((spec) => spec.vendored !== true)).toEqual([]);
-  expect(existsSync(patchesDirectory)).toBe(false);
-});
-
-test("the repository declares each of them from the package, with the lockfile's hash of the file, and no copy is left at the root", () => {
-  const declared = patchedDependenciesOfYaml(read("pnpm-workspace.yaml"));
-  const lock = read("pnpm-lock.yaml");
-  for (const patch of patchFiles()) {
-    expect(declared.get(patchKey(patch)), patchKey(patch)).toBe(`${packagePatches}/${patch.file}`);
-    expect(existsSync(join(repository, "patches", patch.file)), `patches/${patch.file}`).toBe(false);
-    const hash = createHash("sha256").update(readFileSync(patch.path)).digest("hex");
-    // The lockfile's `patchedDependencies` block: `key: hash`, a scoped name in quotes.
-    expect(lock.includes(`  ${patchKey(patch)}: ${hash}`) || lock.includes(`  '${patchKey(patch)}': ${hash}`), `${patchKey(patch)}: ${hash} in pnpm-lock.yaml`).toBe(true);
-  }
-});
-
-test("the patches left at the root are the repository's own: Svelte's compiler, for Bun", () => {
-  const declared = patchedDependenciesOfYaml(read("pnpm-workspace.yaml"));
-  const others = [...declared].filter(([key]) => !patchFiles().some((patch) => patchKey(patch) === key));
-  // The versions are whatever the repository installs: the keys name the packages, and each file is named after its key.
-  expect(others.map(([key]) => key.replace(/@[\w.-]+$/, ""))).toEqual(["svelte"]);
-  for (const [key, file] of others) expect(file).toBe(`patches/${key}.patch`);
-  expect(readdirSync(join(repository, "patches")).sort()).toEqual(others.map(([key]) => `${key}.patch`));
-  // Svelte's is not an app's: an app's Vite/Metro transformer removes the compiler's refusals itself (`svelte-compiler.ts`), so the package ships no patch of Svelte and the doctor asks for none. The patch is only
-  // for this repository's tests, which run under Bun, where no Node hook runs.
-  expect(patchFiles().map((patch) => patch.package)).not.toContain("svelte");
-  // `react-native-live-direction` ships unpatched as a direct dependency of `expo-svelte` (`>=0.2.2`).
+test("the package ships zero consumer patches and the root patches/ holds only the repository's Svelte Bun patch", () => {
+  expect(existsSync(join(repository, "packages/expo-svelte/patches"))).toBe(false);
+  expect(readdirSync(join(repository, "patches")).every((file) => file.startsWith("svelte@") && file.endsWith(".patch"))).toBe(true);
   expect(library.dependencies["react-native-live-direction"]).toBeDefined();
 });
 
@@ -70,7 +35,6 @@ test("the example app, installed and patched by the repository, passes every che
   // The doctor reads the app's config (`libraries`) as Expo does, and Bun cannot run Expo's loader of an `app.config.ts` ("Expected CommonJS module to have a function wrapper"): the one
   // check that skips here is that, and the test below runs the shipped doctor on Node, which reads it.
   expect(checks.filter((entry) => entry.status !== "pass" && !entry.message.startsWith("could not read the app's config"))).toEqual([]);
-  expect(checks.filter((entry) => entry.group === "patches")).toHaveLength(patchFiles().length);
   expect(checks.filter((entry) => entry.group === "peer dependencies").length).toBeGreaterThan(5);
 });
 

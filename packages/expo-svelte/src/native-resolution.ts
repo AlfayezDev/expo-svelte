@@ -39,11 +39,6 @@ export const RENDERER_STUBS: Record<string, string> = {
   "react-native-nitro-modules/lib/commonjs/worklets/installWorkletsSupport.js": "./runtime/nitro-worklets-stub.ts",
 };
 
-/**
- * Library files that import the whole `react-native` barrel for one helper, rewritten to lean deep-path helpers.
- */
-export const LEAN_IMPORTS: Record<string, string> = {};
-
 /** Whether [moduleName] is [name] or a path inside it. */
 export const isInPackage = (moduleName: string, name: string): boolean => moduleName === name || moduleName.startsWith(`${name}/`);
 
@@ -67,11 +62,10 @@ export const realOr = (path: string): string => {
   }
 };
 
-/** Post-resolution rewrite for renderer stubs, lean imports, and InitializeCore -> init.ts. */
+/** Post-resolution rewrite for renderer stubs and InitializeCore -> init.ts. */
 export function rewriteResolvedFile(filePath: string): string | undefined {
   const normalized = filePath.replaceAll("\\", "/");
-  const stub = Object.entries(RENDERER_STUBS).find(([suffix]) => normalized.endsWith(suffix))
-    ?? Object.entries(LEAN_IMPORTS).find(([suffix]) => normalized.endsWith(suffix));
+  const stub = Object.entries(RENDERER_STUBS).find(([suffix]) => normalized.endsWith(suffix));
   if (stub) return sourceFile(stub[1]);
   if (INITIALIZE_CORE.test(normalized)) return sourceFile("init.ts");
   return undefined;

@@ -5,7 +5,7 @@
  * Core `expo-svelte` never imports `@expo-svelte/foreign`; companion packages import from
  * `expo-svelte/bridge` and register their adapter factory on startup.
  */
-export { flush, flushHostNode, hostHandleFor, registerForeignSlotAdapterFactory, type HostHandle, } from "./runtime/host.js";
+export { flushHostNode, hostHandleFor, registerForeignSlotAdapterFactory, type HostHandle, } from "./runtime/host.js";
 export type { ForeignMeasureResult, ForeignSlotAdapter, ForeignSlotBinding, ForeignSlotFrame, } from "./direct/slot-adapter.js";
 export { createNativeProps, mergeHostProps, peekMergedHostProps } from "./native-props.js";
 export { classStyle, mergeClass, type ClassProps } from "./classes.js";
@@ -21,11 +21,8 @@ export declare const resolveAssetSource: (source: unknown) => {
     height?: number;
     scale?: number;
 } | null;
-export { requireOptionalNativeModule } from "./runtime/deps-expo.js";
-export { wantsAnimation } from "./runtime/animation-keys.js";
 export { parseColorArgb, parseColorRgba } from "./runtime/color-parse.js";
 export { flattenStyle } from "./runtime/flatten-style.js";
-export { nativeModule, turboModule } from "./native-modules.js";
+export { turboModule } from "./native-modules.js";
 export { registerRasterIconSvgFallback, type RasterIconSvgFallback } from "./components/RasterIcon.svelte";
 export { clearImageDiskCache, clearImageMemoryCache, prefetchImage, type NativeImagePrefetchCachePolicy, type NativeImagePrefetchOptions, type NativeImageSource, } from "./image-cache.js";
-export type { BlurTint } from "./runtime/blur.js";

@@ -13,7 +13,7 @@
  * one. React Native's nested-array diff repeats a key that moved between style entries without changing; this builder
  * compares the flattened result, so it omits such a key, and the native side ends with the same props.
  */
-import { parseColorArgb, parseColorRgba } from "expo-svelte/bridge";
+import { parseColorRgba } from "expo-svelte/bridge";
 
 export type Platform = "android" | "ios";
 export type Payload = Record<string, unknown>;

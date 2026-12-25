@@ -4,11 +4,9 @@
   import type { HostHandle } from "../runtime/host.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
-  import type { ViewProps, ViewStyle } from "react-native";
-  import type { UiStyleProp } from "../ui-state-core.ts";
-  let { children, ref, ...attributes }: Omit<ViewProps, "children" | "style"> & PressHandlers & {
+  import type { ViewProps } from "react-native";
+  let { children, ref, ...attributes }: Omit<ViewProps, "children"> & PressHandlers & {
     children?: Snippet;
-    style?: UiStyleProp<ViewStyle, ViewProps["style"]>;
     /** Receives the host handle (`HostHandle` in `runtime/host.ts`: `tag`, `measure`, `measureInWindow`, `dispatchCommand`, ...), or null on unmount. */
     ref?: (handle: HostHandle | null) => void;
   } & ClassProps = $props();
