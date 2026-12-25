@@ -50,13 +50,20 @@ allowBuilds:
   esbuild: true
 
 overrides:
+  expo-asset: 59.0.0
+  expo-constants: 59.0.0
+  expo-file-system: 59.0.0
+  expo-font: 59.0.0
+  expo-keep-awake: 59.0.0
+  expo-modules-core: 59.0.1
+  expo-modules-jsi: 59.0.1
   "@react-native/metro-config": 0.89.0
 
 virtualStoreDirMaxLength: 60
 ```
 
 - `allowBuilds` lets esbuild run its install script. Without it, pnpm stops with `ERR_PNPM_IGNORED_BUILDS`.
-- `overrides` keeps `@react-native/metro-config` at React Native's version; otherwise a fresh install can take another one.
+- `overrides` keeps packages at the versions that go with React Native 0.89.0. Otherwise a new install takes the newest, and `expo-modules-core` 59.0.3 and later do not compile with it.
 - `virtualStoreDirMaxLength` is how long a folder name of `node_modules/.pnpm` may be before pnpm cuts it (at `60`, pnpm hashes before any `=` so Android's prefab tool never fails with `CXX1429`).
 
 ## Patches
@@ -69,7 +76,7 @@ Consumer apps need no pnpm patches:
 
 ## vite.config.ts
 
-Expo Svelte bundles natively with Vite 8 (Rolldown + Hermes) with no `metro.config.cjs` or `babel.config.js` required. AST parsing, TypeScript stripping, and ES2018 async-generator lowering run in Rust via Rolldown's bundled Oxc bridge; Babel runs only for Flow sources, React Native codegen, Worklets, and Hermes loop block-scoping. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
+Expo Svelte bundles native apps with Vite 8 through [`vite-native`](https://github.com/AlfayezDev/vite-native), so you need no `metro.config.cjs` or `babel.config.js`. Add `expoSvelte()` as a peer plugin alongside `sveltekit()` (or standalone for native-only apps):
 
 ```ts
 /// file: vite.config.ts

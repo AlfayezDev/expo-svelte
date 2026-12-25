@@ -4,7 +4,7 @@
 #   scripts/consumer-check.sh [tarball|git|starter|all]      (default: all)
 #
 # It copies the template app (examples/minimal) to a scratch directory outside the repository and outside any pnpm workspace, so nothing
-# resolves through this repository, then does what the package README ("Install in an app", "Apply the patches") tells an app to do:
+# resolves through this repository, then does what the package's MANUAL.md ("Install in an app") tells an app to do:
 #
 #   tarball   the library is `pnpm pack`ed and installed as a tarball (`pnpm add <tgz>`): exactly what `files` in package.json ships
 #   git       the library is installed as a pnpm git dependency of this repository's own commit:
@@ -359,7 +359,7 @@ collect(JSON.parse(text));
 const sources = [...listed];
 const inRepo = sources.filter((source) => source.includes(`${repo}/`));
 if (text.includes(`${repo}/`)) { console.error(`the source map mentions ${repo}`); process.exit(1); }
-const need = ["src/routes/+mobile.svelte", "src/routes/+layout.mobile.svelte", "src/routes/details/+mobile.svelte", "expo-svelte/src/router.svelte.ts", "expo-svelte/src/fabric/index.ts"];
+const need = ["src/routes/+mobile.svelte", "src/routes/+layout.mobile.svelte", "src/routes/details/+mobile.svelte", "expo-svelte/src/router.svelte.ts", "expo-svelte/src/direct/host.ts"];
 const missing = need.filter((suffix) => !sources.some((source) => source.endsWith(suffix)));
 if (missing.length) { console.error(`not in the bundle: ${missing.join(", ")}`); process.exit(1); }
 console.log(`bundle: ${fs.statSync(bundle).size} bytes, ${sources.length} modules, none from ${repo} (${inRepo.length})`);

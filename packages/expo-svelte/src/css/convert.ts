@@ -9,8 +9,9 @@
  */
 import { matchesLang } from "../lang.ts";
 import { convertColor } from "./color.ts";
-import { classifySelector, type Declaration, type Item, parseCss, type SelectorKind, splitTop } from "./parse.ts";
+import { classifySelector, type Declaration, type Item, parseCss, type SelectorKind } from "./parse.ts";
 import { convertDeclaration, emptyResult, isEmptyResult, type Result } from "./properties.ts";
+import { splitTop } from "./split.ts";
 import { TRANSFORM_KEYS, type AttrPredicate, type ClassCondition, type ClassRule, type ClassTable, type CssVarTable, type CssVarValue, type InteractiveState, type KeyframeBlock, type KeyframeMap, type KeyframePropValue, type StyleValue, type Unsupported } from "./table.ts";
 import { evaluate, evaluateLength, substituteVars, type VarLookup } from "./values.ts";
 
@@ -261,6 +262,11 @@ class Converter {
       if (item.kind === "at") {
         if (item.name === "layer" && item.body !== null) this.collect(item.body, { ...ctx, layer: this.qualify(ctx.layer, item.prelude) });
         else if (item.name === "property") this.collectProperty(item);
+        else if (item.name === "theme" && item.body !== null) {
+          // Tailwind has compiled these to `:root`, except in the app's CSS file that component styles are read with.
+          this.collectRule(":root", item.body, ctx);
+          this.collect(item.body, ctx);
+        }
         else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
         else if (item.name === "font-face" && item.body !== null) this.collectFontFace(item.body);
         else if (item.name === "media" && item.body !== null) {

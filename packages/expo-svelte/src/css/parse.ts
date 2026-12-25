@@ -4,9 +4,7 @@
  * dropped, whitespace runs collapse to one space (outside strings), strings and escapes (`\:`, `\/`, `\(`, `\31 0`) stay as written.
  */
 
-import { indexOfTop, splitTop } from "../color-convert.ts";
-
-export { indexOfTop, splitTop };
+import { indexOfTop, splitTop } from "./split.ts";
 
 export type Declaration = { kind: "decl"; property: string; value: string; important: boolean };
 export type Rule = { kind: "rule"; selector: string; body: Item[] };

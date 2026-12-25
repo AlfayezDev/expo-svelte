@@ -56,22 +56,6 @@ async function flattenPluginOptions(input, depth = 0) {
   }
   return [];
 }
-function partitionNativePlugins(plugins, command) {
-  const mode = command === "serve" ? "development" : "production";
-  const pre = [];
-  const normal = [];
-  const post = [];
-  for (const plugin of plugins) {
-    if (!plugin || typeof plugin !== "object") continue;
-    if (plugin.apply === "serve" && command !== "serve") continue;
-    if (plugin.apply === "build" && command !== "build") continue;
-    if (typeof plugin.apply === "function" && !plugin.apply({}, { command, mode })) continue;
-    if (plugin.enforce === "pre") pre.push(plugin);
-    else if (plugin.enforce === "post") post.push(plugin);
-    else normal.push(plugin);
-  }
-  return { pre, normal, post };
-}
 async function flattenPlugins(input, depth = 0) {
   if (depth > 4 || input == null) return [];
   const awaited = await input;
@@ -138,36 +122,7 @@ function mergeUserViteConfig(input, userConfig) {
   }
   return merged;
 }
-function buildNativeDefines(options, extraDefine) {
-  const mode = options.dev ? "development" : "production";
-  const define = {
-    ...extraDefine,
-    __DEV__: JSON.stringify(options.dev),
-    "process.env.NODE_ENV": JSON.stringify(mode),
-    "process.env.EXPO_OS": JSON.stringify(options.platform),
-    global: "globalThis"
-  };
-  for (const [key, value] of Object.entries(options.publicEnv)) {
-    const serialized = JSON.stringify(value);
-    define[`process.env.${key}`] = serialized;
-    define[`import.meta.env.${key}`] = serialized;
-  }
-  define["import.meta.env.DEV"] = JSON.stringify(options.dev);
-  define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
-  define["import.meta.env.MODE"] = JSON.stringify(mode);
-  return define;
-}
-var COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-var UNSAFE_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
-function patchCopyPropsForHermes(code, bundler) {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
-  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
-    throw new Error(`expo-svelte: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
-  }
-  return patched;
-}
-async function loadUserViteNativeConfig(root, command) {
+async function loadUserConfig(root, command) {
   const empty = { alias: {}, define: {}, nativePlugins: [] };
   const absRoot = resolve(root);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
@@ -272,99 +227,40 @@ function hasDeclaredDependency(root, name) {
   if (!pkg) return false;
   return Boolean(pkg.dependencies?.[name] || pkg.devDependencies?.[name] || pkg.optionalDependencies?.[name]);
 }
-function parseDotEnvFile(file) {
-  if (!existsSync(file)) return {};
-  const out = {};
-  try {
-    for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) continue;
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim();
-      let val = line.slice(eq + 1).trim();
-      if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) {
-        val = val.slice(1, -1);
-      }
-      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
-    }
-  } catch {
-  }
-  return out;
-}
-function collectPublicEnv(root, extra) {
-  const out = {};
-  const isPublic = (key) => key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_");
-  const dirs = [];
-  let cur = root;
-  for (let i = 0; i < 3; i++) {
-    dirs.unshift(cur);
-    const parent = dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
-  }
-  for (const dir of dirs) {
-    for (const name of [".env", ".env.local"]) {
-      for (const [key, value] of Object.entries(parseDotEnvFile(join(dir, name)))) {
-        if (isPublic(key)) out[key] = value;
-      }
-    }
-  }
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== void 0 && isPublic(key)) out[key] = value;
-  }
-  if (extra) {
-    for (const [key, value] of Object.entries(extra)) out[key] = value;
-  }
-  return out;
-}
-function resolveNativeOptions(options) {
+function resolveSvelteOptions(options) {
   const root = resolve(options.root ?? process.cwd());
   const variant = options.variant ?? variantName();
-  const lab = options.lab ?? labIncludedFor(variant);
-  const dev = options.dev ?? false;
   const read = appPluginOptions(root);
-  const pushOn = "unknown" in read ? void 0 : pushPlatformsOf(read.options);
-  const pushOff = pushOn !== void 0 && (options.platform === "ios" ? !pushOn.ios : !pushOn.android);
-  const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
-  const userStubbed = options.stubbedPackages ?? [];
-  const stubbedPackages = !hasDeclaredDependency(root, "react-native-worklets") && !userStubbed.includes("react-native-worklets") ? [...userStubbed, "react-native-worklets"] : userStubbed;
+  const stubbedPackages = new Set(options.stubbedPackages);
+  if (!hasDeclaredDependency(root, "react-native-worklets")) stubbedPackages.add("react-native-worklets");
   return {
     root,
-    platform: options.platform,
-    dev,
     variant,
-    lab,
+    lab: options.lab ?? labIncludedFor(variant),
     runes: options.runes ?? true,
     async: options.async ?? false,
     css: options.css,
     continuousCorners: options.continuousCorners ?? false,
-    pushOff,
+    push: "unknown" in read ? void 0 : pushPlatformsOf(read.options),
     lowerPackages: options.lowerPackages ?? [],
     rasterizeSvgPackages: options.rasterizeSvgPackages ?? [],
     rasterizeIconSize: options.rasterizeIconSize ?? 72,
     htmlImage: options.htmlImage ?? "native",
-    stubbedPackages,
+    stubbedPackages: [...stubbedPackages],
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
     customRoot: options.customRoot ?? process.env.EXPO_SVELTE_ROOT,
-    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection, stubbedPackages),
-    expoCryptoShim,
-    publicEnv: collectPublicEnv(root, options.env),
-    cacheDir: options.cacheDir ?? join(root, ".expo-svelte", "cache"),
-    resetCache: options.resetCache ?? false,
-    entryFile: options.entryFile
+    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection, [...stubbedPackages]),
+    // `expo-crypto` runs on the C++ `react-native-quick-crypto` unless the app declares `expo-crypto` in its own `package.json`.
+    expoCryptoShim: options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto")
   };
 }
 
 export {
   flattenPluginOptions,
-  partitionNativePlugins,
   withViteSafeErrorCapture,
   loadVite,
   mergeUserViteConfig,
-  buildNativeDefines,
-  patchCopyPropsForHermes,
-  loadUserViteNativeConfig,
-  resolveNativeOptions
+  loadUserConfig,
+  resolveSvelteOptions
 };

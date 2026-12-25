@@ -9,7 +9,7 @@
  * - Reports unsupported web-only rules (`:hover`, `grid`, `cursor`, combinators) as dev warnings without failing the build.
  */
 import { convertCss } from "./convert.ts";
-import { splitTop } from "./parse.ts";
+import { splitTop } from "./split.ts";
 import { RING_KEYS, TRANSFORM_KEYS, type ClassRule, type ClassTable, type KeyframeMap, type StyleValue, type Unsupported } from "./table.ts";
 
 export type ScopedStyleResult = {

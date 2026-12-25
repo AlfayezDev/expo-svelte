@@ -3,6 +3,13 @@
 virtualStoreDirMaxLength: 60
 allowBuilds:
   esbuild: true
-# Packages of the tool chain ask for @react-native/metro-config by a range or any version: it stays at React Native's version.
+# Other packages ask for these by a range, and newer versions need a newer React Native.
 overrides:
+  expo-asset: 59.0.0
+  expo-constants: 59.0.0
+  expo-file-system: 59.0.0
+  expo-font: 59.0.0
+  expo-keep-awake: 59.0.0
+  expo-modules-core: 59.0.1
+  expo-modules-jsi: 59.0.1
   "@react-native/metro-config": 0.89.0

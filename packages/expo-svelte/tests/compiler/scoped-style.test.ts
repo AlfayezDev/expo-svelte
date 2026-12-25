@@ -57,6 +57,16 @@ type Harness = {
 };
 
 describe("#163 scoped Svelte <style> blocks on native", () => {
+  test("a component's styles see the variables and keyframes of the app's `@theme`", () => {
+    const code = `<div class="box"></div>\n<style>.box { background-color: var(--color-brand); animation: pop 1s; }</style>`;
+    const warnings: string[] = [];
+    const prefixCss = `@import "tailwindcss";\n@theme { --color-brand: #112233; @keyframes pop { from { opacity: 0; } to { opacity: 1; } } }`;
+    const lowered = lowerWithMap(code, { filename: "/app/Box.svelte", html: true, prefixCss, warn: (message) => warnings.push(message) });
+    expect(warnings).toEqual([]);
+    expect(lowered.code).toContain("#112233");
+    expect(lowered.code).toContain("opacity");
+  });
+
   test("const-hoists pure static <style> rules with zero registerScopedTable call and warns on web-only CSS without failing", () => {
     const warnings: string[] = [];
     const lowered = lowerWithMap(COMP_B, {

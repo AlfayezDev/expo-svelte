@@ -4,7 +4,8 @@
  * so every other entry of the package loads without it.
  */
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { packageRoot } from "../package-root.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -23,7 +24,8 @@ export function findKitRoot(): string | null {
 
 /** What a feature that needs `@sveltejs/kit` says when the app has not installed it. `what` is the feature, as the subject of the sentence. */
 export function kitMissingMessage(what: string): string {
-  return `${what} needs \`@sveltejs/kit\`, which is not installed (an optional peer dependency of expo-svelte: only remote functions and the web target use it). Install the version the package was written against: \`pnpm add @sveltejs/kit@3.4.0\`, and copy its patch (README, "Apply the patches").`;
+  const { peerDependencies } = require(join(packageRoot, "package.json")) as { peerDependencies: Record<string, string> };
+  return `${what} needs \`@sveltejs/kit\`, which is not installed (an optional peer dependency of expo-svelte: only remote functions and the web target use it). Install the version it was written against: \`pnpm add @sveltejs/kit@${peerDependencies["@sveltejs/kit"]}\`.`;
 }
 
 /** The directory of the installed `@sveltejs/kit` package; throws, naming the package, when it is not installed. */

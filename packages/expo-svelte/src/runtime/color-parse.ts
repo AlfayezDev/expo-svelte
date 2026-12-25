@@ -2,7 +2,7 @@
  * CSS colors at runtime: hex and `rgb()`/`rgba()` with commas without allocating, everything else through the stylesheet compiler's parser.
  * Zero React Native imports.
  */
-import { convertColor } from "../color-convert.ts";
+import { convertColor } from "../css/color.ts";
 
 function hexNibble(code: number): number {
   if (code >= 48 && code <= 57) return code - 48;

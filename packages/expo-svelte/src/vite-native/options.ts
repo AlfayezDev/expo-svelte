@@ -1,15 +1,12 @@
 /**
- * Shared configuration resolution for the Vite 8 / Rolldown native bundler (`expo-svelte/vite`).
- *
- * Every option defaults to idiomatic Svelte + Vite auto-detection (app.config.ts plugins/libraries/push,
- * live direction shims, svelte.config.js compiler options, env vars) so apps never need Metro config.
+ * What an app sets for its native builds: the options of `expoSvelte()` in `vite.config.*`, those of a command, and what
+ * the app's config and dependencies imply. The bundler's own options are those of `vite-native`.
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Plugin, PluginOption } from "vite";
-import type { NativePlatform } from "../native-resolution.ts";
 import { packageRoot } from "../package-root.ts";
 import { checkPushConfig, pushIsOn } from "../push/config.ts";
 import { labIncludedFor, variantName } from "../variant.ts";
@@ -47,13 +44,9 @@ function pushPlatformsOf(options: Record<string, unknown> | undefined): { androi
   return "config" in checked ? { android: checked.config.android !== undefined, ios: checked.config.ios !== undefined } : undefined;
 }
 
-export type ViteNativeOptions = {
+export type SvelteNativeOptions = {
   /** Project root (defaults to Vite `config.root` or `process.cwd()`). */
   root?: string;
-  /** Target platform for a single-platform build (`"android"` or `"ios"`). */
-  platform: NativePlatform;
-  /** Development mode (`__DEV__ = true`) vs production release (`__DEV__ = false`). */
-  dev?: boolean;
   /** Variant name (`APP_VARIANT` or `"app"`). */
   variant?: string;
   /** Whether `__dev` / `lab = true` routes are included (defaults to `labIncludedFor(variant)`). */
@@ -92,13 +85,15 @@ export type ViteNativeOptions = {
   cacheDir?: string;
   /** Disable reading/writing persistent transform caches (`--reset-cache`). */
   resetCache?: boolean;
-  /** Explicit entry file path relative to `root` (defaults to virtual `virtual:expo-svelte/entry`). */
+  /** Entry file relative to `root` (default: one that starts the app's routes). */
   entryFile?: string;
   /** Load `resolve.alias`, `define`, and `expoSvelte(...)` options from `vite.config.*` (default `true`). */
   loadViteConfig?: boolean;
+  /** Extra Vite/Rolldown plugins, next to `expoSvelte({ nativePlugins })`. */
+  plugins?: readonly Plugin[];
 };
 
-export type UserViteNativeConfig = {
+export type UserConfig = {
   css?: string;
   continuousCorners?: boolean;
   runes?: boolean;
@@ -131,27 +126,6 @@ export async function flattenPluginOptions(input: unknown, depth = 0): Promise<P
     return [awaited as Plugin];
   }
   return [];
-}
-
-/** Filters forwarded user plugins by Vite's `apply` hook and partitions them by `enforce` order. */
-export function partitionNativePlugins(
-  plugins: readonly Plugin[],
-  command: "serve" | "build",
-): { pre: Plugin[]; normal: Plugin[]; post: Plugin[] } {
-  const mode = command === "serve" ? "development" : "production";
-  const pre: Plugin[] = [];
-  const normal: Plugin[] = [];
-  const post: Plugin[] = [];
-  for (const plugin of plugins) {
-    if (!plugin || typeof plugin !== "object") continue;
-    if (plugin.apply === "serve" && command !== "serve") continue;
-    if (plugin.apply === "build" && command !== "build") continue;
-    if (typeof plugin.apply === "function" && !plugin.apply({}, { command, mode })) continue;
-    if (plugin.enforce === "pre") pre.push(plugin);
-    else if (plugin.enforce === "post") post.push(plugin);
-    else normal.push(plugin);
-  }
-  return { pre, normal, post };
 }
 
 async function flattenPlugins(input: unknown, depth = 0): Promise<Array<Record<string, unknown>>> {
@@ -216,7 +190,7 @@ const USER_OPTION_KEYS = [
 ] as const;
 
 type SharedUserOptionKey = (typeof USER_OPTION_KEYS)[number];
-type SharedUserOptions = Pick<UserViteNativeConfig, SharedUserOptionKey>;
+type SharedUserOptions = Pick<UserConfig, SharedUserOptionKey>;
 
 /** Merges explicit native build/dev options over values extracted from `expoSvelte(...)` in `vite.config.*`. */
 export function mergeUserViteConfig<T extends Partial<SharedUserOptions>>(
@@ -232,57 +206,15 @@ export function mergeUserViteConfig<T extends Partial<SharedUserOptions>>(
   return merged;
 }
 
-/** Builds the standard React Native / Vite compile-time `define` table for dev and release bundles. */
-export function buildNativeDefines(
-  options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">,
-  extraDefine?: Readonly<Record<string, string>>,
-): Record<string, string> {
-  const mode = options.dev ? "development" : "production";
-  const define: Record<string, string> = {
-    ...extraDefine,
-    __DEV__: JSON.stringify(options.dev),
-    "process.env.NODE_ENV": JSON.stringify(mode),
-    "process.env.EXPO_OS": JSON.stringify(options.platform),
-    global: "globalThis",
-  };
-  for (const [key, value] of Object.entries(options.publicEnv)) {
-    const serialized = JSON.stringify(value);
-    define[`process.env.${key}`] = serialized;
-    define[`import.meta.env.${key}`] = serialized;
-  }
-  define["import.meta.env.DEV"] = JSON.stringify(options.dev);
-  define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
-  define["import.meta.env.MODE"] = JSON.stringify(mode);
-  return define;
-}
-
-const COPY_PROPS_RE =
-  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-const UNSAFE_COPY_PROPS_RE =
-  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
-
-/**
- * Patches esbuild/Rolldown's `__copyProps` helper so Hermes (without `-Xes6-block-scoping`)
- * captures each export key in its own function scope instead of sharing one `let key` slot.
- */
-export function patchCopyPropsForHermes(code: string, bundler: string): string {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
-  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
-    throw new Error(`expo-svelte: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
-  }
-  return patched;
-}
-
 /**
  * Loads the user's `vite.config.*` in `serve` or `build` mode and extracts `resolve.alias`, `define`,
  * and any options passed to `expoSvelte(...)`. Returns empty config if absent or unloadable.
  */
-export async function loadUserViteNativeConfig(
+export async function loadUserConfig(
   root: string,
   command: "serve" | "build",
-): Promise<UserViteNativeConfig> {
-  const empty: UserViteNativeConfig = { alias: {}, define: {}, nativePlugins: [] };
+): Promise<UserConfig> {
+  const empty: UserConfig = { alias: {}, define: {}, nativePlugins: [] };
   const absRoot = resolve(root);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
 
@@ -342,33 +274,6 @@ export async function loadUserViteNativeConfig(
   }
 }
 
-export type ResolvedNativeOptions = {
-  root: string;
-  platform: NativePlatform;
-  dev: boolean;
-  variant: string;
-  lab: boolean;
-  runes: boolean;
-  async: boolean;
-  css?: string;
-  continuousCorners: boolean;
-  pushOff: boolean;
-  lowerPackages: readonly string[];
-  rasterizeSvgPackages: readonly string[];
-  rasterizeIconSize: number;
-  htmlImage: "native" | "expo-image";
-  stubbedPackages: readonly string[];
-  stubbedFiles: readonly string[];
-  stubbedDirectories: readonly string[];
-  customRoot?: string;
-  liveDirectionRoot?: string;
-  expoCryptoShim: boolean;
-  publicEnv: Record<string, string>;
-  cacheDir: string;
-  resetCache: boolean;
-  entryFile?: string;
-};
-
 type PackageManifest = {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
@@ -427,98 +332,57 @@ function hasDeclaredDependency(root: string, name: string): boolean {
   return Boolean(pkg.dependencies?.[name] || pkg.devDependencies?.[name] || pkg.optionalDependencies?.[name]);
 }
 
-function parseDotEnvFile(file: string): Record<string, string> {
-  if (!existsSync(file)) return {};
-  const out: Record<string, string> = {};
-  try {
-    for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) continue;
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim();
-      let val = line.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-        val = val.slice(1, -1);
-      }
-      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
-    }
-  } catch { /* ignore unreadable .env */ }
-  return out;
-}
+export type ResolvedSvelteOptions = {
+  root: string;
+  variant: string;
+  lab: boolean;
+  runes: boolean;
+  async: boolean;
+  css?: string;
+  continuousCorners: boolean;
+  /** The platforms with push on, or undefined when the app's config could not tell. */
+  push?: { android: boolean; ios: boolean };
+  lowerPackages: readonly string[];
+  rasterizeSvgPackages: readonly string[];
+  rasterizeIconSize: number;
+  htmlImage: "native" | "expo-image";
+  stubbedPackages: readonly string[];
+  stubbedFiles: readonly string[];
+  stubbedDirectories: readonly string[];
+  customRoot?: string;
+  liveDirectionRoot?: string;
+  expoCryptoShim: boolean;
+};
 
-function collectPublicEnv(root: string, extra: Record<string, string> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  const isPublic = (key: string) => key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_");
-  // Load `.env` and `.env.local` from workspace ancestors (up to 2 levels) then `root`, overridden by `process.env` and `extra`.
-  const dirs: string[] = [];
-  let cur = root;
-  for (let i = 0; i < 3; i++) {
-    dirs.unshift(cur);
-    const parent = dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
-  }
-  for (const dir of dirs) {
-    for (const name of [".env", ".env.local"]) {
-      for (const [key, value] of Object.entries(parseDotEnvFile(join(dir, name)))) {
-        if (isPublic(key)) out[key] = value;
-      }
-    }
-  }
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && isPublic(key)) out[key] = value;
-  }
-  if (extra) {
-    for (const [key, value] of Object.entries(extra)) out[key] = value;
-  }
-  return out;
-}
-
-export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {
+export function resolveSvelteOptions(options: SvelteNativeOptions): ResolvedSvelteOptions {
   const root = resolve(options.root ?? process.cwd());
   const variant = options.variant ?? variantName();
-  const lab = options.lab ?? labIncludedFor(variant);
-  const dev = options.dev ?? false;
   const read = appPluginOptions(root);
-  const pushOn = "unknown" in read ? undefined : pushPlatformsOf(read.options);
-  const pushOff = pushOn !== undefined && (options.platform === "ios" ? !pushOn.ios : !pushOn.android);
 
-  // Auto-shim `expo-crypto` onto C++ `react-native-quick-crypto` unless the app declares `expo-crypto` in its own `package.json`.
-  const expoCryptoShim = options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto");
-
-  const userStubbed = options.stubbedPackages ?? [];
   // `expo-modules-core` and `hermes-intl` wrap optional `require("react-native-worklets")` calls in try/catch.
   // Unless the app explicitly declares `react-native-worklets`, stub it so Rolldown drops the unused Worklets modules.
-  const stubbedPackages =
-    !hasDeclaredDependency(root, "react-native-worklets") && !userStubbed.includes("react-native-worklets")
-      ? [...userStubbed, "react-native-worklets"]
-      : userStubbed;
+  const stubbedPackages = new Set(options.stubbedPackages);
+  if (!hasDeclaredDependency(root, "react-native-worklets")) stubbedPackages.add("react-native-worklets");
 
   return {
     root,
-    platform: options.platform,
-    dev,
     variant,
-    lab,
+    lab: options.lab ?? labIncludedFor(variant),
     runes: options.runes ?? true,
     async: options.async ?? false,
     css: options.css,
     continuousCorners: options.continuousCorners ?? false,
-    pushOff,
+    push: "unknown" in read ? undefined : pushPlatformsOf(read.options),
     lowerPackages: options.lowerPackages ?? [],
     rasterizeSvgPackages: options.rasterizeSvgPackages ?? [],
     rasterizeIconSize: options.rasterizeIconSize ?? 72,
     htmlImage: options.htmlImage ?? "native",
-    stubbedPackages,
+    stubbedPackages: [...stubbedPackages],
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
     customRoot: options.customRoot ?? process.env.EXPO_SVELTE_ROOT,
-    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection, stubbedPackages),
-    expoCryptoShim,
-    publicEnv: collectPublicEnv(root, options.env),
-    cacheDir: options.cacheDir ?? join(root, ".expo-svelte", "cache"),
-    resetCache: options.resetCache ?? false,
-    entryFile: options.entryFile,
+    liveDirectionRoot: detectLiveDirectionRoot(root, options.liveDirection, [...stubbedPackages]),
+    // `expo-crypto` runs on the C++ `react-native-quick-crypto` unless the app declares `expo-crypto` in its own `package.json`.
+    expoCryptoShim: options.expoCrypto ?? !hasDeclaredDependency(root, "expo-crypto"),
   };
 }

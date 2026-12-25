@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import type { Plugin } from "esbuild";
 import { convertCss } from "../../src/css/convert.ts";
-import { splitTop } from "../../src/css/parse.ts";
+import { splitTop } from "../../src/css/split.ts";
 import { appearanceStub, baseStubs, load, src, tests } from "../support/bundle.ts";
 import { fakeHost } from "../support/fake-host.ts";
 import type { FakeNode } from "../support/host.ts";

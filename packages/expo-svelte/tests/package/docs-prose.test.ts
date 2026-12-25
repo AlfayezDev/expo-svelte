@@ -34,8 +34,8 @@ test("every place that tells a user the Node says the range the doctor holds an 
   expect(troubleshooting).toContain("ERR_PNPM_UNSUPPORTED_ENGINE");
   expect(troubleshooting).toContain('(current: {"node":"25.0.0"})');
   expect(troubleshooting).toContain("before `expo-svelte init`");
-  // The doctor's sample output in the package README prints the app's range, and the root README still tells a contributor the repository's own Node.
-  const sample = /pass {2}node (\d+\.\d+\.\d+) \(needs ([^)]*)\)/.exec(read("packages/expo-svelte/README.md"));
+  // The doctor's sample output in the manual prints the app's range, and the root README still tells a contributor the repository's own Node.
+  const sample = /pass {2}node (\d+\.\d+\.\d+) \(needs ([^)]*)\)/.exec(read("packages/expo-svelte/MANUAL.md"));
   expect(sample?.[2]).toBe(requirements.node.app);
   expect(satisfies(sample?.[1] ?? "", requirements.node.app)).toBe(true);
   const pnpm = (JSON.parse(read("package.json")) as { packageManager: string }).packageManager.replace(/^pnpm@/, "");

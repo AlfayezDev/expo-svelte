@@ -11,7 +11,7 @@ var subscribe = createSubscriber((update) => {
   return () => reactiveUpdates.delete(update);
 });
 
-// src/color-convert.ts
+// src/css/split.ts
 function indexOfTop(text, char) {
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
@@ -50,6 +50,8 @@ function splitTop(text, separator) {
   push(text.length);
   return parts;
 }
+
+// src/css/color.ts
 var NAMED = {
   aliceblue: "f0f8ff",
   antiquewhite: "faebd7",
@@ -287,15 +289,6 @@ function functionArgs(inner) {
   const spaced = splitTop(inner, " ");
   return { channels: spaced.slice(0, 3), alpha: spaced[3] };
 }
-function hslToSrgb(h, s, l) {
-  const hue = (h % 360 + 360) % 360 / 30;
-  const a = s * Math.min(l, 1 - l);
-  const f = (n) => {
-    const k = (n + hue) % 12;
-    return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-  };
-  return [f(0), f(8), f(4)];
-}
 function parseFunction(name, inner) {
   const { channels, alpha: alphaText } = functionArgs(inner);
   if (channels.length !== 3) return { error: `${name}() takes three channels` };
@@ -337,6 +330,15 @@ function parseFunction(name, inner) {
     default:
       return { error: `${name}() is not supported` };
   }
+}
+function hslToSrgb(h, s, l) {
+  const hue = (h % 360 + 360) % 360 / 30;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => {
+    const k = (n + hue) % 12;
+    return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  };
+  return [f(0), f(8), f(4)];
 }
 function parseHex(text) {
   const digits = text.slice(1);
@@ -2964,7 +2966,10 @@ var Converter = class {
       if (item.kind === "at") {
         if (item.name === "layer" && item.body !== null) this.collect(item.body, { ...ctx, layer: this.qualify(ctx.layer, item.prelude) });
         else if (item.name === "property") this.collectProperty(item);
-        else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
+        else if (item.name === "theme" && item.body !== null) {
+          this.collectRule(":root", item.body, ctx);
+          this.collect(item.body, ctx);
+        } else if (item.name === "keyframes" && item.body !== null) this.collectKeyframes(item);
         else if (item.name === "font-face" && item.body !== null) this.collectFontFace(item.body);
         else if (item.name === "media" && item.body !== null) {
           const media = narrow(ctx.when, item.prelude, this.remPx);

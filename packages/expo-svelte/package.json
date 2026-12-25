@@ -1,6 +1,7 @@
 {
   "name": "expo-svelte",
   "version": "0.4.0-rc.25",
+  "description": "Write Android and iOS apps as Svelte 5 components, built with Expo",
   "type": "module",
   "license": "MIT",
   "homepage": "https://expo-svelte.alfayez.dev",
@@ -10,7 +11,7 @@
     "directory": "packages/expo-svelte"
   },
   "bugs": {
-    "url": "https://github.com/AlfayezDev/svelte-native/issues"
+    "url": "https://github.com/AlfayezDev/expo-svelte/issues"
   },
   "publishConfig": {
     "access": "public",
@@ -147,33 +148,18 @@
     "build": "node scripts/build-node.ts"
   },
   "dependencies": {
-    "@babel/generator": "^7.27.1",
+    "@alfayez-dev/vite-native": "^0.1.0",
     "@babel/parser": "7.29.8",
-    "@babel/plugin-transform-arrow-functions": "^7.27.1",
-    "@babel/plugin-transform-class-properties": "^7.28.6",
-    "@babel/plugin-transform-classes": "^7.28.6",
-    "@babel/plugin-transform-nullish-coalescing-operator": "^7.28.6",
-    "@babel/plugin-transform-optional-chaining": "^7.28.6",
-    "@babel/plugin-transform-shorthand-properties": "^7.27.1",
-    "@babel/plugin-transform-template-literals": "^7.27.1",
-    "@babel/plugin-transform-unicode-regex": "^7.27.1",
-    "@babel/preset-typescript": "^7.28.5",
-    "@babel/traverse": "^7.27.1",
-    "@babel/types": "7.29.8",
     "@jridgewell/remapping": "^2.3.5",
-    "@jridgewell/sourcemap-codec": "^1.5.5",
     "@jridgewell/trace-mapping": "0.3.31",
-    "convert-source-map": "^2.0.0",
     "esbuild": "0.28.2",
     "expo-constants": "~59.0.0",
     "hermes-intl": "0.5.0",
-    "invariant": "^2.2.4",
     "react-native-live-direction": "0.2.2",
     "react-native-mmkv": "4.3.2",
     "react-native-nitro-modules": "0.37.2",
     "react-native-quick-base64": "3.0.3",
     "react-native-quick-crypto": "1.1.11",
-    "semver": "^7.7.4",
     "whatwg-fetch": "^3.6.20"
   },
   "peerDependencies": {

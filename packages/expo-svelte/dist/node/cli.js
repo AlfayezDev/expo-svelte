@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-4KUIPGBC.js";
+} from "./chunks/chunk-N2KK6IZP.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 import {
@@ -31,7 +31,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   process.exit(0);
 }
 if (command === "init") {
-  const { runInit } = await import("./chunks/init-app-USXEHNQT.js");
+  const { runInit } = await import("./chunks/init-app-HBLTHLAE.js");
   process.exit(runInit(root, args));
 }
 async function exitAfterFlush(status) {
@@ -39,7 +39,7 @@ async function exitAfterFlush(status) {
   process.exit(status);
 }
 if (command === "doctor") {
-  const { runDoctor } = await import("./chunks/doctor-YAJL65LZ.js");
+  const { runDoctor } = await import("./chunks/doctor-HIY72SKM.js");
   await exitAfterFlush(await runDoctor(root, args));
 }
 if (command === "push") {
@@ -55,7 +55,7 @@ if (command === "ios-autolinking") {
   await exitAfterFlush(runIosAutolinking(args));
 }
 if (command === "css") {
-  const { buildClasses } = await import("./chunks/build-VXM7VU55.js");
+  const { buildClasses } = await import("./chunks/build-J7DJHQGI.js");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
   if (file === void 0) throw new Error("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
@@ -74,7 +74,7 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-R5QZVE2R.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-QGGT42I6.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
@@ -116,7 +116,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/dev-server-GIVNOU73.js");
+    const { startNativeDevServer } = await import("./chunks/bundler-MXN6XORO.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -148,11 +148,11 @@ if (command === "build") {
   const watcher = watch(resolve(root, "src/routes"), { recursive: true }, (_event, file) => {
     if (file && /(?:^|[/\\])\+?(?:mobile|layout\.mobile)\.svelte$/.test(file)) {
       syncing = syncing.then(() => syncNative(root)).catch((error) => {
-        console.error(error);
+        if (!(error instanceof Error && error.name === "CompileError")) console.error(error);
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/dev-server-GIVNOU73.js");
+  const { startNativeDevServer } = await import("./chunks/bundler-MXN6XORO.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

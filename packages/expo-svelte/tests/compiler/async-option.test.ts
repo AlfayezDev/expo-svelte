@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { compile, compileModule } from "svelte/compiler";
 import { ASYNC_ENVIRONMENT_VARIABLE, RUNES_ENVIRONMENT_VARIABLE, asyncEnabled, componentOptions, moduleOptions, withWebAsync } from "../../src/compile-options.ts";
 import { sourceDirectory } from "../../src/package-root.ts";
-import { resolveNativeOptions } from "../../src/vite-native/options.ts";
+import { resolveSvelteOptions } from "../../src/vite-native/options.ts";
 import { asyncRun } from "../support/async-run.ts";
 
 /**
@@ -31,11 +31,11 @@ describe("the setting", () => {
     for (const off of ["0", "false", "off", "no", "2", "async"]) expect(asyncEnabled({ [ASYNC_ENVIRONMENT_VARIABLE]: off })).toBe(false);
   });
 
-  test("resolveNativeOptions defaults async to false and respects explicit async: true/false", () => {
+  test("resolveSvelteOptions defaults async to false and respects explicit async: true/false", () => {
     delete process.env[ASYNC_ENVIRONMENT_VARIABLE];
-    expect(resolveNativeOptions({ root, platform: "android" }).async).toBe(false);
-    expect(resolveNativeOptions({ root, platform: "android", async: true }).async).toBe(true);
-    expect(resolveNativeOptions({ root, platform: "android", async: false }).async).toBe(false);
+    expect(resolveSvelteOptions({ root }).async).toBe(false);
+    expect(resolveSvelteOptions({ root, async: true }).async).toBe(true);
+    expect(resolveSvelteOptions({ root, async: false }).async).toBe(false);
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer" });
     process.env[ASYNC_ENVIRONMENT_VARIABLE] = "1";
     expect(componentOptions(app).experimental).toEqual({ customRenderer: "expo-svelte/renderer", async: true });

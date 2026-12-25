@@ -62,8 +62,8 @@ for (const platform of ["android", "ios"] as const) {
       expect(bytes).toBeGreaterThan(100_000);
       expect(routeModules().filter((module) => !modules.includes(module))).toEqual([]);
       expect(modules.filter((module) => /^apps\/qa\/|^packages\/expo-svelte\/tests\//.test(module))).toEqual([]);
-      // The lowering of HTML and the converter of `style="..."` (the `css/` compiler: `dist/node/transformer.cjs` and `lower.js` carry about 90 kB of it) run in Node, when Metro transforms a file: the app's JavaScript does not hold them.
-      expect(modules.filter((module) => /packages\/expo-svelte\/src\/(?:lower|lower-html|transformer|css\/(?:inline|convert|properties|parse|values|color))\.ts$/.test(module))).toEqual([]);
+      // HTML is lowered and stylesheets are converted when the app is bundled. Only the colors of `style={{ … }}` are read on the device (`css/color.ts`).
+      expect(modules.filter((module) => /packages\/expo-svelte\/src\/(?:lower|lower-html|transformer|css\/(?:inline|convert|properties|parse|values))\.ts$/.test(module))).toEqual([]);
       // The list of style keys the development warning of `html-style.ts` checks names against is loaded only when `__DEV__` is true: a release build leaves it out.
       expect(modules.filter((module) => /packages\/expo-svelte\/src\/html-style(?:-known)?\.ts$/.test(module)).map((module) => module.split("/").pop())).toEqual(["html-style.ts"]);
       // The /sveltekit screen's imports of `$app/navigation`, `$app/state`, `$app/env` and `$app/paths` are the library's files for the device, and SvelteKit's own implementation of them is not in the bundle (the remote functions stub imports other parts of SvelteKit's client).

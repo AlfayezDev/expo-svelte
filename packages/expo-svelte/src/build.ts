@@ -5,6 +5,7 @@ import { relative, resolve, sep } from "node:path";
 import type { AST, parse as parseSvelte } from "svelte/compiler";
 import { packageRoot } from "./package-root.ts";
 import { buildTree, isMobileLayoutFile, isMobilePageFile, type PageRoute, type RouteFile, type RouteNode, type StackNode } from "./route-tree.ts";
+import { formatSvelteError } from "./svelte-error.ts";
 import { labIncludedFor, routesTableFile, variantName } from "./variant.ts";
 
 const require = createRequire(import.meta.url);
@@ -89,7 +90,11 @@ export function routeFilesSync(routesRoot: string, { lab = labIncluded() }: Rout
     const isPage = isMobilePageFile(name);
     const isLayout = isMobileLayoutFile(name);
     if (!isPage && !isLayout) continue;
-    const ast = parse(readFileSync(resolve(routesRoot, path), "utf8"), { modern: true, filename: path });
+    const file = resolve(routesRoot, path);
+    const source = readFileSync(file, "utf8");
+    let ast: AST.Root;
+    try { ast = parse(source, { modern: true, filename: path }); }
+    catch (error) { throw formatSvelteError(error, file, source); }
     // Read in every variant, so a marker the product's sync could not read fails the lab builds' as well.
     if (exportedInInstance(ast, "lab")) throw new Error(`${path}: export \`lab\` is ignored in the instance script; move \`lab\` to \`<script module>\`, which the route table reads at build time`);
     const labOnly = exportedLiteral(ast, path, "lab", [true] as const) === true;
@@ -389,7 +394,7 @@ export type ExportOptions = SyncOptions & {
 };
 
 export async function exportNative(root: string, platform: "android" | "ios", options: ExportOptions = {}): Promise<void> {
-  const { buildNativeBundle } = await import("./vite-native/hermes.ts");
+  const { buildNativeBundle } = await import("./vite-native/bundler.ts");
   const { flattenPluginOptions } = await import("./vite-native/options.ts");
   const plugins = options.nativePlugins !== undefined ? await flattenPluginOptions(options.nativePlugins) : undefined;
   const result = await buildNativeBundle({

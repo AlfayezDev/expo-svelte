@@ -4,7 +4,7 @@
  * only on the device, so they stay symbolic).
  */
 import type { DynamicValue } from "./table.ts";
-import { indexOfTop, splitTop } from "./parse.ts";
+import { indexOfTop, splitTop } from "./split.ts";
 
 // --- var() -------------------------------------------------------------------------------------------------------------------
 

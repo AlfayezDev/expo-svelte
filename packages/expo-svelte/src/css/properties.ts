@@ -5,7 +5,7 @@
  * longhands keep `p-4 px-2` and `px-2 p-4` the way the cascade says.
  */
 import { colorAlpha, convertColor } from "./color.ts";
-import { splitTop } from "./parse.ts";
+import { splitTop } from "./split.ts";
 import { FILTER_KEYS, type CssEasingSpec, type DropShadowFilter, type DynamicValue, type FilterEntry, type StyleValue, TRANSFORM_KEYS } from "./table.ts";
 import { clean, evaluate, evaluateLength, type Quantity, soleVar, substituteVars, toAngle, toLength, toNumber, type VarLookup } from "./values.ts";
 

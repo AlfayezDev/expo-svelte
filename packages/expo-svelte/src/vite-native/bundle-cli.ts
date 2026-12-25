@@ -1,10 +1,7 @@
-/**
- * Drop-in `expo-svelte bundle` command for React Native Gradle (`BundleHermesCTask`) and Xcode
- * (`react-native-xcode.sh`), powered by Vite 8 / Rolldown + `hermesc`.
- */
+/** `expo-svelte bundle`, which Gradle and Xcode run for a release build. */
 import { resolve } from "node:path";
-import type { NativePlatform } from "../native-resolution.ts";
-import { buildNativeBundle } from "./hermes.ts";
+import type { NativePlatform } from "@alfayez-dev/vite-native/adapter";
+import { buildNativeBundle } from "./bundler.ts";
 
 function readFlagValue(args: readonly string[], name: string): string | undefined {
   for (let i = 0; i < args.length; i++) {
@@ -31,28 +28,24 @@ function readBoolFlag(args: readonly string[], name: string, defaultValue: boole
   return defaultValue;
 }
 
-/**
- * Parses React Native / Expo `bundle` / `export:embed` CLI flags and emits the requested JS or `.hbc`
- * bundle, source map, and platform asset tree via Rolldown + `hermesc`.
- */
 export async function runBundleCli(root: string, args: readonly string[]): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`Usage: expo-svelte bundle [options]
 
-  Drop-in React Native bundle command powered by Vite 8 / Rolldown + hermesc.
+  Takes the flags of React Native's own bundle command, so Gradle and Xcode can run it.
 
-  --platform <android|ios>     Target platform (default: android)
-  --dev <true|false>           Development mode (default: false)
-  --entry-file <path>          Entry file (virtual entry used when omitted or .expo/.virtual-metro-entry)
-  --bundle-output <path>       Output path for JS or .hbc bundle
-  --sourcemap-output <path>    Output path for source map
-  --assets-dest <dir>          Output directory for Android drawables or iOS assets
-  --minify <true|false>        Minify JS output (default: !dev)
-  --bytecode                   Compile directly to Hermes .hbc bytecode with hermesc
-  --reset-cache                Ignore disk transform caches
-  --css <path>                 App CSS entry file for Tailwind 4 native classes
-  --variant <name>             App variant (default: APP_VARIANT or "app")
-  --report                     Emit report.json with module sizes and timings`);
+  --platform <android|ios>     Default: android
+  --dev <true|false>           Default: false
+  --entry-file <path>          Default: the entry that expo-svelte generates
+  --bundle-output <path>       Where to write the bundle
+  --sourcemap-output <path>    Where to write the source map
+  --assets-dest <dir>          Where to write images and fonts
+  --minify <true|false>        Default: true, or false with --dev
+  --bytecode                   Compile to Hermes bytecode. Default when --bundle-output ends with .hbc
+  --reset-cache                Ignore what earlier builds cached
+  --css <path>                 The app's CSS file
+  --variant <name>             The variant of the app (default: APP_VARIANT, or "app")
+  --report                     Write report.json with the size of each module`);
     return 0;
   }
 
@@ -74,7 +67,7 @@ export async function runBundleCli(root: string, args: readonly string[]): Promi
   const report = args.includes("--report");
 
   const rawEntry = readFlagValue(args, "--entry-file");
-  // Expo / RN Gradle passes `.expo/.virtual-metro-entry.js` or `.expo-svelte/entry.ts` -> use our clean virtual entry.
+  // Gradle passes one of these when the app has no entry of its own.
   const entryFile =
     !rawEntry
     || rawEntry.includes(".virtual-metro-entry")

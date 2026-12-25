@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { patchFiles } from "../../src/doctor/patches.ts";
 import { createProject } from "../support/project.ts";
 import { peerVersion } from "../support/versions.ts";
 import { fixture, library, readJson, initProjects } from "./support/init-project.ts";
-import { appDependencies, appNames, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
+import { appDependencies, appNames, expoNativePackages, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
 import { compile } from "svelte/compiler";
 import { requiredSvelte } from "../../src/svelte-build.ts";
 
@@ -68,10 +68,8 @@ describe("init in a fresh sv project", () => {
     expect(yaml.startsWith("engineStrict: true\nallowBuilds:\n  esbuild: true\n")).toBe(true);
     // pnpm hashes the name of the library's folder (which would keep `_patch_hash=<hash>`, and Android's prefab tool cannot take an "=" in a package path), and a second init leaves it.
     expect(yaml).toContain("\nvirtualStoreDirMaxLength: 60\n");
-    // Only the Metro config package override is written; consumer apps need zero patches.
-    expect(yaml).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
+    expect(yaml).toContain(`  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(yaml).not.toContain("patchedDependencies:");
-    expect(yaml).not.toContain("expo-modules-core");
     expect(existsSync(join(root, "patches/expo-svelte"))).toBe(false);
     expect(patchFiles()).toEqual([]);
   });
@@ -390,7 +388,7 @@ describe("the edit of pnpm-workspace.yaml", () => {
     const plan = planInit(root);
     const [edit] = plan.changes.filter((change) => change.path === "pnpm-workspace.yaml" && change.action === "edit");
     expect(edit?.text).toContain("allowBuilds: { esbuild: true }");
-    expect(edit?.text).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
+    expect(edit?.text).toContain(`  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(edit?.text).toContain("\nvirtualStoreDirMaxLength: 60\n");
     const [manual] = plan.changes.filter((change) => change.path === "pnpm-workspace.yaml" && change.action === "manual");
     expect(manual?.instructions).toContain("allowBuilds: esbuild: true");
@@ -473,11 +471,22 @@ export default defineConfig({
 });
 
 describe("the Metro config package follows React Native", () => {
+  test("a fresh app gets Expo's native packages at the versions this repository builds with, and not the newest", () => {
+    const root = project();
+    run(root);
+    const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+    for (const [name, version] of Object.entries(expoNativePackages)) {
+      expect(yaml).toContain(`  ${name}: ${version}\n`);
+      const installed = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../node_modules", name, "package.json"), "utf8")) as { version: string };
+      expect(`${name} ${version}`).toBe(`${name} ${installed.version}`);
+    }
+  });
+
   test("a fresh app gets @react-native/metro-config pinned to the React Native version init writes, so the install does not take another React Native's beside it", () => {
     const root = project();
     const plan = planInit(root);
     const workspace = plan.changes.find((change) => change.path === "pnpm-workspace.yaml");
-    expect(workspace?.summary).toContain("overrides: @react-native/metro-config");
+    expect(workspace?.summary).toContain(`overrides: ${Object.keys(expoNativePackages).join(", ")}, @react-native/metro-config`);
     expect(appDependencies["react-native"]).toBe(peerVersion("react-native"));
     run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
@@ -491,7 +500,7 @@ describe("the Metro config package follows React Native", () => {
     const result = run(root);
     expect(result.out).toContain("overrides: @react-native/metro-config (was 0.0.1)");
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-    expect(yaml).toContain(`overrides:\n  "@react-native/metro-config": ${reactNativeVersion}\n`);
+    expect(yaml).toContain(`  "@react-native/metro-config": ${reactNativeVersion}\n`);
     expect(run(root).out).toContain("Nothing to change");
   });
 });

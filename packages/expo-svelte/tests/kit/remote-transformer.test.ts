@@ -4,8 +4,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { kitRoot } from "../../src/remote/transform.ts";
-import { resolveNativeOptions } from "../../src/vite-native/options.ts";
-import { createNativeTransformPlugins } from "../../src/vite-native/transform.ts";
+import { svelteTransforms } from "../support/svelte-transforms.ts";
 
 function collectImports(code: string): string[] {
   const out = new Set<string>();
@@ -18,9 +17,7 @@ function collectImports(code: string): string[] {
 async function run(cases: { filename: string; src?: string; root: string }[]): Promise<{ filename: string; dependencies: string[] }[]> {
   const out: { filename: string; dependencies: string[] }[] = [];
   for (const item of cases) {
-    const plugins = createNativeTransformPlugins(
-      resolveNativeOptions({ root: item.root, platform: "android", dev: false, resetCache: true }),
-    ).plugins;
+    const plugins = svelteTransforms(item.root);
     let code = item.src ?? readFileSync(item.filename, "utf8");
     for (const plugin of plugins) {
       const hook = typeof plugin.transform === "function" ? plugin.transform : plugin.transform?.handler;

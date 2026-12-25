@@ -64,13 +64,13 @@ function library(context: Context, name: string, version: string, appPackage: Re
   const dependencies = { ...record(appPackage.dependencies), ...record(appPackage.devDependencies), ...record(appPackage.optionalDependencies) };
   return name in dependencies
     ? { group: "build integration", status: "pass", message: `${name} ${version} is a dependency of the app` }
-    : { group: "build integration", status: "fail", message: `${name} is not a dependency of the app (${join(context.appRoot, "package.json")})`, fix: `add it to the app's dependencies (README: "Install in an app"), or run \`pnpm exec expo-svelte init\`` };
+    : { group: "build integration", status: "fail", message: `${name} is not a dependency of the app (${join(context.appRoot, "package.json")})`, fix: `run \`pnpm exec expo-svelte init\`, or add it to the app's dependencies (https://expo-svelte.alfayez.dev/docs/configuration)` };
 }
 
 /** Svelte with custom renderers (5.59.0 or newer): the `./renderer` export and the compiler option the library compiles with. */
 function svelte(context: Context, peers: Record<string, unknown>): Check {
   const installed = findPackage("svelte", context.appRoot);
-  const fix = `install svelte ${requiredSvelte.version} from the registry: \`pnpm exec expo-svelte init\` does it (docs/10-getting-started/20-creating-a-project.md), or by hand, README "Install in an app"`;
+  const fix = `install svelte ${requiredSvelte.version} from the registry: \`pnpm exec expo-svelte init\` does it, or by hand, https://expo-svelte.alfayez.dev/docs/configuration`;
   if (!installed) return { group: "svelte", status: "fail", message: "svelte is not installed", fix };
   const entry = record(installed.json.exports)["./renderer"];
   const target = text(entry) ?? text(record(entry).default);
@@ -159,7 +159,7 @@ function patches(context: Context, libraryName: string, optional: ReadonlySet<st
       // A package that comes with another one (`expo-modules-core` with `expo`) is asked for by a range there, so a fresh install takes the newest version in it, and the
       // app does not depend on it: pin it for the whole install, as an override, instead of adding a dependency that nothing in the app uses.
       const fix = spec.via
-        ? `pin ${patch.package} for the install: \`overrides:\` with \`${patch.package}: ${patch.version}\` in pnpm-workspace.yaml (${spec.via} asks for it by a range, so a fresh install takes a newer version and pnpm reports ERR_PNPM_UNUSED_PATCH), then pnpm install (README: "Install in an app")`
+        ? `pin ${patch.package} for the install: \`overrides:\` with \`${patch.package}: ${patch.version}\` in pnpm-workspace.yaml (${spec.via} asks for it by a range, so a fresh install takes a newer version and pnpm reports ERR_PNPM_UNUSED_PATCH), then pnpm install (https://expo-svelte.alfayez.dev/docs/configuration)`
         : `pnpm add ${patch.package}@${patch.version}`;
       checks.push({ group: "patches", status: "fail", message: `${patch.package} ${installed.version} is installed, the patch is for exactly ${patch.version}: pnpm would not apply it`, fix });
       continue;

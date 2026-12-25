@@ -27,7 +27,7 @@ type Entry = {
 };
 
 /**
- * The Node-side entries. What loads each, and why it is not left as TypeScript, is in the package README ("Set up an app"); the exports map
+ * The Node-side entries. What loads each, and why it is not left as TypeScript, is in MANUAL.md ("Set up an app"); the exports map
  * of `package.json` points at these files, and a test checks that every entry here is named there and the other way round.
  */
 export const entries: readonly Entry[] = [
