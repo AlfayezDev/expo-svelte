@@ -1,18 +1,18 @@
 # expo-svelte
 
-Svelte 5 components that run as native Android and iOS apps. The components are compiled by a pinned Svelte compiler, run in Hermes, and drive the Direct Svelte Engine: a platform-neutral C++20 core (`DirectEngineCore` + Yoga) feeding typed binary batches into native Android Views and iOS UIKit/CoreText views. There is no WebView, no Fabric shadow tree for core views, and no React reconciler unless you opt into React interop. The build and release pipeline stays Expo: `expo prebuild`, config plugins, autolinking, Gradle and CocoaPods, EAS Build, EAS Submit and EAS Update.
+Svelte 5 components that run as native Android and iOS apps. The components are compiled by a pinned Svelte compiler, run in Hermes, and drive the Direct Svelte Engine: a C++20 core (`DirectEngineCore` and Yoga) sending typed binary batches to Android Views and iOS UIKit/CoreText. There is no WebView, no Fabric shadow tree for core views, and no React reconciler unless you opt into React interop. The build and release pipeline stays Expo: `expo prebuild`, config plugins, autolinking, Gradle and CocoaPods, EAS Build, EAS Submit and EAS Update.
 
-Both Android (`MountingManager`, `EngineList`, `EngineSwipeRow`, `EngineBlur`, `EngineCanvas`) and iOS (`DirectMountingManager`, `IosHostMeasurer`, UIKit navigation/sheets/tabs/toolbar, `DirectCanvasView`) run on the same C++20 core, wire protocol, `MotionGraphCore`, `GestureArenaCore`, `ListAnchorCore`, and `SwipeRowCore`. The engine is specified in [native/svelte-core/SPEC.md](native/svelte-core/SPEC.md); this file is the way in, [REFERENCE.md](REFERENCE.md) holds the detail of the JavaScript side, [CHANGELOG.md](CHANGELOG.md) what changed, and [PLAN.md](PLAN.md) what was measured and what is open.
+Android (`MountingManager`, `EngineList`, `EngineSwipeRow`, `EngineBlur`, `EngineCanvas`) and iOS (`DirectMountingManager`, `IosHostMeasurer`, UIKit navigation/sheets/tabs/toolbar, `DirectCanvasView`) share the same C++20 core, wire protocol, `MotionGraphCore`, `GestureArenaCore`, `ListAnchorCore`, and `SwipeRowCore`. The engine is specified in [native/svelte-core/SPEC.md](native/svelte-core/SPEC.md); this file is the way in, [REFERENCE.md](REFERENCE.md) holds the detail of the JavaScript side, [CHANGELOG.md](CHANGELOG.md) what changed, and [PLAN.md](PLAN.md) what was measured and what is open.
 
 ## Supported platforms
 
 | | Exercised on | Notes |
 |---|---|---|
 | Android | Samsung SM-A165F (Android 16, 90 Hz), API 35/36 emulators (x86_64) | arm64 and x86_64 builds; Tier 3 adaptive `configChanges` enabled by default (`androidAdaptiveConfigChanges`), tablet/foldable hardware not yet exercised |
-| iOS | iPhone SE 3rd generation (iOS 27.2.1, 60 Hz), iPhone 17 Pro simulator (iOS 26.4) | phones only; full Direct Engine UIKit/CoreText mounting, navigation, tabs, sheets, motion, gestures, and canvas |
+| iOS | iPhone SE 3rd generation (iOS 27.2.1, 60 Hz), iPhone 17 Pro simulator (iOS 26.4) | phones only; Direct Engine UIKit/CoreText mounting, navigation, tabs, sheets, motion, gestures, and canvas |
 | Web | the same app builds for browsers through SvelteKit | separate target (`+page.svelte` for browsers, `+mobile.svelte` for native), plus SSR-safe `expo-svelte/universal` |
 
-It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes, offloading AST parsing, TypeScript stripping, and ES2018 async-generator lowering to Rust Oxc, keeping Babel only for Flow, codegen, and Hermes loop block-scoping) with built-in C++20 UI-thread animation (`MotionGraphCore`) and native gesture recognition (`GestureArenaCore`) inside `native/svelte-core` (no Reanimated, Worklets, or `react-native-gesture-handler` required in core), plus `expo-constants`, `react-native-live-direction`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl` installed as direct dependencies (autolinked transitively on iOS and Android, with no extra installs in your app). The Svelte compiler comes straight from the registry (custom renderers arrived in Svelte 5.59.0, and the package pins `svelte` 5.61.0 as an exact peer dependency). Consumer apps need no pnpm patches. `expoSvelte()` filters `@sveltejs/kit` routes at runtime and `expo-modules-core` runs unpatched. Svelte's compiler is not patched. Because it refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, the Vite native transform removes those two refusals from the compiler's sources as it loads them (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Svelte's `transition:`, `in:`, `out:` and `animate:` play on native elements on the UI thread ("Animation"); write them on HTML elements (`<div in:fly>`), which svelte-check accepts. Libraries that require the browser DOM, the Expo dev client, and tvOS are unsupported.
+It targets Expo SDK 59, React Native 0.89.0, and Vite 8 (Rolldown + Hermes, offloading AST parsing, TypeScript stripping, and ES2018 async-generator lowering to Oxc, keeping Babel only for Flow, codegen, and Hermes loop block-scoping). UI-thread animation (`MotionGraphCore`) and gesture recognition (`GestureArenaCore`) live in `native/svelte-core`, so core apps need no Reanimated, Worklets, or `react-native-gesture-handler`. Seven native libraries (`expo-constants`, `react-native-live-direction`, `react-native-mmkv`, `react-native-nitro-modules`, `react-native-quick-crypto`, `react-native-quick-base64`, and `hermes-intl`) install as direct dependencies and autolink transitively on Android and iOS. The Svelte compiler comes straight from the registry (custom renderers arrived in Svelte 5.59.0, and the package pins `svelte` 5.61.0 as an exact peer dependency). Consumer apps need no pnpm patches. `expoSvelte()` filters `@sveltejs/kit` routes at runtime and `expo-modules-core` runs unpatched. Because Svelte's compiler refuses `transition:`, `in:`, `out:` and `animate:` on a custom renderer, the Vite native transform removes those two refusals as it loads the compiler (`module.registerHooks`, Node 22.15 or newer; the app's range is 22.17 or newer). Write transition directives on HTML elements (`<div in:fly>`), which svelte-check accepts. Libraries that require the browser DOM, the Expo dev client, and tvOS are unsupported.
 
 ## Install in an app
 
@@ -225,30 +225,32 @@ A stack layout renders `<Stack header={{ large: true }} animation="slide_from_ri
 
 ## Gestures
 
-`expo-svelte` runs pan, pinch, tap, long-press, and `SwipeRow` recognition directly on the native UI thread through `GestureArenaCore` on both Android and iOS (no `react-native-gesture-handler` package and no root wrapper view).
+Pan, pinch, tap, long-press, and `SwipeRow` recognition run on the UI thread through `GestureArenaCore` on both Android and iOS, with no `react-native-gesture-handler` package and no root wrapper view.
 
 ```svelte
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { View, attachPanGesture, createMotionValue, motionBind, type MotionTargetLike } from "expo-svelte";
+  import { View, attachPanGesture, createMotionValue, motionBind, type HostHandle } from "expo-svelte";
   const x = createMotionValue(0);
-  let boxRef = $state<MotionTargetLike | null>(null);
+  let box = $state<HostHandle | null>(null);
   $effect(() => {
-    if (!boxRef) return;
-    const binding = motionBind(boxRef, { translateX: x });
-    const pan = attachPanGesture(boxRef, { driveX: { value: x }, onEnd: () => x.spring(0) });
+    if (!box) return;
+    const binding = motionBind(box, { translateX: x });
+    const pan = attachPanGesture(box, { driveX: { value: x }, onEnd: () => x.spring(0) });
     return () => { pan.dispose(); binding.dispose(); };
   });
   onDestroy(() => x.dispose());
 </script>
-<View ref={(h) => { boxRef = h as MotionTargetLike | null; }} style={{ width: 96, height: 96 }} />
+<View ref={(h) => (box = h)} style={{ width: 96, height: 96 }} />
 ```
 
-`attachPanGesture`, `attachPinchGesture`, `attachTapGesture`, and `attachLongPressGesture` attach to any view ref (or raw native tag) and drive `MotionValue`s directly on the UI thread via `driveX`/`driveY`/`scaleValue`, while lifecycle callbacks (`onActive`, `onUpdate`, `onEnd`, `onCancel`) run as plain JS callbacks with direct access to Svelte state. A swipeable row or a carousel still needs an accessibility alternative of its own (a button or `accessibilityActions`).
+`attachPanGesture`, `attachPinchGesture`, `attachTapGesture`, and `attachLongPressGesture` attach to any view ref and drive `MotionValue`s on the UI thread via `driveX`, `driveY`, or `scaleValue`. Lifecycle callbacks (`onActive`, `onUpdate`, `onEnd`, `onCancel`) run on the JavaScript thread, where they can read and write Svelte state. A swipeable row or carousel still needs an accessibility alternative such as a button or `accessibilityActions`.
 
 ## Animation
 
-`expo-svelte` runs UI-thread animations directly in C++20 `MotionGraphCore` (demand-allocated up to 2,048 nodes and 4,096 bindings, zero worklets): `createMotionValue` (`.set()`, `.timing()`, `.spring()`, `.decay()`, `.sequence()`, `.cancel()`), derived DAG ops (`motionInterp`, `motionAffine`, `motionClamp`, `motionAdd`..`motionStep`), `motionBind` (transforms, opacity, colors, `canvasScrubX`, `canvasProgress`), `motionBindText` (60/90/120 Hz zero-JS numeric and Eastern Arabic-Indic text formatting that survives Dark Mode and Dynamic Type commits), `createLazyMotionPress` (zero idle native bindings), `motionBindScroll` / `bindScrollDrive`, `motionBindKeyboard`, `VisibilityState` occlusion auto-pause, `<native-canvas>` + `createCanvasCommands()` (`scrubSeries`), and `inspectEngineTelemetry()` / `enablePerfTripwires()`. Svelte's `transition:`, `in:`, `out:`, and `animate:flip` play on native elements on the UI thread via keyframe tracks and `armNativeFlip`. Write targets from Svelte `$state` into motion values inside `$effect` and call `.dispose()` on unmount.
+UI-thread animations run inside `MotionGraphCore` without worklets, growing on demand up to 2,048 nodes and 4,096 bindings. Create values with `createMotionValue`, drive them with `.timing()`, `.spring()`, `.decay()`, or `.sequence()`, compose derived nodes (`motionInterp`, `motionClamp`, `motionAdd`..`motionStep`), and attach them with `motionBind`, `motionBindScroll`, or `motionBindKeyboard`.
+
+For live numeric readouts and scrubbed charts, `motionBindText` formats numbers and Eastern Arabic-Indic digits into native text on the UI thread while keeping the active value across Dark Mode and Dynamic Type commits. `createLazyMotionPress` keeps idle press targets at zero native nodes, `VisibilityState` pauses animations behind opaque modals, `<native-canvas>` + `createCanvasCommands()` draws 2D paths and `scrubSeries` charts, and `inspectEngineTelemetry()` / `enablePerfTripwires()` expose frame and commit counters. Svelte's `transition:`, `in:`, `out:`, and `animate:flip` play on the same UI-thread engine.
 
 ## Native views from other libraries
 

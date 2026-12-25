@@ -1,24 +1,24 @@
-# Deterministic Simulation Testing (DST / VOPR) for `expo-svelte`
+# Deterministic simulation testing (DST / VOPR) for `expo-svelte`
 
-`expo-svelte` runs a Direct Svelte Engine across TypeScript (`src/direct/`), C++20 (`native/svelte-core/core/`), Android Kotlin (`native/svelte-core/android/`), and iOS Swift (`native/svelte-core/ios/direct/`). Rather than chasing flaky emulator timing or maintaining mock mirrors, `tests/dst/` drives **real production code** under deterministic 64-bit seeds, independent reference oracles, and sanitizers.
+`expo-svelte` runs the Direct Svelte Engine across TypeScript (`src/direct/`), C++20 (`native/svelte-core/core/`), Android Kotlin (`native/svelte-core/android/`), and iOS Swift (`native/svelte-core/ios/direct/`). Rather than chasing flaky emulator timing or maintaining mock mirrors, `tests/dst/` drives real production code under 64-bit seeds, independent oracles, and sanitizers.
 
-Everything lives under `packages/expo-svelte/tests/dst/` (excluded from published npm tarballs; zero production runtime overhead).
-
----
-
-## Direct Engine VOPR Suites (`tests/dst/direct/`)
-
-The Direct Engine core and rules engines are verified offline under full sanitizers before booting live devices:
-
-- **C++20 core & rules VOPR (`bash packages/expo-svelte/tests/dst/direct/run-core-cpp.sh`):** Compiles real production C++20 headers and sources (`DirectEngineCore`, `NodeArena`, `DirectEventRing`, `SlabPool`, `TextMeasurer`, `MotionGraphCore`, `GestureArenaCore`, `ListAnchorCore`, `SwipeRowCore`, Yoga) under **ASan + UBSan + LSan** and **TSan**, running:
-  - [`tests/dst/direct/direct_core_vopr.cpp`](tests/dst/direct/direct_core_vopr.cpp): all 25 view kinds, differential Yoga parity, `RelayoutBoundary`, `display: none` lazy culling and modal exemption, prepared-text handle lifetimes, `DirectEventRing` multi-touch barrier ordering, TSan concurrency, 100k-op chaos swarm, and anti-theatre mutant gates.
-  - [`tests/dst/direct/rules_core_vopr.cpp`](tests/dst/direct/rules_core_vopr.cpp): `MotionGraphCore` (2,048/4,096 demand pools, `TextFormatBinding` Arabic/UTF-8 truncation, multi-hop diamond occlusion auto-pause, `ScrollThreshold` convergence, keyframe tracks, FLIP, spring clamping), `GestureArenaCore`, `ListAnchorCore`, `SwipeRowCore`, and JNI wire packing.
-- **Full-stack TypeScript -> C++20 -> Kotlin E2E (`bun --cwd packages/expo-svelte test tests/dst/direct/direct-host-e2e.test.ts`):** Verifies the air-gap import boundary (zero React/Fabric imports in `src/direct/**`), zero-Fabric spy gate, `DirectStyleAtomPool` + `CMD_UNSET_PROP`, `CanvasCommandBuilder`, `MotionGraph` queue retention, `recoverSurfaceAfterFlushFailure`, and single-seed full-stack chaos with 0 leaks.
-- **Android Kotlin host suites (`bash packages/expo-svelte/native/svelte-core/android/src/test/engine.sh`):** Runs all 15 JVM Kotlin host suites directly against production `MountingManager`, `EngineText`, `EngineList`, `EngineSwipeRow`, `MotionGraph`, and `EngineGestureHost` code.
+Everything lives under `packages/expo-svelte/tests/dst/` and stays out of published npm tarballs.
 
 ---
 
-## Legacy 3-Layer Runtime Suites (`tests/dst/domains/`, `tests/dst/native/`)
+## Direct Engine VOPR suites (`tests/dst/direct/`)
+
+Run these offline gates before booting a device:
+
+| Suite | Command | What it exercises |
+| --- | --- | --- |
+| C++20 core & rules | `bash packages/expo-svelte/tests/dst/direct/run-core-cpp.sh` | Compiles production `DirectEngineCore`, `NodeArena`, `DirectEventRing`, `SlabPool`, `TextMeasurer`, `MotionGraphCore`, `GestureArenaCore`, `ListAnchorCore`, `SwipeRowCore`, and Yoga under ASan+UBSan+LSan and TSan. Runs [`direct_core_vopr.cpp`](tests/dst/direct/direct_core_vopr.cpp) (25 view kinds, differential Yoga parity, `RelayoutBoundary`, `display: none` culling, prepared-text lifetimes, multi-touch ring barriers, 100k-op chaos swarm, mutant checks) and [`rules_core_vopr.cpp`](tests/dst/direct/rules_core_vopr.cpp) (2,048/4,096 motion pools, Arabic/UTF-8 formatting, diamond occlusion auto-pause, `ScrollThreshold`, tracks, FLIP, springs, list anchor, swipe row). |
+| TS -> C++20 -> Kotlin E2E | `bun --cwd packages/expo-svelte test tests/dst/direct/direct-host-e2e.test.ts` | Checks the air-gap import boundary (zero React/Fabric imports in `src/direct/**`), zero-Fabric spy gate, `DirectStyleAtomPool` + `CMD_UNSET_PROP`, `CanvasCommandBuilder`, motion queue retention, flush-failure recovery, and full-stack chaos with zero leaks. |
+| Android Kotlin host | `bash packages/expo-svelte/native/svelte-core/android/src/test/engine.sh` | Runs all 15 JVM suites against production `MountingManager`, `EngineText`, `EngineList`, `EngineSwipeRow`, `MotionGraph`, and `EngineGestureHost`. |
+
+---
+
+## Legacy 3-layer runtime suites (`tests/dst/domains/`, `tests/dst/native/`)
 
 > **53 real production bugs** found by these suites have been fixed and graduated into permanent passing regression tests in [`tests/dst/discovered-bugs.test.ts`](tests/dst/discovered-bugs.test.ts) (full catalog in [`tests/dst/FINDINGS.md`](tests/dst/FINDINGS.md)), and [`tests/dst/domains.test.ts`](tests/dst/domains.test.ts) runs all 3 layers in `hunt: true` adversarial mode.
 
