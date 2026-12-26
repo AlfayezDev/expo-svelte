@@ -23,12 +23,14 @@ constexpr int32_t kTypePan = 1;
 constexpr int32_t kTypeTap = 2;
 constexpr int32_t kTypeLongPress = 3;
 constexpr int32_t kTypePinch = 4;
+constexpr int32_t kTypeRotation = 5;
 
 // Event phases (`DirectEventKind::GestureEvent = 42` / `GestureUpdate = 43`)
 constexpr int32_t kPhaseActive = 1;
 constexpr int32_t kPhaseUpdate = 2;
 constexpr int32_t kPhaseEnd = 3;
 constexpr int32_t kPhaseCancel = 4;
+constexpr int32_t kPhaseBegin = 5;
 
 // Config flags
 constexpr int32_t kFlagEnabled = 1 << 0;
@@ -36,6 +38,7 @@ constexpr int32_t kFlagOnlyWhenScrollTop = 1 << 1;
 constexpr int32_t kFlagEmitUpdates = 1 << 2;
 constexpr int32_t kFlagEdgeLeft = 1 << 3;
 constexpr int32_t kFlagEdgeRight = 1 << 4;
+constexpr int32_t kFlagSimultaneousWithNative = 1 << 5;
 
 // Direct MotionValue drive modes
 constexpr int32_t kDriveAbsolute = 0;
@@ -54,6 +57,10 @@ constexpr int32_t kCmdUpsertLongPress = 3;
 constexpr int32_t kCmdUpsertPinch = 4;
 constexpr int32_t kCmdSetEnabled = 5;
 constexpr int32_t kCmdDetach = 6;
+constexpr int32_t kCmdUpsertRotation = 7;
+
+// Two-finger rotation activation threshold (matches Android `RotationGestureHandler` & `gestures-lab.ts`).
+constexpr float kRotationActivationDeg = 5.f;
 
 struct GestureSpec {
   bool active = false;
@@ -99,10 +106,11 @@ struct GestureSpec {
   int32_t durationMs = 260;
   float maxDistDp = 12.f;
 
-  // Pinch
+  // Pinch & Rotation
   int32_t pinchScaleId = 0;
   int32_t pinchFocalXId = 0;
   int32_t pinchFocalYId = 0;
+  int32_t rotationValueId = 0;
   float pinchMinScale = 1.f;
   float pinchMaxScale = 4.f;
 
@@ -111,6 +119,7 @@ struct GestureSpec {
   bool emitUpdates() const noexcept { return (flags & kFlagEmitUpdates) != 0; }
   bool edgeLeft() const noexcept { return (flags & kFlagEdgeLeft) != 0; }
   bool edgeRight() const noexcept { return (flags & kFlagEdgeRight) != 0; }
+  bool simultaneousWithNative() const noexcept { return (flags & kFlagSimultaneousWithNative) != 0; }
 
   void reset() noexcept { *this = GestureSpec{}; flags = 0; }
 };
@@ -245,6 +254,127 @@ inline float clampPinchScale(
   return s < lo ? lo : (s > hi ? hi : s);
 }
 
+/** Wraps an angle delta in degrees into `(-180, 180]` (NaN/Inf -> 0). */
+inline float wrapAngleDeltaDeg(float deltaDeg) noexcept {
+  if (!std::isfinite(deltaDeg)) return 0.f;
+  float d = std::remainder(deltaDeg, 360.f);
+  if (d <= -180.f) d += 360.f;
+  if (d > 180.f) d -= 360.f;
+  return d == 0.f ? 0.f : d;
+}
+
+/** Angle in degrees of the vector from pointer 0 to pointer 1 (`atan2(y1 - y0, x1 - x0)`). */
+inline float pointerAngleDeg(float x0, float y0, float x1, float y1) noexcept {
+  constexpr float kRadToDeg = 180.f / 3.14159265358979323846f;
+  const float dx = x1 - x0;
+  const float dy = y1 - y0;
+  if (!std::isfinite(dx) || !std::isfinite(dy)) return 0.f;
+  return std::atan2(dy, dx) * kRadToDeg;
+}
+
+/**
+ * Pure two-step Pinch slop state machine matching Android `ScaleGestureDetector` (`2 * touchSlopPx`
+ * span slop to begin) + `PinchGestureHandler` (`1 * touchSlopPx` to activate and lock `activeSpanPx`
+ * so `scale = span / activeSpanPx` starts at 1.0 at activation).
+ */
+struct PinchSlopTracker {
+  float initialSpanPx = 0.f;
+  float beganSpanPx = 0.f;
+  float activeSpanPx = 0.f;
+  bool hasInitial = false;
+  bool began = false;
+  bool active = false;
+
+  void reset() noexcept { *this = PinchSlopTracker{}; }
+
+  void onPointerDown(float spanPx) noexcept {
+    reset();
+    if (std::isfinite(spanPx) && spanPx > 1.f) {
+      initialSpanPx = spanPx;
+      hasInitial = true;
+    }
+  }
+
+  /** Returns `0` (wait), `kPhaseBegin`, `kPhaseActive`, or `kPhaseUpdate`. */
+  int32_t onMove(float spanPx, float touchSlopPx) noexcept {
+    if (!std::isfinite(spanPx) || spanPx <= 1.f) return 0;
+    if (!hasInitial) {
+      initialSpanPx = spanPx;
+      hasInitial = true;
+      return 0;
+    }
+    const float slop = (std::isfinite(touchSlopPx) && touchSlopPx > 0.f) ? touchSlopPx : 0.f;
+    if (!began) {
+      if (slop == 0.f) {
+        began = true;
+        active = true;
+        beganSpanPx = spanPx;
+        activeSpanPx = spanPx;
+        return kPhaseActive;
+      }
+      if (std::fabs(spanPx - initialSpanPx) > 2.f * slop) {
+        began = true;
+        beganSpanPx = spanPx;
+        return kPhaseBegin;
+      }
+      return 0;
+    }
+    if (!active) {
+      if (std::fabs(spanPx - beganSpanPx) >= slop) {
+        active = true;
+        activeSpanPx = spanPx;
+        return kPhaseActive;
+      }
+      return 0;
+    }
+    return kPhaseUpdate;
+  }
+
+  float spanRatio(float spanPx) const noexcept {
+    if (!active || !std::isfinite(spanPx) || activeSpanPx <= 1.f) return 1.f;
+    return spanPx / activeSpanPx;
+  }
+};
+
+/**
+ * Pure two-finger Rotation state machine matching Android `RotationGestureDetector` (first move sets
+ * baseline angle) + `RotationGestureHandler` (`>= 5 deg` activates and zeroes rotation at activation).
+ */
+struct RotationSlopTracker {
+  float prevAngleDeg = 0.f;
+  float accumDeg = 0.f;
+  float activeOffsetDeg = 0.f;
+  bool hasBaseline = false;
+  bool active = false;
+
+  void reset() noexcept { *this = RotationSlopTracker{}; }
+
+  /** Returns `0` (wait), `kPhaseBegin`, `kPhaseActive`, or `kPhaseUpdate`. */
+  int32_t onMove(float angleDeg, float activationDeg = kRotationActivationDeg) noexcept {
+    if (!std::isfinite(angleDeg)) return 0;
+    if (!hasBaseline) {
+      hasBaseline = true;
+      prevAngleDeg = angleDeg;
+      accumDeg = 0.f;
+      return kPhaseBegin;
+    }
+    accumDeg += wrapAngleDeltaDeg(angleDeg - prevAngleDeg);
+    prevAngleDeg = angleDeg;
+    if (!active) {
+      const float thresh = (std::isfinite(activationDeg) && activationDeg >= 0.f) ? activationDeg : kRotationActivationDeg;
+      if (std::fabs(accumDeg) >= thresh) {
+        active = true;
+        activeOffsetDeg = accumDeg;
+        return kPhaseActive;
+      }
+      return 0;
+    }
+    return kPhaseUpdate;
+  }
+
+  float activeDeltaDeg() const noexcept { return active ? (accumDeg - activeOffsetDeg) : 0.f; }
+};
+
 /** Fixed-capacity zero-allocation gesture spec store + wire batch decoder. */
 class SpecStore {
  public:
@@ -371,6 +501,18 @@ class SpecStore {
           changed = true;
           break;
         }
+        case kCmdUpsertRotation: {
+          if (ii + 6u > iLen) return changed;
+          const int32_t gid = ints[ii++], tag = ints[ii++], flags = ints[ii++];
+          const int32_t rotId = ints[ii++], fxId = ints[ii++], fyId = ints[ii++];
+          GestureSpec *s = obtain(gid);
+          if (!s) continue;
+          s->reset();
+          s->active = true; s->gestureId = gid; s->tag = tag; s->type = kTypeRotation;
+          s->flags = flags; s->rotationValueId = rotId; s->pinchFocalXId = fxId; s->pinchFocalYId = fyId;
+          changed = true;
+          break;
+        }
         case kCmdSetEnabled: {
           if (ii + 2u > iLen) return changed;
           const int32_t gid = ints[ii++];
@@ -426,6 +568,7 @@ class SpecStore {
       mix((static_cast<uint64_t>(fbits(s.maxDistDp)) << 32) | static_cast<uint32_t>(s.pinchScaleId));
       mix((static_cast<uint64_t>(static_cast<uint32_t>(s.pinchFocalXId)) << 32) | static_cast<uint32_t>(s.pinchFocalYId));
       mix((static_cast<uint64_t>(fbits(s.pinchMinScale)) << 32) | fbits(s.pinchMaxScale));
+      mix(static_cast<uint64_t>(static_cast<uint32_t>(s.rotationValueId)));
     }
     return h;
   }

@@ -441,8 +441,10 @@ public final class DirectGestureHost {
     var lastTs: CFTimeInterval
     var velX: Float
     var velY: Float
+    var began: Bool
     var active: Bool
     var failed: Bool
+    var finalized: Bool
     var armed: Int32
   }
 
@@ -450,32 +452,62 @@ public final class DirectGestureHost {
     let spec: SvelteGestureSpecSnapshot
     let downWinPt: CGPoint
     let downMs: Int64
+    var began: Bool
     var failed: Bool
+    var finalized: Bool
   }
 
   private struct ActiveLongPress {
     let spec: SvelteGestureSpecSnapshot
     let downWinPt: CGPoint
     var lastWinPt: CGPoint
+    var began: Bool
     var active: Bool
     var failed: Bool
+    var finalized: Bool
   }
 
   private struct ActivePinch {
     let spec: SvelteGestureSpecSnapshot
+    var hasInitial: Bool
+    var initialSpanPt: CGFloat
+    var began: Bool
+    var beganSpanPt: CGFloat
     var startSpanPt: CGFloat
     var startScale: Float
     var lastScale: Float
     var lastFocalWinPt: CGPoint
     var active: Bool
     var failed: Bool
+    var finalized: Bool
   }
+
+  private struct ActiveRotation {
+    let spec: SvelteGestureSpecSnapshot
+    var hasBaseline: Bool
+    var prevAngleDeg: Float
+    var accumDeg: Float
+    var activeOffsetDeg: Float
+    var startDeg: Float
+    var lastDeg: Float
+    var lastFocalWinPt: CGPoint
+    var began: Bool
+    var active: Bool
+    var failed: Bool
+    var finalized: Bool
+  }
+
+  private static let phaseBegin: Int32 = 5
+  private static let flagSimultaneousWithNative: Int32 = 1 << 5
+  private static let pinchTouchSlopPt: CGFloat = 8.0
+  private static let rotationActivationDeg: Float = 5.0
 
   private var trackedTouches: [UITouch] = []
   private var activePans: [ActivePan] = []
   private var activeTaps: [ActiveTap] = []
   private var activeLongPresses: [ActiveLongPress] = []
   private var activePinches: [ActivePinch] = []
+  private var activeRotations: [ActiveRotation] = []
   private var pendingLongPressWork: DispatchWorkItem?
   private var pendingLongPressGestureId: Int32 = 0
   private var lastTapUp: [Int32: (ms: Int64, pt: CGPoint)] = [:]
@@ -512,6 +544,7 @@ public final class DirectGestureHost {
     }
     activeLongPresses.removeAll { $0.spec.tag == tag }
     activePinches.removeAll { $0.spec.tag == tag }
+    activeRotations.removeAll { $0.spec.tag == tag }
     if lastTapUp.count > 64 {
       lastTapUp.removeAll(keepingCapacity: true)
     }
@@ -520,9 +553,10 @@ public final class DirectGestureHost {
   public var onGestureActivated: (() -> Void)?
 
   public var hasActivePan: Bool {
-    activePans.contains { $0.active && !$0.failed } ||
+    activePans.contains { $0.active && !$0.failed && ($0.spec.flags & Self.flagSimultaneousWithNative) == 0 } ||
     activeLongPresses.contains { $0.active && !$0.failed } ||
-    activePinches.contains { $0.active && !$0.failed }
+    activePinches.contains { $0.active && !$0.failed } ||
+    activeRotations.contains { $0.active && !$0.failed }
   }
 
   public func clear() {
@@ -533,6 +567,7 @@ public final class DirectGestureHost {
     activeTaps.removeAll()
     activeLongPresses.removeAll()
     activePinches.removeAll()
+    activeRotations.removeAll()
     lastTapUp.removeAll()
   }
 
@@ -565,8 +600,16 @@ public final class DirectGestureHost {
     }
     activeLongPresses[idx].active = true
     let lp = activeLongPresses[idx]
-    for i in activePans.indices { activePans[i].failed = true }
-    for i in activeTaps.indices { activeTaps[i].failed = true }
+    for i in activePans.indices where !activePans[i].finalized {
+      activePans[i].failed = true
+      activePans[i].finalized = true
+      emitGesture(spec: activePans[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: lp.lastWinPt)
+    }
+    for i in activeTaps.indices where !activeTaps[i].finalized {
+      activeTaps[i].failed = true
+      activeTaps[i].finalized = true
+      emitGesture(spec: activeTaps[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: lp.lastWinPt)
+    }
     onGestureActivated?()
     longPressHaptic.impactOccurred()
     emitGesture(
@@ -589,6 +632,7 @@ public final class DirectGestureHost {
       activeTaps.removeAll()
       activeLongPresses.removeAll()
       activePinches.removeAll()
+      activeRotations.removeAll()
 
       let winPt = primary.location(in: nil)
       let nowMs = Int64(CACurrentMediaTime() * 1000.0)
@@ -624,20 +668,31 @@ public final class DirectGestureHost {
                     lastTs: primary.timestamp,
                     velX: 0,
                     velY: 0,
+                    began: true,
                     active: false,
                     failed: false,
+                    finalized: false,
                     armed: 0
                   ))
+                  self.emitGesture(spec: spec, phase: Self.phaseBegin, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
                 }
               } else if spec.type == 2 { // Tap
-                self.activeTaps.append(ActiveTap(spec: spec, downWinPt: winPt, downMs: nowMs, failed: false))
+                self.activeTaps.append(ActiveTap(spec: spec, downWinPt: winPt, downMs: nowMs, began: true, failed: false, finalized: false))
+                self.emitGesture(spec: spec, phase: Self.phaseBegin, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
               } else if spec.type == 3 { // LongPress
                 self.activeLongPresses.append(ActiveLongPress(
-                  spec: spec, downWinPt: winPt, lastWinPt: winPt, active: false, failed: false))
+                  spec: spec, downWinPt: winPt, lastWinPt: winPt, began: true, active: false, failed: false, finalized: false))
+                self.emitGesture(spec: spec, phase: Self.phaseBegin, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
               } else if spec.type == 4 { // Pinch
                 self.activePinches.append(ActivePinch(
-                  spec: spec, startSpanPt: 0, startScale: 1, lastScale: 1,
-                  lastFocalWinPt: winPt, active: false, failed: false))
+                  spec: spec, hasInitial: false, initialSpanPt: 0, began: false, beganSpanPt: 0,
+                  startSpanPt: 0, startScale: 1, lastScale: 1, lastFocalWinPt: winPt,
+                  active: false, failed: false, finalized: false))
+              } else if spec.type == 5 { // Rotation
+                self.activeRotations.append(ActiveRotation(
+                  spec: spec, hasBaseline: false, prevAngleDeg: 0, accumDeg: 0, activeOffsetDeg: 0,
+                  startDeg: 0, lastDeg: 0, lastFocalWinPt: winPt,
+                  began: false, active: false, failed: false, finalized: false))
               }
             }
           }
@@ -649,78 +704,140 @@ public final class DirectGestureHost {
       }
     }
 
-    // Two-finger Pinch activation (either simultaneous 2-finger down or 2nd finger landing)
+    // Two-finger Pinch & Rotation setup (2-step slop for Pinch, 1st-MOVE baseline for Rotation)
     if trackedTouches.count >= 2 {
       cancelPendingLongPress()
-      for i in activeLongPresses.indices where !activeLongPresses[i].active {
+      let p0 = trackedTouches[0].location(in: nil)
+      let p1 = trackedTouches[1].location(in: nil)
+      let span = hypot(p0.x - p1.x, p0.y - p1.y)
+      let focalWin = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+      for i in activeLongPresses.indices where !activeLongPresses[i].active && !activeLongPresses[i].finalized {
         activeLongPresses[i].failed = true
+        activeLongPresses[i].finalized = true
+        emitGesture(spec: activeLongPresses[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin)
       }
-      if !activePinches.contains(where: { $0.active && !$0.failed }) {
-        let p0 = trackedTouches[0].location(in: nil)
-        let p1 = trackedTouches[1].location(in: nil)
-        let span = hypot(p0.x - p1.x, p0.y - p1.y)
-        if span > 1.0, let idx = activePinches.firstIndex(where: { !$0.failed }) {
-          let spec = activePinches[idx].spec
-          let scRaw = spec.pinchScaleId > 0 ? motion.value(forNodeId: spec.pinchScaleId) : 1.0
-          let startScale: Float = scRaw > 0.01 ? scRaw : 1.0
-          let focalWin = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
-          activePinches[idx].active = true
-          activePinches[idx].startSpanPt = span
-          activePinches[idx].startScale = startScale
-          activePinches[idx].lastScale = startScale
-          activePinches[idx].lastFocalWinPt = focalWin
-          for pi in activePans.indices where !activePans[pi].active { activePans[pi].failed = true }
-          emitGesture(
-            spec: spec, phase: 1, stateFlags: 0,
-            tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: startScale)
-          return
-        }
+      for i in activePinches.indices where !activePinches[i].failed && !activePinches[i].hasInitial && span > 1.0 {
+        activePinches[i].hasInitial = true
+        activePinches[i].initialSpanPt = span
+        activePinches[i].lastFocalWinPt = focalWin
       }
       // Fail single-pointer waiting pans when a 2nd finger lands.
-      for i in activePans.indices where !activePans[i].active && activePans[i].spec.maxPointers == 1 {
+      for i in activePans.indices where !activePans[i].active && !activePans[i].finalized && (activePans[i].spec.maxPointers == 1 || !activePinches.isEmpty || !activeRotations.isEmpty) {
         activePans[i].failed = true
+        activePans[i].finalized = true
+        emitGesture(spec: activePans[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin)
       }
     }
   }
 
   public func handleTouchesMoved(_ touches: Set<UITouch>, in root: UIView) {
-    // Active Pinch takes priority over single-finger pans/long-press.
-    if let pIdx = activePinches.firstIndex(where: { $0.active && !$0.failed }) {
-      guard trackedTouches.count >= 2 else { return }
+    // Two-finger Pinch + Rotation run simultaneously on the same touch stream.
+    if trackedTouches.count >= 2 && (!activePinches.isEmpty || !activeRotations.isEmpty) {
       let p0 = trackedTouches[0].location(in: nil)
       let p1 = trackedTouches[1].location(in: nil)
       let span = hypot(p0.x - p1.x, p0.y - p1.y)
-      let spec = activePinches[pIdx].spec
-      let nextScale = SvelteGestureArenaBridge.clampPinchStartScale(
-        activePinches[pIdx].startScale,
-        spanRatio: Float(span / max(1.0, activePinches[pIdx].startSpanPt)),
-        minScale: spec.pinchMinScale,
-        maxScale: spec.pinchMaxScale
-      )
+      let angleDeg = Float(atan2(p1.y - p0.y, p1.x - p0.x) * (180.0 / .pi))
       let focalWin = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
-      activePinches[pIdx].lastScale = nextScale
-      activePinches[pIdx].lastFocalWinPt = focalWin
 
-      var localFocal = focalWin
-      if let view = lookupView(spec.tag) {
-        localFocal = view.convert(focalWin, from: nil)
+      for pIdx in activePinches.indices where !activePinches[pIdx].failed {
+        let spec = activePinches[pIdx].spec
+        activePinches[pIdx].lastFocalWinPt = focalWin
+        if !activePinches[pIdx].hasInitial && span > 1.0 {
+          activePinches[pIdx].hasInitial = true
+          activePinches[pIdx].initialSpanPt = span
+          continue
+        }
+        guard activePinches[pIdx].hasInitial, span > 1.0 else { continue }
+        if !activePinches[pIdx].began {
+          if abs(span - activePinches[pIdx].initialSpanPt) > 2.0 * Self.pinchTouchSlopPt {
+            activePinches[pIdx].began = true
+            activePinches[pIdx].beganSpanPt = span
+            let scRaw = spec.pinchScaleId > 0 ? motion.value(forNodeId: spec.pinchScaleId) : 1.0
+            let sc0: Float = scRaw > 0.01 ? scRaw : 1.0
+            emitGesture(spec: spec, phase: Self.phaseBegin, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: sc0)
+          }
+          continue
+        }
+        if !activePinches[pIdx].active {
+          if abs(span - activePinches[pIdx].beganSpanPt) >= Self.pinchTouchSlopPt {
+            let scRaw = spec.pinchScaleId > 0 ? motion.value(forNodeId: spec.pinchScaleId) : 1.0
+            let startScale: Float = scRaw > 0.01 ? scRaw : 1.0
+            activePinches[pIdx].active = true
+            activePinches[pIdx].startSpanPt = max(1.0, span)
+            activePinches[pIdx].startScale = startScale
+            activePinches[pIdx].lastScale = startScale
+            emitGesture(spec: spec, phase: 1, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: startScale)
+          }
+          continue
+        }
+        let nextScale = SvelteGestureArenaBridge.clampPinchStartScale(
+          activePinches[pIdx].startScale,
+          spanRatio: Float(span / max(1.0, activePinches[pIdx].startSpanPt)),
+          minScale: spec.pinchMinScale,
+          maxScale: spec.pinchMaxScale
+        )
+        activePinches[pIdx].lastScale = nextScale
+        var localFocal = focalWin
+        if let view = lookupView(spec.tag) {
+          localFocal = view.convert(focalWin, from: nil)
+        }
+        if spec.pinchScaleId > 0 { _ = motion.setValue(nextScale, forNodeId: spec.pinchScaleId) }
+        if spec.pinchFocalXId > 0 { _ = motion.setValue(Float(localFocal.x), forNodeId: spec.pinchFocalXId) }
+        if spec.pinchFocalYId > 0 { _ = motion.setValue(Float(localFocal.y), forNodeId: spec.pinchFocalYId) }
+        if (spec.flags & (1 << 2)) != 0 {
+          emitGesture(spec: spec, phase: 2, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: nextScale)
+        }
       }
-      if spec.pinchScaleId > 0 { _ = motion.setValue(nextScale, forNodeId: spec.pinchScaleId) }
-      if spec.pinchFocalXId > 0 { _ = motion.setValue(Float(localFocal.x), forNodeId: spec.pinchFocalXId) }
-      if spec.pinchFocalYId > 0 { _ = motion.setValue(Float(localFocal.y), forNodeId: spec.pinchFocalYId) }
-      if (spec.flags & (1 << 2)) != 0 {
-        emitGesture(
-          spec: spec, phase: 2, stateFlags: 0,
-          tx: 0, ty: 0, vx: 0, vy: 0, winPt: focalWin, scale: nextScale)
+
+      for rIdx in activeRotations.indices where !activeRotations[rIdx].failed {
+        let spec = activeRotations[rIdx].spec
+        activeRotations[rIdx].lastFocalWinPt = focalWin
+        if !activeRotations[rIdx].hasBaseline {
+          activeRotations[rIdx].hasBaseline = true
+          activeRotations[rIdx].began = true
+          activeRotations[rIdx].prevAngleDeg = angleDeg
+          activeRotations[rIdx].accumDeg = 0
+          let startDeg = spec.rotationValueId > 0 ? motion.value(forNodeId: spec.rotationValueId) : 0
+          activeRotations[rIdx].startDeg = startDeg
+          activeRotations[rIdx].lastDeg = startDeg
+          emitGesture(spec: spec, phase: Self.phaseBegin, stateFlags: 0, tx: startDeg, ty: 0, vx: 0, vy: 0, winPt: focalWin)
+          continue
+        }
+        activeRotations[rIdx].accumDeg += SvelteGestureArenaBridge.wrapAngleDeltaDeg(angleDeg - activeRotations[rIdx].prevAngleDeg)
+        activeRotations[rIdx].prevAngleDeg = angleDeg
+        if !activeRotations[rIdx].active {
+          if abs(activeRotations[rIdx].accumDeg) >= Self.rotationActivationDeg {
+            activeRotations[rIdx].active = true
+            activeRotations[rIdx].activeOffsetDeg = activeRotations[rIdx].accumDeg
+            activeRotations[rIdx].lastDeg = activeRotations[rIdx].startDeg
+            emitGesture(spec: spec, phase: 1, stateFlags: 0, tx: activeRotations[rIdx].startDeg, ty: 0, vx: 0, vy: 0, winPt: focalWin)
+          }
+          continue
+        }
+        let deltaDeg = activeRotations[rIdx].accumDeg - activeRotations[rIdx].activeOffsetDeg
+        let nextDeg = activeRotations[rIdx].startDeg + deltaDeg
+        activeRotations[rIdx].lastDeg = nextDeg
+        var localFocal = focalWin
+        if let view = lookupView(spec.tag) {
+          localFocal = view.convert(focalWin, from: nil)
+        }
+        if spec.rotationValueId > 0 { _ = motion.setValue(nextDeg, forNodeId: spec.rotationValueId) }
+        if spec.pinchFocalXId > 0 { _ = motion.setValue(Float(localFocal.x), forNodeId: spec.pinchFocalXId) }
+        if spec.pinchFocalYId > 0 { _ = motion.setValue(Float(localFocal.y), forNodeId: spec.pinchFocalYId) }
+        if (spec.flags & (1 << 2)) != 0 {
+          emitGesture(spec: spec, phase: 2, stateFlags: 0, tx: nextDeg, ty: deltaDeg, vx: 0, vy: 0, winPt: focalWin)
+        }
       }
-      return
+      if activePinches.contains(where: { $0.active && !$0.failed }) || activeRotations.contains(where: { $0.active && !$0.failed }) {
+        return
+      }
     }
 
     guard let touch = trackedTouches.first ?? touches.first else { return }
     let winPt = touch.location(in: nil)
     let ts = touch.timestamp
 
-    // Update or fail pending/active LongPress.
+    // Update or fail pending/active LongPress and drifted Taps.
     for i in activeLongPresses.indices {
       if activeLongPresses[i].failed { continue }
       activeLongPresses[i].lastWinPt = winPt
@@ -734,9 +851,22 @@ public final class DirectGestureHost {
         return
       } else if hypot(dx, dy) > activeLongPresses[i].spec.maxDistDp {
         activeLongPresses[i].failed = true
+        if !activeLongPresses[i].finalized {
+          activeLongPresses[i].finalized = true
+          emitGesture(spec: activeLongPresses[i].spec, phase: 4, stateFlags: 0, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
+        }
         if pendingLongPressGestureId == activeLongPresses[i].spec.gestureId {
           cancelPendingLongPress()
         }
+      }
+    }
+    for i in activeTaps.indices where !activeTaps[i].failed && !activeTaps[i].finalized {
+      let dx = Float(winPt.x - activeTaps[i].downWinPt.x)
+      let dy = Float(winPt.y - activeTaps[i].downWinPt.y)
+      if hypot(dx, dy) > activeTaps[i].spec.maxDistDp {
+        activeTaps[i].failed = true
+        activeTaps[i].finalized = true
+        emitGesture(spec: activeTaps[i].spec, phase: 4, stateFlags: 0, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
       }
     }
 
@@ -755,11 +885,24 @@ public final class DirectGestureHost {
         let decision = arena.evaluatePanMove(forGestureId: spec.gestureId, dxPt: dx, dyPt: dy)
         if decision == 2 {
           activePans[i].failed = true
+          if !activePans[i].finalized {
+            activePans[i].finalized = true
+            emitGesture(spec: spec, phase: 4, stateFlags: 0, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
+          }
           continue
         }
         if decision == 1 {
           cancelPendingLongPress()
-          for li in activeLongPresses.indices { activeLongPresses[li].failed = true }
+          for li in activeLongPresses.indices where !activeLongPresses[li].finalized {
+            activeLongPresses[li].failed = true
+            activeLongPresses[li].finalized = true
+            emitGesture(spec: activeLongPresses[li].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
+          }
+          for ti in activeTaps.indices where !activeTaps[ti].finalized {
+            activeTaps[ti].failed = true
+            activeTaps[ti].finalized = true
+            emitGesture(spec: activeTaps[ti].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
+          }
           activePans[i].active = true
           activePans[i].startDxPt = dx
           activePans[i].startDyPt = dy
@@ -791,16 +934,46 @@ public final class DirectGestureHost {
       trackedTouches.removeAll { $0 === t }
     }
 
-    // End active Pinch as soon as fewer than 2 fingers remain (or on cancel).
-    if let pIdx = activePinches.firstIndex(where: { $0.active && !$0.failed }),
-       (cancelled || trackedTouches.count < 2) {
-      let pinch = activePinches[pIdx]
-      emitGesture(
-        spec: pinch.spec, phase: cancelled ? 4 : 3, stateFlags: 0,
-        tx: 0, ty: 0, vx: 0, vy: 0, winPt: pinch.lastFocalWinPt, scale: pinch.lastScale)
-      activePinches[pIdx].active = false
-      activePinches[pIdx].failed = true
-      if !cancelled && !trackedTouches.isEmpty {
+    // End active Pinch & Rotation as soon as fewer than 2 fingers remain (or on cancel).
+    if cancelled || trackedTouches.count < 2 {
+      var endedTwoFinger = false
+      for pIdx in activePinches.indices where !activePinches[pIdx].finalized {
+        let pinch = activePinches[pIdx]
+        if pinch.active && !pinch.failed {
+          emitGesture(
+            spec: pinch.spec, phase: cancelled ? 4 : 3, stateFlags: 0,
+            tx: 0, ty: 0, vx: 0, vy: 0, winPt: pinch.lastFocalWinPt, scale: pinch.lastScale)
+          activePinches[pIdx].active = false
+          activePinches[pIdx].failed = true
+          activePinches[pIdx].finalized = true
+          endedTwoFinger = true
+        } else if pinch.began {
+          emitGesture(
+            spec: pinch.spec, phase: 4, stateFlags: 0,
+            tx: 0, ty: 0, vx: 0, vy: 0, winPt: pinch.lastFocalWinPt, scale: pinch.lastScale)
+          activePinches[pIdx].failed = true
+          activePinches[pIdx].finalized = true
+        }
+      }
+      for rIdx in activeRotations.indices where !activeRotations[rIdx].finalized {
+        let rot = activeRotations[rIdx]
+        if rot.active && !rot.failed {
+          emitGesture(
+            spec: rot.spec, phase: cancelled ? 4 : 3, stateFlags: 0,
+            tx: rot.lastDeg, ty: rot.accumDeg - rot.activeOffsetDeg, vx: 0, vy: 0, winPt: rot.lastFocalWinPt)
+          activeRotations[rIdx].active = false
+          activeRotations[rIdx].failed = true
+          activeRotations[rIdx].finalized = true
+          endedTwoFinger = true
+        } else if rot.began {
+          emitGesture(
+            spec: rot.spec, phase: 4, stateFlags: 0,
+            tx: rot.lastDeg, ty: 0, vx: 0, vy: 0, winPt: rot.lastFocalWinPt)
+          activeRotations[rIdx].failed = true
+          activeRotations[rIdx].finalized = true
+        }
+      }
+      if endedTwoFinger && !cancelled && !trackedTouches.isEmpty {
         return
       }
     }
@@ -815,6 +988,7 @@ public final class DirectGestureHost {
       activeTaps.removeAll()
       activeLongPresses.removeAll()
       activePinches.removeAll()
+      activeRotations.removeAll()
       trackedTouches.removeAll()
       return
     }
@@ -822,26 +996,31 @@ public final class DirectGestureHost {
     let nowMs = Int64(CACurrentMediaTime() * 1000.0)
 
     var hadActiveContinuous = false
-    for lp in activeLongPresses where lp.active && !lp.failed {
+    for i in activeLongPresses.indices where activeLongPresses[i].active && !activeLongPresses[i].failed && !activeLongPresses[i].finalized {
       hadActiveContinuous = true
+      let lp = activeLongPresses[i]
       let dx = Float(winPt.x - lp.downWinPt.x)
       let dy = Float(winPt.y - lp.downWinPt.y)
+      activeLongPresses[i].finalized = true
       emitGesture(
         spec: lp.spec, phase: cancelled ? 4 : 3, stateFlags: 0,
         tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
     }
 
-    for pan in activePans where pan.active && !pan.failed {
+    for i in activePans.indices where activePans[i].active && !activePans[i].failed && !activePans[i].finalized {
       hadActiveContinuous = true
+      let pan = activePans[i]
       let dx = Float(winPt.x - pan.startWinPt.x)
       let dy = Float(winPt.y - pan.startWinPt.y)
+      activePans[i].finalized = true
       emitGesture(
         spec: pan.spec, phase: cancelled ? 4 : 3, stateFlags: pan.armed,
         tx: dx, ty: dy, vx: pan.velX, vy: pan.velY, winPt: winPt)
     }
 
     if !cancelled && !hadActiveContinuous {
-      for tap in activeTaps where !tap.failed && (tap.spec.flags & (1 << 0)) != 0 {
+      for i in activeTaps.indices where !activeTaps[i].failed && !activeTaps[i].finalized && (activeTaps[i].spec.flags & (1 << 0)) != 0 {
+        let tap = activeTaps[i]
         let dx = Float(winPt.x - tap.downWinPt.x)
         let dy = Float(winPt.y - tap.downWinPt.y)
         let elapsed = nowMs - tap.downMs
@@ -849,6 +1028,7 @@ public final class DirectGestureHost {
           dx, dy: dy, elapsedMs: elapsed, maxDistPt: tap.spec.maxDistDp, maxDurationMs: tap.spec.durationMs
         ) {
           if tap.spec.numberOfTaps <= 1 {
+            activeTaps[i].finalized = true
             emitGesture(spec: tap.spec, phase: 3, stateFlags: 1, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
             break
           } else if let prev = lastTapUp[tap.spec.gestureId],
@@ -857,19 +1037,36 @@ public final class DirectGestureHost {
                       dxPt: Float(tap.downWinPt.x - prev.pt.x), dyPt: Float(tap.downWinPt.y - prev.pt.y)
                     ) {
             lastTapUp.removeValue(forKey: tap.spec.gestureId)
+            activeTaps[i].finalized = true
             emitGesture(spec: tap.spec, phase: 3, stateFlags: 2, tx: dx, ty: dy, vx: 0, vy: 0, winPt: winPt)
             break
           } else {
             lastTapUp[tap.spec.gestureId] = (ms: nowMs, pt: winPt)
+            activeTaps[i].finalized = true
           }
         }
       }
+    }
+
+    // Cancel any began gestures that never activated (e.g. quick lift on LongPress or drifted/failed Tap/Pan).
+    for i in activeLongPresses.indices where activeLongPresses[i].began && !activeLongPresses[i].finalized {
+      activeLongPresses[i].finalized = true
+      emitGesture(spec: activeLongPresses[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
+    }
+    for i in activePans.indices where activePans[i].began && !activePans[i].finalized {
+      activePans[i].finalized = true
+      emitGesture(spec: activePans[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
+    }
+    for i in activeTaps.indices where activeTaps[i].began && !activeTaps[i].finalized {
+      activeTaps[i].finalized = true
+      emitGesture(spec: activeTaps[i].spec, phase: 4, stateFlags: 0, tx: 0, ty: 0, vx: 0, vy: 0, winPt: winPt)
     }
 
     activePans.removeAll()
     activeTaps.removeAll()
     activeLongPresses.removeAll()
     activePinches.removeAll()
+    activeRotations.removeAll()
     trackedTouches.removeAll()
   }
 

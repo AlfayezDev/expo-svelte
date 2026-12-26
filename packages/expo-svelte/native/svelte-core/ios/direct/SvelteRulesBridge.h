@@ -280,6 +280,7 @@ typedef struct {
   int32_t pinchScaleId;
   int32_t pinchFocalXId;
   int32_t pinchFocalYId;
+  int32_t rotationValueId;
   float pinchMinScale;
   float pinchMaxScale;
 } SvelteGestureSpecSnapshot;
@@ -335,6 +336,8 @@ SVELTE_DIRECT_EXPORT
                     spanRatio:(float)spanRatio
                      minScale:(float)minScale
                      maxScale:(float)maxScale;
+
++ (float)wrapAngleDeltaDeg:(float)deltaDeg;
 
 @end
 

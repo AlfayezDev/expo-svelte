@@ -12,22 +12,27 @@ object GestureArenaCoreJni {
   const val TYPE_TAP = 2
   const val TYPE_LONG_PRESS = 3
   const val TYPE_PINCH = 4
+  const val TYPE_ROTATION = 5
 
   const val PHASE_ACTIVE = 1
   const val PHASE_UPDATE = 2
   const val PHASE_END = 3
   const val PHASE_CANCEL = 4
+  const val PHASE_BEGIN = 5
 
   const val FLAG_ENABLED = 1 shl 0
   const val FLAG_ONLY_WHEN_SCROLL_TOP = 1 shl 1
   const val FLAG_EMIT_UPDATES = 1 shl 2
   const val FLAG_EDGE_LEFT = 1 shl 3
   const val FLAG_EDGE_RIGHT = 1 shl 4
+  const val FLAG_SIMULTANEOUS_WITH_NATIVE = 1 shl 5
 
   const val PAN_ACTIVATE = 1
   const val PAN_FAIL = 2
 
-  const val META_INTS = 15
+  const val ROTATION_ACTIVATION_DEG = 5f
+
+  const val META_INTS = 16
   const val META_FLOATS = 5
   const val PAN_DRIVE_INTS = 4
   const val PAN_DRIVE_FLOATS = 2

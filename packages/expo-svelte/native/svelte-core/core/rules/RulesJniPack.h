@@ -33,7 +33,7 @@ constexpr int32_t kSwipeSpringFloats = 2;          // [pos, vel]
 constexpr int32_t kSwipeBadgeFloats = 4;           // [opacity, scale, nudge, rotationDeg]
 
 // GestureArenaCore packed strides
-constexpr int32_t kGestureMetaInts = 15;           // [gestureId, tag, type, flags, maxPointers, driveTxId, driveTxMode, driveTyId, driveTyMode, armMotionId, numberOfTaps, durationMs, pinchScaleId, pinchFocalXId, pinchFocalYId]
+constexpr int32_t kGestureMetaInts = 16;           // [gestureId, tag, type, flags, maxPointers, driveTxId, driveTxMode, driveTyId, driveTyMode, armMotionId, numberOfTaps, durationMs, pinchScaleId, pinchFocalXId, pinchFocalYId, rotationValueId]
 constexpr int32_t kGestureMetaFloats = 5;          // [maxDistDp, armThreshold, disarmThreshold, pinchMinScale, pinchMaxScale]
 constexpr int32_t kGesturePanDriveInts = 4;        // [driveTxId, driveTyId, nextArmed, armMotionId]
 constexpr int32_t kGesturePanDriveFloats = 2;      // [txVal, tyVal]
@@ -93,6 +93,7 @@ inline void packGestureSpecMeta(
   outInts[12] = s.pinchScaleId;
   outInts[13] = s.pinchFocalXId;
   outInts[14] = s.pinchFocalYId;
+  outInts[15] = s.rotationValueId;
   outFloats[0] = s.maxDistDp;
   outFloats[1] = s.armThreshold;
   outFloats[2] = s.disarmThreshold;

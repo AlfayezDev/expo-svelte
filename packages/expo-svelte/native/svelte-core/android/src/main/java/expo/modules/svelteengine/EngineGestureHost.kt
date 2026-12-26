@@ -6,12 +6,16 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import expo.modules.svelteengine.views.EngineHScroll
 import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineNode
 import expo.modules.svelteengine.views.EngineRoot
 import expo.modules.svelteengine.views.EngineScroll
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -45,10 +49,13 @@ class EngineGestureHost(
   private val candPinchScaleId = IntArray(16)
   private val candPinchFocalXId = IntArray(16)
   private val candPinchFocalYId = IntArray(16)
+  private val candRotationValueId = IntArray(16)
   private val candPinchMinScale = FloatArray(16)
   private val candPinchMaxScale = FloatArray(16)
   private val candViews = arrayOfNulls<View>(16)
   private val candFailed = BooleanArray(16)
+  private val candBegan = BooleanArray(16)
+  private val candFinalized = BooleanArray(16)
   private val candStartTxVal = FloatArray(16)
   private val candStartTyVal = FloatArray(16)
   private val candStartDxDp = FloatArray(16)
@@ -69,15 +76,34 @@ class EngineGestureHost(
   private var downTimeMs = 0L
   private var lastRawX = 0f
   private var lastRawY = 0f
+  private var lastInvD = 1f
   private var tracker: VelocityTracker? = null
 
-  // Pinch state
+  // Two-finger Pinch state (2-step slop matching ScaleGestureDetector + PinchGestureHandler)
+  private var pinchCandIndex = -1
+  private var pinchHasInitial = false
+  private var pinchInitialSpan = 0f
+  private var pinchBegan = false
+  private var pinchBeganSpan = 0f
   private var pinchActive = false
   private var pinchStartSpan = 0f
   private var pinchStartScale = 1f
   private var pinchLastScale = 1f
   private var pinchFocalX = 0f
   private var pinchFocalY = 0f
+
+  // Two-finger Rotation state (simultaneous with Pinch, 5 deg activation threshold)
+  private var rotCandIndex = -1
+  private var rotHasBaseline = false
+  private var rotPrevAngleDeg = 0f
+  private var rotAccumDeg = 0f
+  private var rotActive = false
+  private var rotActiveOffsetDeg = 0f
+  private var rotStartDeg = 0f
+  private var rotLastDeg = 0f
+  private var rotFocalX = 0f
+  private var rotFocalY = 0f
+  private var twoFingerCancelledSingle = false
 
   // Double-tap memory
   private var lastTapGestureId = 0
@@ -97,7 +123,7 @@ class EngineGestureHost(
   private var scratchLocalY = 0f
 
   val hasGestures: Boolean get() = specCount > 0 && handle != 0L
-  val isActive: Boolean get() = activeCandIndex >= 0
+  val isActive: Boolean get() = activeCandIndex >= 0 || pinchActive || rotActive
 
   /** Applies packed typed batch from `__svelteDirectEngine.gestureBatch(ints, floats)` on UI thread. */
   fun applyBatch(ints: IntArray, floats: FloatArray) {
@@ -116,9 +142,10 @@ class EngineGestureHost(
       val v = candViews[i]
       if ((v as? EngineNode)?.node?.tag == tag) {
         candFailed[i] = true
+        candFinalized[i] = true
         candViews[i] = null
         if (i == pendingLongPressCand) cancelLongPress()
-        if (i == activeCandIndex) activeDeleted = true
+        if (i == activeCandIndex || i == pinchCandIndex || i == rotCandIndex) activeDeleted = true
       }
     }
     if (activeDeleted) {
@@ -146,21 +173,31 @@ class EngineGestureHost(
     }
   }
 
-  /** Cancels any pending/active native gesture when an outer view (`EngineStack`/`EngineSwipeRow`/`EngineList`) claims touch lock. */
+  /** Cancels any pending non-simultaneous native gesture when an outer/child view (`EngineStack`/`EngineSwipeRow`/`EngineScroll`/`EngineList`) claims touch lock. */
   fun onDisallowIntercept() {
-    if (activeCandIndex >= 0) return // We requested the touch lock.
-    cancelLongPress()
-    for (i in 0 until candCount) candFailed[i] = true
+    if (activeCandIndex >= 0 || pinchActive || rotActive) return // Active gesture owns or runs simultaneously.
+    var anySimulWaiting = false
+    for (i in 0 until candCount) {
+      if (candFailed[i]) continue
+      if (isSimultaneousWithNative(i)) {
+        anySimulWaiting = true
+      } else {
+        if (i == pendingLongPressCand) cancelLongPress()
+        if (candBegan[i]) failCandidate(i, lastInvD) else candFailed[i] = true
+      }
+    }
+    if (!anySimulWaiting) cancelLongPress()
   }
 
   /**
    * Called by [EngineRoot.dispatchTouchEvent] for every touch event when [hasGestures] is true.
-   * Returns `true` when an active native gesture owns the touch stream (cancelling Pressables & children).
+   * Returns `true` when an exclusive active native gesture owns the touch stream (cancelling Pressables & children).
    */
   fun onTouchEvent(root: EngineRoot, target: View?, ev: MotionEvent, density: Float): Boolean {
     val h = handle
     if (h == 0L || specCount == 0) return false
     val invD = if (density > 0f) 1f / density else 1f
+    lastInvD = invD
     val action = ev.actionMasked
 
     when (action) {
@@ -175,87 +212,173 @@ class EngineGestureHost(
         downTimeMs = ev.eventTime
         tracker = VelocityTracker.obtain().also { it.addMovement(ev) }
         collectCandidates(h, root, target, ev, invD)
+        for (i in 0 until candCount) {
+          if (candFailed[i]) continue
+          val t = candTypes[i]
+          if (t == GestureArenaCoreJni.TYPE_PAN || t == GestureArenaCoreJni.TYPE_TAP || t == GestureArenaCoreJni.TYPE_LONG_PRESS) {
+            computeLocalDp(candViews[i], downRawX, downRawY, invD)
+            ensureBegan(i, scratchLocalX, scratchLocalY, 1f, downRawY * invD)
+          }
+        }
         scheduleLongPressIfPresent(root)
         return false
       }
       MotionEvent.ACTION_POINTER_DOWN -> {
         tracker?.addMovement(ev)
-        if (ev.pointerCount == 2) {
+        if (ev.pointerCount == 2 && activeCandIndex < 0) {
+          val span = pointerSpan(ev)
           for (i in 0 until candCount) {
-            if (candFailed[i] || !isCandEnabled(i) || candTypes[i] != GestureArenaCoreJni.TYPE_PINCH) continue
-            cancelLongPress()
-            val span = pointerSpan(ev)
-            if (span > 1f) {
-              activeCandIndex = i
-              pinchActive = true
-              pinchStartSpan = span
-              val scId = candPinchScaleId[i]
-              pinchStartScale = if (scId > 0) motion.readValue(scId).let { if (it > 0.01f) it else 1f } else 1f
-              pinchLastScale = pinchStartScale
-              val focalRawX = ev.rawX - ev.getX(0) + (ev.getX(0) + ev.getX(1)) * 0.5f
-              val focalRawY = ev.rawY - ev.getY(0) + (ev.getY(0) + ev.getY(1)) * 0.5f
-              computeLocalDp(candViews[i], focalRawX, focalRawY, invD)
-              pinchFocalX = scratchLocalX
-              pinchFocalY = scratchLocalY
-              lastRawX = focalRawX
-              lastRawY = focalRawY
-              root.cancelActiveTouch()
-              emit(i, GestureArenaCoreJni.PHASE_ACTIVE, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, pinchStartScale, focalRawY * invD)
-              return true
+            if (candFailed[i] || !isCandEnabled(i)) continue
+            if (pinchCandIndex < 0 && candTypes[i] == GestureArenaCoreJni.TYPE_PINCH) {
+              pinchCandIndex = i
+              pinchHasInitial = span > 1f
+              pinchInitialSpan = span
+              pinchBegan = false
+              pinchActive = false
+            } else if (rotCandIndex < 0 && candTypes[i] == GestureArenaCoreJni.TYPE_ROTATION) {
+              rotCandIndex = i
+              rotHasBaseline = false
+              rotAccumDeg = 0f
+              rotActive = false
+              rotActiveOffsetDeg = 0f
             }
           }
-          // Fail single-pointer pans when a second finger lands.
-          for (i in 0 until candCount) {
-            if (i != activeCandIndex && candTypes[i] == GestureArenaCoreJni.TYPE_PAN && candMaxPointers[i] == 1) {
-              candFailed[i] = true
+          if (pinchCandIndex >= 0 || rotCandIndex >= 0) {
+            cancelLongPress()
+            // Fail single-pointer waiting candidates once two fingers are on a Pinch/Rotation target.
+            for (i in 0 until candCount) {
+              if (i != pinchCandIndex && i != rotCandIndex && i != activeCandIndex && !candFailed[i]) {
+                if (candBegan[i]) failCandidate(i, invD) else candFailed[i] = true
+              }
+            }
+          } else {
+            // Fail single-pointer pans when a second finger lands.
+            for (i in 0 until candCount) {
+              if (i != activeCandIndex && candTypes[i] == GestureArenaCoreJni.TYPE_PAN && candMaxPointers[i] == 1) {
+                if (candBegan[i]) failCandidate(i, invD) else candFailed[i] = true
+              }
             }
           }
         }
-        return activeCandIndex >= 0
+        return isExclusiveActive()
       }
       MotionEvent.ACTION_MOVE -> {
         if (candCount == 0) return false
         tracker?.addMovement(ev)
-        if (pinchActive && activeCandIndex >= 0) {
-          val i = activeCandIndex
-          if (ev.pointerCount >= 2) {
-            val span = pointerSpan(ev)
-            val nextScale = GestureArenaCoreJni.clampPinchScale(
-              pinchStartScale, span / max(1f, pinchStartSpan), candPinchMinScale[i], candPinchMaxScale[i],
-            )
-            pinchLastScale = nextScale
-            val focalRawX = ev.rawX - ev.getX(0) + (ev.getX(0) + ev.getX(1)) * 0.5f
-            val focalRawY = ev.rawY - ev.getY(0) + (ev.getY(0) + ev.getY(1)) * 0.5f
-            computeLocalDp(candViews[i], focalRawX, focalRawY, invD)
+        if (ev.pointerCount >= 2 && (pinchCandIndex >= 0 || rotCandIndex >= 0)) {
+          val touchSlopPx = ViewConfiguration.get(root.context).scaledTouchSlop.toFloat()
+          val span = pointerSpan(ev)
+          val angleDeg = pointerAngleDeg(ev)
+          val focalRawX = ev.rawX - ev.getX(0) + (ev.getX(0) + ev.getX(1)) * 0.5f
+          val focalRawY = ev.rawY - ev.getY(0) + (ev.getY(0) + ev.getY(1)) * 0.5f
+          lastRawX = focalRawX
+          lastRawY = focalRawY
+
+          // 1. Pinch 2-step slop track (`> 2 * touchSlopPx` begins; `>= touchSlopPx` activates and locks startSpan).
+          val pIdx = pinchCandIndex
+          if (pIdx >= 0 && !candFailed[pIdx]) {
+            computeLocalDp(candViews[pIdx], focalRawX, focalRawY, invD)
             pinchFocalX = scratchLocalX
             pinchFocalY = scratchLocalY
-            lastRawX = focalRawX
-            lastRawY = focalRawY
-            if (candPinchScaleId[i] > 0) motion.setFromGesture(candPinchScaleId[i], nextScale)
-            if (candPinchFocalXId[i] > 0) motion.setFromGesture(candPinchFocalXId[i], pinchFocalX)
-            if (candPinchFocalYId[i] > 0) motion.setFromGesture(candPinchFocalYId[i], pinchFocalY)
-            if (shouldEmitUpdates(i)) {
-              emit(i, GestureArenaCoreJni.PHASE_UPDATE, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, nextScale, focalRawY * invD)
+            if (!pinchHasInitial && span > 1f) {
+              pinchInitialSpan = span
+              pinchHasInitial = true
+            } else if (pinchHasInitial && span > 1f) {
+              if (!pinchBegan) {
+                if (touchSlopPx <= 0f) {
+                  pinchBegan = true
+                  pinchBeganSpan = span
+                  activatePinch(root, pIdx, span, focalRawY * invD)
+                } else if (abs(span - pinchInitialSpan) > 2f * touchSlopPx) {
+                  pinchBegan = true
+                  pinchBeganSpan = span
+                  val scId = candPinchScaleId[pIdx]
+                  val sc0 = if (scId > 0) motion.readValue(scId).let { if (it > 0.01f) it else 1f } else 1f
+                  ensureBegan(pIdx, pinchFocalX, pinchFocalY, sc0, focalRawY * invD)
+                }
+              } else if (!pinchActive) {
+                if (abs(span - pinchBeganSpan) >= touchSlopPx) {
+                  activatePinch(root, pIdx, span, focalRawY * invD)
+                }
+              } else {
+                val nextScale = GestureArenaCoreJni.clampPinchScale(
+                  pinchStartScale, span / max(1f, pinchStartSpan), candPinchMinScale[pIdx], candPinchMaxScale[pIdx],
+                )
+                pinchLastScale = nextScale
+                if (candPinchScaleId[pIdx] > 0) motion.setFromGesture(candPinchScaleId[pIdx], nextScale)
+                if (candPinchFocalXId[pIdx] > 0) motion.setFromGesture(candPinchFocalXId[pIdx], pinchFocalX)
+                if (candPinchFocalYId[pIdx] > 0) motion.setFromGesture(candPinchFocalYId[pIdx], pinchFocalY)
+                if (shouldEmitUpdates(pIdx)) {
+                  emit(pIdx, GestureArenaCoreJni.PHASE_UPDATE, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, nextScale, focalRawY * invD)
+                }
+              }
             }
           }
-          return true
+
+          // 2. Rotation track (simultaneous with Pinch: 1st MOVE sets baseline; >= 5 deg activates at 0 delta).
+          val rIdx = rotCandIndex
+          if (rIdx >= 0 && !candFailed[rIdx]) {
+            computeLocalDp(candViews[rIdx], focalRawX, focalRawY, invD)
+            rotFocalX = scratchLocalX
+            rotFocalY = scratchLocalY
+            if (!rotHasBaseline) {
+              rotHasBaseline = true
+              rotPrevAngleDeg = angleDeg
+              rotAccumDeg = 0f
+              rotStartDeg = if (candRotationValueId[rIdx] > 0) motion.readValue(candRotationValueId[rIdx]) else 0f
+              rotLastDeg = rotStartDeg
+              ensureBegan(rIdx, rotFocalX, rotFocalY, 1f, focalRawY * invD)
+            } else {
+              rotAccumDeg += wrapAngleDeltaDeg(angleDeg - rotPrevAngleDeg)
+              rotPrevAngleDeg = angleDeg
+              if (!rotActive) {
+                if (abs(rotAccumDeg) >= GestureArenaCoreJni.ROTATION_ACTIVATION_DEG) {
+                  rotActive = true
+                  rotActiveOffsetDeg = rotAccumDeg
+                  rotLastDeg = rotStartDeg
+                  cancelSingleForTwoFinger(root, invD)
+                  ensureBegan(rIdx, rotFocalX, rotFocalY, 1f, focalRawY * invD)
+                  emit(rIdx, GestureArenaCoreJni.PHASE_ACTIVE, 0, rotStartDeg, 0f, 0f, 0f, rotFocalX, rotFocalY, 1f, focalRawY * invD)
+                }
+              } else {
+                val deltaDeg = rotAccumDeg - rotActiveOffsetDeg
+                val nextDeg = rotStartDeg + deltaDeg
+                rotLastDeg = nextDeg
+                if (candRotationValueId[rIdx] > 0) motion.setFromGesture(candRotationValueId[rIdx], nextDeg)
+                if (candPinchFocalXId[rIdx] > 0) motion.setFromGesture(candPinchFocalXId[rIdx], rotFocalX)
+                if (candPinchFocalYId[rIdx] > 0) motion.setFromGesture(candPinchFocalYId[rIdx], rotFocalY)
+                if (shouldEmitUpdates(rIdx)) {
+                  emit(rIdx, GestureArenaCoreJni.PHASE_UPDATE, 0, nextDeg, deltaDeg, 0f, 0f, rotFocalX, rotFocalY, 1f, focalRawY * invD)
+                }
+              }
+            }
+          }
+
+          return pinchActive || rotActive
         }
 
         val pIdx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) ev.findPointerIndex(activePointerId) else 0
-        if (pIdx < 0) return activeCandIndex >= 0
+        if (pIdx < 0) return isExclusiveActive()
         val curRawX = ev.rawX + (ev.getX(pIdx) - ev.getX(0))
         val curRawY = ev.rawY + (ev.getY(pIdx) - ev.getY(0))
         lastRawX = curRawX
         lastRawY = curRawY
         val dxDp = (curRawX - downRawX) * invD
         val dyDp = (curRawY - downRawY) * invD
+        val driftDp = hypot(dxDp.toDouble(), dyDp.toDouble()).toFloat()
 
-        // Cancel pending long-press if finger drifted outside slop.
+        // Cancel pending long-press if finger drifted outside slop, emitting onCancel/finalize(false).
         if (pendingLongPressCand >= 0) {
           val lpIdx = pendingLongPressCand
-          if (hypot(dxDp.toDouble(), dyDp.toDouble()).toFloat() > candMaxDistDp[lpIdx]) {
-            candFailed[lpIdx] = true
+          if (driftDp > candMaxDistDp[lpIdx]) {
             cancelLongPress()
+            failCandidate(lpIdx, invD)
+          }
+        }
+        // Fail any waiting Tap whose finger drifted beyond its maxDistanceDp slop.
+        for (i in 0 until candCount) {
+          if (!candFailed[i] && candTypes[i] == GestureArenaCoreJni.TYPE_TAP && driftDp > candMaxDistDp[i]) {
+            failCandidate(i, invD)
           }
         }
 
@@ -268,6 +391,7 @@ class EngineGestureHost(
               computeLocalDp(candViews[i], curRawX, curRawY, invD)
               emit(i, GestureArenaCoreJni.PHASE_UPDATE, candArmed[i], dxDp, dyDp, 0f, 0f, scratchLocalX, scratchLocalY, 1f, curRawY * invD)
             }
+            return !isSimultaneousWithNative(i)
           } else if (type == GestureArenaCoreJni.TYPE_LONG_PRESS && shouldEmitUpdates(i)) {
             computeLocalDp(candViews[i], curRawX, curRawY, invD)
             emit(i, GestureArenaCoreJni.PHASE_UPDATE, 0, dxDp, dyDp, 0f, 0f, scratchLocalX, scratchLocalY, 1f, curRawY * invD)
@@ -279,7 +403,7 @@ class EngineGestureHost(
         for (i in 0 until candCount) {
           if (candFailed[i] || candTypes[i] != GestureArenaCoreJni.TYPE_PAN) continue
           when (GestureArenaCoreJni.evaluatePanMove(h, candGestureIds[i], dxDp, dyDp)) {
-            GestureArenaCoreJni.PAN_FAIL -> candFailed[i] = true
+            GestureArenaCoreJni.PAN_FAIL -> failCandidate(i, invD)
             GestureArenaCoreJni.PAN_ACTIVATE -> {
               cancelLongPress()
               activeCandIndex = i
@@ -288,12 +412,19 @@ class EngineGestureHost(
               candStartDxDp[i] = dxDp
               candStartDyDp[i] = dyDp
               candArmed[i] = 0
-              root.cancelActiveTouch()
-              candViews[i]?.parent?.requestDisallowInterceptTouchEvent(true)
+              val simulNative = isSimultaneousWithNative(i)
+              if (!simulNative) {
+                root.cancelActiveTouch()
+                candViews[i]?.parent?.requestDisallowInterceptTouchEvent(true)
+              }
+              for (j in 0 until candCount) {
+                if (j != i && !candFailed[j] && candBegan[j]) failCandidate(j, invD)
+              }
               computeLocalDp(candViews[i], curRawX, curRawY, invD)
+              ensureBegan(i, scratchLocalX, scratchLocalY, 1f, curRawY * invD)
               emit(i, GestureArenaCoreJni.PHASE_ACTIVE, 0, dxDp, dyDp, 0f, 0f, scratchLocalX, scratchLocalY, 1f, curRawY * invD)
               applyPanDrive(h, i, dxDp, dyDp, candViews[i])
-              return true
+              return !simulNative
             }
           }
         }
@@ -304,10 +435,14 @@ class EngineGestureHost(
         tracker?.addMovement(ev)
         val liftedIndex = ev.actionIndex
         val liftedId = ev.getPointerId(liftedIndex)
-        if (pinchActive && activeCandIndex >= 0 && ev.pointerCount <= 2) {
-          emit(activeCandIndex, GestureArenaCoreJni.PHASE_END, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, pinchLastScale, lastRawY * invD)
-          resetSession()
-          return true
+        if ((pinchCandIndex >= 0 || rotCandIndex >= 0) && ev.pointerCount <= 2) {
+          val anyTwoActive = finishTwoFinger(cancelled = false, invD = invD)
+          if (anyTwoActive) {
+            finalizeRemainingBegan(invD)
+            resetSession()
+            return true
+          }
+          return isExclusiveActive()
         }
         if (liftedId == activePointerId && ev.pointerCount >= 2) {
           val newIdx = if (liftedIndex == 0) 1 else 0
@@ -320,7 +455,7 @@ class EngineGestureHost(
           lastRawX = newRawX
           lastRawY = newRawY
         }
-        return activeCandIndex >= 0
+        return isExclusiveActive()
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         cancelLongPress()
@@ -343,24 +478,28 @@ class EngineGestureHost(
         }
         val dxDp = (lastRawX - downRawX) * invD
         val dyDp = (lastRawY - downRawY) * invD
-        val wasActive = activeCandIndex >= 0
+        val wasOwned = isExclusiveActive()
+
+        if (pinchCandIndex >= 0 || rotCandIndex >= 0) {
+          finishTwoFinger(cancelled = cancelled, invD = invD)
+        }
 
         if (activeCandIndex >= 0) {
           val i = activeCandIndex
           val v = candViews[i]
           val armed = candArmed[i]
           val phase = if (cancelled) GestureArenaCoreJni.PHASE_CANCEL else GestureArenaCoreJni.PHASE_END
-          if (pinchActive) {
-            emit(i, phase, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, pinchLastScale, lastRawY * invD)
-          } else {
-            computeLocalDp(v, lastRawX, lastRawY, invD)
-            emit(i, phase, armed, dxDp, dyDp, vxDpS, vyDpS, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
-          }
+          candFinalized[i] = true
+          computeLocalDp(v, lastRawX, lastRawY, invD)
+          emit(i, phase, armed, dxDp, dyDp, vxDpS, vyDpS, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
         } else if (!cancelled) {
           val elapsed = ev.eventTime - downTimeMs
           for (i in 0 until candCount) {
-            if (candFailed[i] || candTypes[i] != GestureArenaCoreJni.TYPE_TAP || !isCandEnabled(i)) continue
-            if (!GestureArenaCoreJni.isValidTap(dxDp, dyDp, elapsed, candMaxDistDp[i], candDurationMs[i])) continue
+            if (candFailed[i] || candFinalized[i] || candTypes[i] != GestureArenaCoreJni.TYPE_TAP || !isCandEnabled(i)) continue
+            if (!GestureArenaCoreJni.isValidTap(dxDp, dyDp, elapsed, candMaxDistDp[i], candDurationMs[i])) {
+              failCandidate(i, invD)
+              continue
+            }
             computeLocalDp(candViews[i], lastRawX, lastRawY, invD)
             if (candNumberOfTaps[i] >= 2) {
               val gid = candGestureIds[i]
@@ -373,6 +512,7 @@ class EngineGestureHost(
               if (okDouble) {
                 lastTapGestureId = 0
                 lastTapUpMs = 0L
+                candFinalized[i] = true
                 emit(i, GestureArenaCoreJni.PHASE_END, 2, dxDp, dyDp, 0f, 0f, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
                 break
               } else {
@@ -380,23 +520,115 @@ class EngineGestureHost(
                 lastTapUpMs = ev.eventTime
                 lastTapX = downRawX
                 lastTapY = downRawY
+                // First valid tap of a double-tap: wait for second tap without cancelling.
+                candFinalized[i] = true
               }
             } else {
+              candFinalized[i] = true
               emit(i, GestureArenaCoreJni.PHASE_END, 1, dxDp, dyDp, 0f, 0f, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
               break
             }
           }
         }
 
+        // Emit onCancel/finalize(false) for any began gesture that never activated (e.g. quick lift on LongPress or drifted Tap).
+        finalizeRemainingBegan(invD)
         resetSession()
-        return wasActive
+        return wasOwned
       }
     }
-    return activeCandIndex >= 0
+    return isExclusiveActive()
   }
 
   private fun isCandEnabled(i: Int): Boolean = (candFlags[i] and GestureArenaCoreJni.FLAG_ENABLED) != 0
   private fun shouldEmitUpdates(i: Int): Boolean = (candFlags[i] and GestureArenaCoreJni.FLAG_EMIT_UPDATES) != 0
+  private fun isSimultaneousWithNative(i: Int): Boolean = (candFlags[i] and GestureArenaCoreJni.FLAG_SIMULTANEOUS_WITH_NATIVE) != 0
+  private fun isExclusiveActive(): Boolean =
+    (activeCandIndex >= 0 && !isSimultaneousWithNative(activeCandIndex)) || pinchActive || rotActive
+
+  private fun ensureBegan(i: Int, localXDp: Float, localYDp: Float, scale: Float, absYDp: Float) {
+    if (!candBegan[i] && !candFinalized[i]) {
+      candBegan[i] = true
+      emit(i, GestureArenaCoreJni.PHASE_BEGIN, 0, 0f, 0f, 0f, 0f, localXDp, localYDp, scale, absYDp)
+    }
+  }
+
+  private fun failCandidate(i: Int, invD: Float) {
+    candFailed[i] = true
+    if (candFinalized[i]) return
+    candFinalized[i] = true
+    computeLocalDp(candViews[i], lastRawX, lastRawY, invD)
+    if (!candBegan[i]) {
+      candBegan[i] = true
+      emit(i, GestureArenaCoreJni.PHASE_BEGIN, 0, 0f, 0f, 0f, 0f, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
+    }
+    emit(i, GestureArenaCoreJni.PHASE_CANCEL, 0, 0f, 0f, 0f, 0f, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
+  }
+
+  private fun finalizeRemainingBegan(invD: Float) {
+    for (i in 0 until candCount) {
+      if (!candFinalized[i] && candBegan[i]) {
+        failCandidate(i, invD)
+      }
+    }
+  }
+
+  private fun cancelSingleForTwoFinger(root: EngineRoot, invD: Float) {
+    if (twoFingerCancelledSingle) return
+    twoFingerCancelledSingle = true
+    cancelLongPress()
+    root.cancelActiveTouch()
+    for (i in 0 until candCount) {
+      if (i != pinchCandIndex && i != rotCandIndex && !candFinalized[i] && candBegan[i]) {
+        failCandidate(i, invD)
+      }
+    }
+  }
+
+  private fun activatePinch(root: EngineRoot, pIdx: Int, span: Float, absYDp: Float) {
+    pinchActive = true
+    pinchStartSpan = max(1f, span)
+    val scId = candPinchScaleId[pIdx]
+    pinchStartScale = if (scId > 0) motion.readValue(scId).let { if (it > 0.01f) it else 1f } else 1f
+    pinchLastScale = pinchStartScale
+    cancelSingleForTwoFinger(root, lastInvD)
+    ensureBegan(pIdx, pinchFocalX, pinchFocalY, pinchStartScale, absYDp)
+    emit(pIdx, GestureArenaCoreJni.PHASE_ACTIVE, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, pinchStartScale, absYDp)
+  }
+
+  private fun finishTwoFinger(cancelled: Boolean, invD: Float): Boolean {
+    val wasActive = pinchActive || rotActive
+    val phase = if (cancelled) GestureArenaCoreJni.PHASE_CANCEL else GestureArenaCoreJni.PHASE_END
+    val pIdx = pinchCandIndex
+    if (pIdx >= 0 && !candFinalized[pIdx]) {
+      if (pinchActive) {
+        candFinalized[pIdx] = true
+        emit(pIdx, phase, 0, 0f, 0f, 0f, 0f, pinchFocalX, pinchFocalY, pinchLastScale, lastRawY * invD)
+      } else if (candBegan[pIdx]) {
+        failCandidate(pIdx, invD)
+      }
+    }
+    val rIdx = rotCandIndex
+    if (rIdx >= 0 && !candFinalized[rIdx]) {
+      if (rotActive) {
+        candFinalized[rIdx] = true
+        emit(rIdx, phase, 0, rotLastDeg, rotAccumDeg - rotActiveOffsetDeg, 0f, 0f, rotFocalX, rotFocalY, 1f, lastRawY * invD)
+      } else if (candBegan[rIdx]) {
+        failCandidate(rIdx, invD)
+      }
+    }
+    pinchCandIndex = -1
+    pinchHasInitial = false
+    pinchBegan = false
+    pinchActive = false
+    pinchStartSpan = 0f
+    rotCandIndex = -1
+    rotHasBaseline = false
+    rotActive = false
+    rotAccumDeg = 0f
+    rotActiveOffsetDeg = 0f
+    return wasActive
+  }
 
   private fun applyPanDrive(h: Long, candIdx: Int, dxDp: Float, dyDp: Float, view: View?) {
     val bits = GestureArenaCoreJni.applyPanDrive(
@@ -460,14 +692,19 @@ class EngineGestureHost(
             candPinchScaleId[k] = metaInts[12]
             candPinchFocalXId[k] = metaInts[13]
             candPinchFocalYId[k] = metaInts[14]
+            candRotationValueId[k] = metaInts[15]
             candMaxDistDp[k] = metaFloats[0]
             candPinchMinScale[k] = metaFloats[3]
             candPinchMaxScale[k] = metaFloats[4]
             candViews[k] = v
             candFailed[k] = false
+            candBegan[k] = false
+            candFinalized[k] = false
             candArmed[k] = 0
           } else {
             candFailed[k] = true
+            candBegan[k] = false
+            candFinalized[k] = true
           }
         }
         candCount = nextIdx
@@ -508,7 +745,7 @@ class EngineGestureHost(
     val root = pendingLongPressRoot
     pendingLongPressCand = -1
     pendingLongPressRoot = null
-    if (idx < 0 || idx >= candCount || candFailed[idx] || activeCandIndex >= 0) return
+    if (idx < 0 || idx >= candCount || candFailed[idx] || activeCandIndex >= 0 || pinchActive || rotActive) return
     val v = candViews[idx]
     activeCandIndex = idx
     root?.cancelActiveTouch()
@@ -516,7 +753,11 @@ class EngineGestureHost(
     v?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     val d = v?.resources?.displayMetrics?.density?.let { if (it > 0f) it else 1f } ?: 1f
     val invD = 1f / d
+    for (i in 0 until candCount) {
+      if (i != idx && !candFailed[i] && candBegan[i]) failCandidate(i, invD)
+    }
     computeLocalDp(v, lastRawX, lastRawY, invD)
+    ensureBegan(idx, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
     emit(idx, GestureArenaCoreJni.PHASE_ACTIVE, 0, 0f, 0f, 0f, 0f, scratchLocalX, scratchLocalY, 1f, lastRawY * invD)
   }
 
@@ -545,6 +786,20 @@ class EngineGestureHost(
     return hypot(dx.toDouble(), dy.toDouble()).toFloat()
   }
 
+  private fun pointerAngleDeg(ev: MotionEvent): Float {
+    val dx = (ev.getX(1) - ev.getX(0)).toDouble()
+    val dy = (ev.getY(1) - ev.getY(0)).toDouble()
+    return (atan2(dy, dx) * (180.0 / PI)).toFloat()
+  }
+
+  private fun wrapAngleDeltaDeg(deltaDeg: Float): Float {
+    if (!deltaDeg.isFinite()) return 0f
+    var d = deltaDeg % 360f
+    if (d > 180f) d -= 360f
+    if (d <= -180f) d += 360f
+    return if (d == 0f) 0f else d
+  }
+
   private fun emit(
     candIdx: Int,
     phase: Int,
@@ -569,12 +824,26 @@ class EngineGestureHost(
     recycleTracker()
     for (i in 0 until candCount) {
       candViews[i] = null
+      candBegan[i] = false
+      candFinalized[i] = false
     }
     candCount = 0
     activeCandIndex = -1
     activePointerId = MotionEvent.INVALID_POINTER_ID
+    pinchCandIndex = -1
+    pinchHasInitial = false
+    pinchInitialSpan = 0f
+    pinchBegan = false
+    pinchBeganSpan = 0f
     pinchActive = false
     pinchStartSpan = 0f
+    rotCandIndex = -1
+    rotHasBaseline = false
+    rotPrevAngleDeg = 0f
+    rotAccumDeg = 0f
+    rotActive = false
+    rotActiveOffsetDeg = 0f
+    twoFingerCancelledSingle = false
   }
 
   private fun recycleTracker() {
