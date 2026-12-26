@@ -10,6 +10,7 @@ import { iosBelowTheFold, iosCases, iosControl, iosLayoutVariants, iosMatrix, io
 import { currentSource, iosOptions, newToken, startIosSuite } from "../lib/iphone/session.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { a11yFailures, applySuiteVerdict } from "../lib/verdict.ts";
 import { localize, referenceName, type ScreenCase, type Variant } from "../lib/screens.ts";
 import type { A11yFile, A11yScreenResult, BuildIdentity } from "../lib/types.ts";
 
@@ -134,4 +135,5 @@ export async function iosA11y(argv: string[]): Promise<void> {
 		`a11y: ${results.length} screens, ${total((s) => s.interactive)} interactive elements, ${total((s) => s.unreachable)} unreachable, ${total((s) => s.unlabeled)} unlabeled, ${total((s) => s.notActionable)} not actionable, ${total((s) => s.orderViolations)} order violations, ${results.filter((s) => s.titleFirst === false).length} titles not first, ${total((s) => s.focusLeaks)} focus leaks, ${results.filter((s) => s.error !== null).length} errors`,
 	);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("a11y", a11yFailures(file));
 }

@@ -22,6 +22,7 @@ import {
 } from "../lib/parity.ts";
 import { decodePng, encodePng, type Image, type Rect } from "../lib/png.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, parityFailures } from "../lib/verdict.ts";
 import { referenceName, type ScreenCase, type Variant } from "../lib/screens.ts";
 import type { BuildIdentity, ParityCase, ParityFile } from "../lib/types.ts";
 
@@ -217,6 +218,7 @@ export async function iosParity(argv: string[]): Promise<void> {
 	const count = (verdict: ParityCase["verdict"]) => results.filter((record) => record.verdict === verdict).length;
 	console.log(`parity: ${count("pass")} pass, ${count("fail")} fail, ${count("missing-reference")} missing reference, ${count("unstable")} unstable, ${count("error")} error, ${count("skipped")} skipped, ${count("updated")} updated; ${iosNotCovered.length} routes or states not covered`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("parity", parityFailures(file));
 }
 
 type CaseInput = {

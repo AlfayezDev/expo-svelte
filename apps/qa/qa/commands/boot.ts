@@ -18,6 +18,7 @@ import { currentSource } from "../lib/git.ts";
 import { lockFor, reexecUnderLock } from "../lib/lock.ts";
 import { defaultPackage, qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, bootFailures } from "../lib/verdict.ts";
 import type { BootDefinition, BootFile, Launch } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 import { iosBoot } from "./ios-boot.ts";
@@ -165,4 +166,5 @@ export async function boot(argv: string[]): Promise<void> {
 	};
 	const name = await writeRun("boot", serial, startedAt, file);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("boot", bootFailures(file));
 }

@@ -27,6 +27,7 @@ import {
 } from "../lib/drive.ts";
 import { AttemptsFailed, attemptCase, EvidenceBudget, failedFields, retriedFields, type EvidenceDeps } from "../lib/evidence.ts";
 import { flagString, integerFlag, parseFlags, platformOf } from "../lib/flags.ts";
+import { applySuiteVerdict, parityFailures } from "../lib/verdict.ts";
 import { currentSource } from "../lib/git.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import {
@@ -515,6 +516,7 @@ export async function parity(argv: string[]): Promise<void> {
 	console.log(`wrote qa/runs/${name}.json`);
 	reportRestore(notes);
 	// A run with a limit says how it ended to the command that chunks it: stopped by the device (a failure to continue from), or by the limit with cases left.
-	if (limit > 0 && aborted !== null) process.exitCode ||= 1;
+	if (aborted !== null) process.exitCode ||= 1;
 	else if (plan.left > 0 && !process.exitCode) process.exitCode = limitReached;
+	else applySuiteVerdict("parity", parityFailures(file));
 }

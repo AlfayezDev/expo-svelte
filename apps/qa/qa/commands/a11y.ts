@@ -23,6 +23,7 @@ import {
 	type Variant,
 } from "../lib/screens.ts";
 import { commonOptions, startSuite } from "../lib/suite.ts";
+import { a11yFailures, applySuiteVerdict } from "../lib/verdict.ts";
 import type { A11yFile, A11yScreenResult } from "../lib/types.ts";
 import { iosA11y } from "./ios-a11y.ts";
 
@@ -231,6 +232,7 @@ export async function a11y(argv: string[]): Promise<void> {
 	console.log(`wrote qa/runs/${name}.json`);
 	reportRestore(notes);
 	// A run with a limit says how it ended to the command that chunks it: stopped by the device (a failure to continue from), or by the limit with screens left.
-	if (limit > 0 && aborted !== null) process.exitCode ||= 1;
+	if (aborted !== null) process.exitCode ||= 1;
 	else if (plan.left > 0 && !process.exitCode) process.exitCode = limitReached;
+	else applySuiteVerdict("a11y", a11yFailures(file));
 }

@@ -10,7 +10,8 @@
   import type { KeyboardAvoidingViewProps } from "react-native";
   /**
    * React Native's KeyboardAvoidingView on the insets store: "padding" adds bottom padding, "height" shrinks the view,
-   * "position" lifts an inner container, each by how far the keyboard overlaps the view (measured in window coordinates).
+   * "position" lifts an inner container, and `undefined` falls back to bottom padding whenever positive overlap remains
+   * (such as Android 15/16 edge-to-edge where `adjustResize` is ignored, while legacy resized windows report 0 overlap and avoid double-padding).
    * "position" moves with every frame of the keyboard's animation on Android (the engine moves the container, `KeyboardDrive`); the others change once, when it starts.
    */
   let { children, behavior, contentContainerStyle, enabled = true, keyboardVerticalOffset = 0, style, onLayout, ...attributes }: Omit<KeyboardAvoidingViewProps, "children"> & { children?: Snippet } & ClassProps = $props();

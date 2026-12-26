@@ -65,6 +65,7 @@ export async function prebuildInputs(): Promise<string[]> {
 		join(platformDir, "react-native.config.js"),
 		join(platformDir, "qa/smoke-modules.json"),
 		join(platformDir, "qa/smoke-packages.cjs"),
+		join(platformDir, "qa/smoke-android-sdk.cjs"),
 		join(platformDir, "qa/firebase-fake/google-services.json"),
 		join(expoSvelteDir, "dist/node/expo.cjs"),
 		join(expoSvelteDir, "expo-module.config.json"),

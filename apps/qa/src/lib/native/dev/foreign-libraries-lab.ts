@@ -3,7 +3,9 @@ import { applicationId } from "expo-application";
 import { Directory, File, Paths } from "expo-file-system";
 import { captureRef, releaseCapture, type CaptureOptions } from "@expo-svelte/foreign";
 import Platform from "react-native/Libraries/Utilities/Platform";
+import * as TurboModuleRegistry from "react-native/Libraries/TurboModule/TurboModuleRegistry";
 import { libraryKinds, type Host, type LibraryHandles, type LibraryKind } from "./LibrarySet.svelte";
+import { canCaptureForeignViews, checkForeignLibraryAvailability, type ForeignEnv } from "./foreign-availability.ts";
 import { count, foreignEvents, foreignLab, libraryHandles, libraryLab, resetLibraryLab } from "./foreign.svelte.ts";
 import { libraryChecks, type Ctx, type Look, type Native, type PickerState, type Rect, type Where } from "./foreign-libraries-checks.ts";
 import { detailRecords, progressRecord, skipEntry } from "./foreign-records.ts";
@@ -24,6 +26,7 @@ type Engine = {
   foreignStats?: (collect?: boolean) => Stats | null;
   inspect?: (tag: number) => Native | null;
   tap?: (x: number, y: number) => boolean;
+  captureView?: (tag: number, options?: CaptureOptions) => Promise<string | null>;
 };
 type Sampled = { colors: number[]; width: number; height: number; format: string };
 type Pixels = { sample(source: string, points: readonly (readonly [number, number])[], radius?: number): Sampled };
@@ -75,11 +78,44 @@ const rectOf = (host: Host | undefined): Promise<Rect | null> => new Promise<Rec
   host.measureInWindow((x, y, width, height) => { clearTimeout(timer); resolve({ x, y, width, height }); });
 });
 
+function runtimeForeignEnv(): ForeignEnv {
+  const globals = globalThis as {
+    expo?: { getViewConfig?: (moduleName: string, viewName?: string) => unknown };
+    __nativeComponentRegistry__hasComponent?: (name: string) => boolean;
+    RN$LegacyInterop_UIManager_getConstantsForViewManager?: (name: string) => unknown;
+  };
+  return {
+    android,
+    hasExpoView(moduleName, viewName) {
+      try { return Boolean(globals.expo?.getViewConfig?.(moduleName, viewName)); }
+      catch { return false; }
+    },
+    hasViewManager(componentName) {
+      try {
+        if (typeof globals.__nativeComponentRegistry__hasComponent === "function") {
+          return Boolean(globals.__nativeComponentRegistry__hasComponent(componentName));
+        }
+        if (typeof globals.RN$LegacyInterop_UIManager_getConstantsForViewManager === "function") {
+          return Boolean(globals.RN$LegacyInterop_UIManager_getConstantsForViewManager(componentName));
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    hasTurboModule(moduleName) {
+      try { return TurboModuleRegistry.get(moduleName) !== null; }
+      catch { return false; }
+    },
+    hasEngineCaptureView: typeof engine?.captureView === "function",
+  };
+}
+
 /** Where each place is opened: the page, how it is shown, and the name its section records events under. */
-function place(kind: LibraryKind, where: Where): { href: string; sheet: boolean; source: string; index: number } {
-  const index = libraryKinds.indexOf(kind);
+function place(kind: LibraryKind, where: Where, listKinds: readonly LibraryKind[]): { href: string; sheet: boolean; source: string; index: number } {
+  const index = Math.max(0, listKinds.indexOf(kind));
   if (where === "inline") return { href: `/__dev/foreign?mode=libraries&kind=${kind}`, sheet: false, source: "libraries", index };
-  if (where === "row") return { href: "/__dev/foreign?mode=libraries-list", sheet: false, source: `libraries-row-${index}`, index };
+  if (where === "row") return { href: `/__dev/foreign?mode=libraries-list&kinds=${listKinds.join(".")}`, sheet: false, source: `libraries-row-${index}`, index };
   return { href: `/__dev/foreign?mode=libraries-sheet&kind=${kind}`, sheet: true, source: "libraries-sheet", index };
 }
 
@@ -88,23 +124,48 @@ export async function runForeignLibraries(router: Router, signal: AbortSignal, o
   const skips: LibrarySkip[] = [];
   const depth = router.entries.length;
   const baseline = engine?.foreignStats?.(true) ?? null;
+  const env = runtimeForeignEnv();
+  const canCapture = canCaptureForeignViews(env);
   foreignEvents.length = 0;
   resetLibraryLab();
 
-  for (const kind of only ?? libraryKinds) {
+  const requested = only && only.length > 0 ? [...only] : [...libraryKinds];
+  const availability = new Map(requested.map((kind) => [kind, checkForeignLibraryAvailability(kind, env)] as const));
+  const listKinds = requested.filter((kind) => availability.get(kind)?.available !== false);
+
+  const flushProgress = (stage: string) => {
+    if (android) return;
+    try { progressFile().write(progressRecord(smokeLaunch.token, stage, checks, skips)); }
+    catch (error) { console.error("[Svelte foreign library] the progress file could not be written", error); }
+  };
+
+  for (const kind of requested) {
+    const status = availability.get(kind);
+    if (status && !status.available) {
+      for (const where of places) {
+        if (signal.aborted) break;
+        const entry: LibrarySkip = skipEntry(kind, where, `${where}: library available`, status.reason, false);
+        skips.push(entry);
+        console.info("[Svelte foreign library skipped]", JSON.stringify(entry));
+      }
+      flushProgress(`${kind} unavailable`);
+      continue;
+    }
     for (const where of places) {
       if (signal.aborted) break;
-      const opened = place(kind, where);
+      const opened = place(kind, where, listKinds.length > 0 ? listKinds : [kind]);
       const record = (name: string, passed: boolean, detail = "") => {
         // One logcat line is cut near 4 KB: a check's own line stays far under it.
         const entry: LibraryCheck = { library: kind, where, name: name.slice(0, 200), passed, detail: detail.slice(0, 300) };
         checks.push(entry);
         console.info("[Svelte foreign library]", JSON.stringify(entry));
+        flushProgress(`${kind} ${where}`);
       };
       const skip = (name: string, why: string, androidOnly = false) => {
         const entry: LibrarySkip = skipEntry(kind, where, name, why, androidOnly);
         skips.push(entry);
         console.info("[Svelte foreign library skipped]", JSON.stringify(entry));
+        flushProgress(`${kind} ${where}`);
       };
       const released: string[] = [];
       resetLibraryLab();
@@ -113,7 +174,7 @@ export async function runForeignLibraries(router: Router, signal: AbortSignal, o
       const ctx: Ctx = {
         kind, where, source: opened.source, android,
         canInspect: android ? typeof engine?.inspect === "function" : typeof qaIos?.inspect === "function",
-        canLook: !!pixels,
+        canLook: !!pixels && canCapture,
         canTap: android && typeof engine?.tap === "function",
         // `RenderEffect` (the built-in blur's way to blur on Android) starts at API 31; Platform.Version is the API level there.
         canBlur: !android || Number(Platform.Version) >= 31,
@@ -212,10 +273,7 @@ export async function runForeignLibraries(router: Router, signal: AbortSignal, o
       const dropped = await until(settled, 6000, signal);
       if (stats && baseline) record(`${where}: leaving drops every frame and node`, dropped, JSON.stringify(stats));
       else if (!android) skip(`${where}: leaving drops every frame and node`, "the engine's frame and node counters (SvelteEngine.foreignStats) exist on Android only", true);
-      if (!android) {
-        try { progressFile().write(progressRecord(smokeLaunch.token, `${kind} ${where}`, checks, skips)); }
-        catch (error) { console.error("[Svelte foreign library] the progress file could not be written", error); }
-      }
+      flushProgress(`${kind} ${where}`);
     }
   }
 

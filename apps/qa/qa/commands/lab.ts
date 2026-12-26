@@ -16,6 +16,7 @@ import { describeRun, labRunFrom, stressRequested } from "../lib/lab-run.ts";
 import { lockFor, reexecUnderLock } from "../lib/lock.ts";
 import { defaultPackage, qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, labFailures } from "../lib/verdict.ts";
 import type { LabFile, LabRun } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 import { iosLab } from "./ios-lab.ts";
@@ -117,4 +118,5 @@ export async function lab(argv: string[]): Promise<void> {
 	};
 	const name = await writeRun("lab", serial, startedAt, file);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("lab", labFailures(file));
 }

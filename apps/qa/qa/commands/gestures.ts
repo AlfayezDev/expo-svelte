@@ -8,6 +8,7 @@ import { AdbDriver, tailLogcat } from "../lib/inject-android.ts";
 import { runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
 import { commonOptions, startSuite } from "../lib/suite.ts";
+import { applySuiteVerdict, gesturesFailures } from "../lib/verdict.ts";
 import type { GestureInjection, GestureInput, GestureLaunch, GesturesFile } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 import { iosGestures } from "../lib/iphone/gestures.ts";
@@ -116,4 +117,5 @@ export async function gestures(argv: string[]): Promise<void> {
 	};
 	const name = await writeRun("gestures", serial, startedAt, file);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("gestures", gesturesFailures(file));
 }

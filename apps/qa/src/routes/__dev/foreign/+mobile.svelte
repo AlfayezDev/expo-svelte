@@ -17,9 +17,11 @@
   let { url }: { url?: URL } = $props();
   const router = useRouter();
   const mode = $derived(url?.searchParams.get("mode") ?? "inline");
-  /** `&kind=<library>` shows one library's section in `libraries` and `libraries-sheet` (what the checks of `foreign-libraries-lab.ts` open); none shows all fourteen. */
+  /** `&kind=<library>` shows one library's section in `libraries` and `libraries-sheet`, and `&kinds=<lib1>.<lib2>` filters `libraries-list` rows so `--only` never mounts uninstalled optional libraries. */
   const only = $derived(url?.searchParams.get("kind") as LibraryKind | null);
-  const shownKinds = $derived<readonly LibraryKind[]>(only && libraryKinds.includes(only) ? [only] : libraryKinds);
+  const rawKinds = $derived(url?.searchParams.get("kinds")?.split(".").filter((name): name is LibraryKind => (libraryKinds as readonly string[]).includes(name)) ?? []);
+  const shownKinds = $derived<readonly LibraryKind[]>(only && libraryKinds.includes(only) ? [only] : rawKinds.length > 0 ? rawKinds : libraryKinds);
+  const listKinds = $derived<LibraryKind[]>(rawKinds.length > 0 ? [...rawKinds] : only && libraryKinds.includes(only) ? [only] : [...libraryKinds]);
   const kinds: Kind[] = Array.from({ length: 24 }, (_, index) => (["web", "map", "video"] as const)[index % 3]);
   let list: { scrollToIndex: (index: number, animated?: boolean) => void } | undefined = $state();
   // `scrollIndex` is the row to scroll to (-1: none); `scrollAnimated` false makes the library checks scroll without animation (an animated scroll to a row far down was not always followed by the rows it passes).
@@ -48,7 +50,7 @@
       {#if mode === "libraries"}
         <ScrollView contentContainerStyle={{ padding: 8 }}><LibrarySet source="libraries" kinds={shownKinds} /></ScrollView>
       {:else if mode === "libraries-list"}
-        <List bind:this={list} items={[...libraryKinds]} rowHeight={150} keyOf={(_, index) => index} style={{ flex: 1 }} contentContainerStyle={{ padding: 8 }}>
+        <List bind:this={list} items={listKinds} rowHeight={150} keyOf={(_, index) => index} style={{ flex: 1 }} contentContainerStyle={{ padding: 8 }}>
           {#snippet row(kind, index)}
             <View style={{ height: 146 }}><LibrarySet source={`libraries-row-${index}`} kinds={[kind]} height={100} /></View>
           {/snippet}
