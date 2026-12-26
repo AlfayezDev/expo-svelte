@@ -12,4 +12,6 @@ overrides:
   expo-keep-awake: 59.0.0
   expo-modules-core: 59.0.1
   expo-modules-jsi: 59.0.1
+  expo-image: 59.0.1
+  expo-video: 59.0.0
   "@react-native/metro-config": 0.89.0

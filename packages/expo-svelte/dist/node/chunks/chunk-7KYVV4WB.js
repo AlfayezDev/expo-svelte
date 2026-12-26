@@ -1376,8 +1376,9 @@ function lowerWithMap(content, options = {}) {
         if (content[attribute.start] === "{") edits.push({ start: attribute.start, end: attribute.start, text: `${renamed}=` });
         else edits.push({ start: attribute.start, end: attribute.start + attribute.name.length, text: renamed });
       }
-      if (attribute.type === "Attribute" && attribute.name === "style" && content.startsWith("style", attribute.start)) {
-        edits.push({ start: attribute.start, end: attribute.start + "style".length, text: "nativeStyle" });
+      if (attribute.type === "Attribute" && attribute.name === "style") {
+        if (content[attribute.start] === "{") edits.push({ start: attribute.start, end: attribute.start, text: "nativeStyle=" });
+        else edits.push({ start: attribute.start, end: attribute.start + "style".length, text: "nativeStyle" });
       }
       if (attribute.type === "Attribute" && attribute.value === true) {
         edits.push({ start: attribute.end, end: attribute.end, text: "={true}" });

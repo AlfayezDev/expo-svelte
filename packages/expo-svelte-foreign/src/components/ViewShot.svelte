@@ -12,7 +12,7 @@
    * answers where the image is (`options.result`: a file by default). `captureMode="mount"` captures once at mount,
    * `"continuous"` after every frame (experimental, for a `tmpfile` result: the previous file is released); `onCapture(uri)` and
    * `onCaptureFailure(error)` hear every capture. Not ported: `captureMode="update"` (it follows React's re-renders, which Svelte
-   * has no counterpart of: call `capture()`). On Android the engine draws its own views itself (see `fabric/foreign-capture.ts`).
+   * has no counterpart of: call `capture()`). The engine draws its own views itself (see `foreign/foreign-capture.ts`).
    */
   let { options, captureMode, onCapture, onCaptureFailure, onLayout, style, children, ref, ...attributes }: Omit<ViewProps, "children"> & {
     options?: CaptureOptions;

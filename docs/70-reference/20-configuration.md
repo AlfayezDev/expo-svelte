@@ -18,7 +18,7 @@ What `expo-svelte init` writes, file by file, and the options of the Vite and Ex
 		"check-setup": "expo-svelte doctor"
 	},
 	"dependencies": {
-		"expo-svelte": "0.4.0-rc.27",
+		"expo-svelte": "0.4.0-rc.28",
 		"expo": "59.0.1",
 		"react-native": "0.89.0"
 	},
@@ -55,6 +55,8 @@ overrides:
   expo-keep-awake: 59.0.0
   expo-modules-core: 59.0.1
   expo-modules-jsi: 59.0.1
+  expo-image: 59.0.1
+  expo-video: 59.0.0
   "@react-native/metro-config": 0.89.0
 
 virtualStoreDirMaxLength: 60

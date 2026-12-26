@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"lint": "biome check . && pnpm --dir packages/expo-svelte lint && pnpm --dir apps/qa lint && pnpm --dir apps/example lint && pnpm --dir apps/docs lint",
-		"typecheck": "pnpm --dir packages/expo-svelte typecheck && pnpm --dir apps/qa typecheck && pnpm --dir apps/qa native-qa:typecheck && pnpm --dir apps/example typecheck && pnpm --dir apps/docs check",
+		"typecheck": "pnpm --dir packages/expo-svelte typecheck && pnpm --dir packages/expo-svelte-foreign typecheck && pnpm --dir apps/qa typecheck && pnpm --dir apps/qa native-qa:typecheck && pnpm --dir apps/example typecheck && pnpm --dir apps/docs check",
 		"test": "pnpm --dir packages/expo-svelte test && pnpm --dir apps/qa native-qa:test && pnpm --dir apps/example test"
 	},
 	"devDependencies": {

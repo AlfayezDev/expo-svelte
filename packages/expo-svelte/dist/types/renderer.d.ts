@@ -25,8 +25,8 @@ export declare function hostValue<T>(value: T): T;
  */
 export declare function hostClass(value: unknown, style?: unknown): unknown;
 /**
- * What `{...props}` sends to Svelte: a copy in which every function Svelte would drop is boxed, and a `class` is its style (`hostClass`),
- * with the toggles of the element's `class:name` directives (`lower.ts`).
+ * What `{...props}` sends to Svelte: a copy in which every function Svelte would drop is boxed, a `class` is its style (`hostClass`),
+ * with the toggles of the element's `class:name` directives, and a `style` is `nativeStyle`, as `lower.ts` writes it for an attribute.
  */
 export declare function hostSpread<T extends object>(props: T, toggles?: Record<string, unknown>): T;
 /**

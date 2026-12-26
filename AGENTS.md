@@ -23,7 +23,7 @@ Expo Svelte: the library and its native modules (`native/`) in `packages/expo-sv
   - Keep `.git/` included in the Docker build context (do not add `.git/` to `.dockerignore`) and keep `git` + `rsync` installed in the `ci` stage (`apps/qa` harness tests require both).
   - Keep the `gate` (`service_completed_successfully`) service in `deploy/ci.compose.yaml` and `deploy/release.compose.yaml` so Dokploy reports real pass/fail status.
   - Remember `dokploy-main` is `aarch64` (`hermesc` is `x86-64` running under QEMU user-mode emulation, and Node/Vite tests inside Docker must bind `127.0.0.1` explicitly rather than relying on `localhost` IPv4/IPv6 ordering). Never weaken or delete test assertions to work around container timing.
-- **Releases and secrets are owner-controlled:** Never push `v*` tags, trigger `release`, move an existing tag, or modify Dokploy secrets (`NPM_TOKEN`) without the owner's explicit OK. Before tagging, always bump `packages/expo-svelte/package.json` and move `## Unreleased` entries in `packages/expo-svelte/CHANGELOG.md`.
+- **Releases and secrets are owner-controlled:** Never push `v*` tags, trigger `release`, move an existing tag, or modify Dokploy secrets (`NPM_TOKEN`) without the owner's explicit OK. Before tagging, always bump `packages/expo-svelte/package.json` and `packages/expo-svelte-foreign/package.json` to the same version and move `## Unreleased` entries in `packages/expo-svelte/CHANGELOG.md`.
 
 ## QA harness
 

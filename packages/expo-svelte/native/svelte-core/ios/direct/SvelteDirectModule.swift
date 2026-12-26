@@ -32,6 +32,9 @@ public final class SvelteDirectModule: Module {
           )
         }
         self.observeContentSizeCategory()
+        DirectMountingManager.shared.foreignHost.resolve = { [weak self] tag in
+          self?.appContext?.findView(withTag: tag, ofType: UIView.self)
+        }
       }
     }
 
@@ -107,6 +110,23 @@ public final class SvelteDirectModule: Module {
       DirectMountingManager.shared.dispatchCommand(tag: Int32(tag), name: name, args: args)
       return true
     }
+
+    // `@expo-svelte/foreign`: a slot of the engine gets the view React Native mounts as `foreignRootTag`, and gives it back before React Native removes it.
+    Function("bindForeignSlot") { (slotTag: Int, _: Int, foreignRootTag: Int) -> Bool in
+      DirectMountingManager.shared.withForeignHost { $0.bind(slotTag: Int32(slotTag), rootTag: foreignRootTag) }
+      return true
+    }
+
+    Function("prepareForeignUnmount") { (slotTag: Int) -> Bool in
+      DirectMountingManager.shared.withForeignHost { $0.release(slotTag: Int32(slotTag)) }
+      return true
+    }
+
+    // `ViewShot` of `@expo-svelte/foreign`; nil for a tag that is not the engine's (the library's own module finds those).
+    AsyncFunction("captureView") { (tag: Int, options: [String: Any], promise: Promise) in
+      guard let view = DirectMountingManager.shared.view(forTag: Int32(tag)) else { return promise.resolve(nil) }
+      SvelteViewCapture.capture(view, options: options, promise: promise)
+    }.runOnQueue(.main)
 
     Function("measure") { (tag: Int) -> [String: Double]? in
       DirectMountingManager.shared.measure(tag: Int32(tag))

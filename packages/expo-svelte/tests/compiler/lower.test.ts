@@ -68,7 +68,7 @@ test("a tag that has a style hands it to hostClass with the class: the font size
   const lowered = (source: string) => markup(lowerPrimitives(imp + source, { filename: "c.svelte", warn: () => {} }));
   expect(lowered(`<Text class="leading-none" style={{ fontSize: 30 }} />`)).toBe("<native-text nativeClass={__expoSvelteClass(`leading-none`, { fontSize: 30 })} nativeStyle={{ fontSize: 30 }} ></native-text>");
   expect(lowered(`<Text style={s} class={["a", on && "b"]} class:c={d} />`)).toBe(`<native-text nativeStyle={s} nativeClass={__expoSvelteClass([["a", on && "b"], { "c": d }], s)}  ></native-text>`);
-  expect(lowered(`<View {style} class="a" />`)).toBe("<native-view {style} nativeClass={__expoSvelteClass(`a`, style)} ></native-view>");
+  expect(lowered(`<View {style} class="a" />`)).toBe("<native-view nativeStyle={style} nativeClass={__expoSvelteClass(`a`, style)} ></native-view>");
   // A quoted style is a string: it sets no size, and is not passed.
   expect(lowered(`<Text class="a" style="color: red" />`)).toBe("<native-text nativeClass={__expoSvelteClass(`a`)} nativeStyle=\"color: red\" ></native-text>");
   // No class, no call.

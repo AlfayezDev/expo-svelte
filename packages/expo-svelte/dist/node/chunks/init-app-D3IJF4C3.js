@@ -27,6 +27,10 @@ var expoNativePackages = {
   "expo-modules-core": "59.0.1",
   "expo-modules-jsi": "59.0.1"
 };
+var foreignNativePackages = {
+  "expo-image": "59.0.1",
+  "expo-video": "59.0.0"
+};
 var plugin = "expo-svelte";
 var pluginNames = [plugin, `${plugin}/app.plugin`, `${plugin}/app.plugin.js`];
 var removedPluginName = `${plugin}/expo`;
@@ -391,7 +395,7 @@ function planInit(root, options = {}) {
   const names = appNames(pkg.name, options);
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
-  const overrides = { ...expoNativePackages };
+  const overrides = { ...expoNativePackages, ...foreignNativePackages };
   const reactNative = appDependencies["react-native"];
   if (reactNative !== void 0) overrides["@react-native/metro-config"] = reactNative;
   const workspaceBlocks = {
@@ -681,6 +685,7 @@ export {
   applyPlan,
   expoNativePackages,
   expoSvelteViteConfig,
+  foreignNativePackages,
   formatPlan,
   installArguments,
   mergeWorkspaceYaml,

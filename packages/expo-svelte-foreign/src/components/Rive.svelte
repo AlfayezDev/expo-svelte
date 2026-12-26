@@ -3,9 +3,9 @@
   import type { Snippet } from "svelte";
   import type {} from "expo-svelte/elements";
   import type { ClassProps } from "expo-svelte/bridge";
-  import { createNativeProps } from "expo-svelte/bridge";
+  import { createNativeProps, Platform } from "expo-svelte/bridge";
   import { resolveAssetSource } from "expo-svelte/bridge";
-  import type { Commandable } from "../foreign/foreign.ts";
+  import { turboModule, type Commandable } from "../foreign/foreign.ts";
   import {
     noAutoBind, riveError, riveHandle, riveReferencedAssets, riveResource,
     type RiveAlignment, type RiveAssetSource, type RiveDataBinding, type RiveError, type RiveFileSource, type RiveFit, type RiveHandle, type RiveLoopMode, type RiveSource,
@@ -55,6 +55,8 @@
     [prop: string]: unknown;
   } & ClassProps = $props();
   const resolveProps = createNativeProps();
+  // Android loads Rive's native library when this module starts; no view works before that.
+  if (Platform.OS === "android") turboModule("RiveReactNativeRendererModule");
   const asset = (number: number) => resolveAssetSource(number as never) as { uri?: string } | null;
   const resource = $derived.by(() => {
     const found = riveResource({ resourceName, url, source }, asset);

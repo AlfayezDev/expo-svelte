@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { createProject } from "../support/project.ts";
 import { peerVersion } from "../support/versions.ts";
 import { fixture, library, readJson, initProjects } from "./support/init-project.ts";
-import { appDependencies, appNames, expoNativePackages, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
+import { appDependencies, appNames, expoNativePackages, foreignNativePackages, installArguments, mergeWorkspaceYaml, parseInitArguments, planInit, expoSvelteViteConfig } from "../../src/init-app.ts";
 import { compile } from "svelte/compiler";
 import { requiredSvelte } from "../../src/svelte-build.ts";
 
@@ -477,13 +477,14 @@ describe("the Metro config package follows React Native", () => {
       const installed = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../../../node_modules", name, "package.json"), "utf8")) as { version: string };
       expect(`${name} ${version}`).toBe(`${name} ${installed.version}`);
     }
+    for (const [name, version] of Object.entries(foreignNativePackages)) expect(yaml).toContain(`  ${name}: ${version}\n`);
   });
 
   test("a fresh app gets @react-native/metro-config pinned to the React Native version init writes, so the install does not take another React Native's beside it", () => {
     const root = project();
     const plan = planInit(root);
     const workspace = plan.changes.find((change) => change.path === "pnpm-workspace.yaml");
-    expect(workspace?.summary).toContain(`overrides: ${Object.keys(expoNativePackages).join(", ")}, @react-native/metro-config`);
+    expect(workspace?.summary).toContain(`overrides: ${Object.keys({ ...expoNativePackages, ...foreignNativePackages }).join(", ")}, @react-native/metro-config`);
     expect(appDependencies["react-native"]).toBe(peerVersion("react-native"));
     run(root);
     const yaml = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");

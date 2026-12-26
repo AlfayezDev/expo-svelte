@@ -59,7 +59,7 @@ pnpm android
 
 Run it after you:
 
-- add or remove a package with native code, such as `npx expo install expo-camera`
+- add or remove a package with native code, such as `pnpm exec expo install expo-camera`
 - change a config plugin or its options, or the native parts of `app.json`: identifiers, permissions, icon, splash screen, `scheme`
 - upgrade `expo-svelte`, whose plugin writes into the native project
 

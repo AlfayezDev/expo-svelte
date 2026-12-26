@@ -25,7 +25,7 @@ pnpm add expo-svelte@next svelte@5.61.0
 ```json
 {
   "dependencies": {
-    "expo-svelte": "0.4.0-rc.27",
+    "expo-svelte": "0.4.0-rc.28",
     "svelte": "5.61.0"
   }
 }
@@ -50,7 +50,7 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
 
   `@sveltejs/kit` (3.5.2 exactly), `vite` (`^8.4.2`), `tailwindcss` (4.3.5) and `@babel/core` are optional peers. Remote functions and the web target need `@sveltejs/kit`; native builds use Vite 8.
 
-  Optional third-party Fabric views, `react-native-svg`, and the React 19 bridge live in the separate companion workspace package `@expo-svelte/foreign` (`packages/expo-svelte-foreign`).
+  Optional third-party Fabric views, `react-native-svg`, and the React 19 bridge live in a package of their own, `@expo-svelte/foreign` (`pnpm add @expo-svelte/foreign@next`).
 - **`package.json` entries.** `"main": ".expo-svelte/entry.ts"`, the file `expo-svelte sync` writes; without it Expo falls back to `expo/AppEntry.js`, which is not the library's entry.
 - **pnpm settings.** pnpm 12 reads them from the app's `pnpm-workspace.yaml` (an app that is not a workspace has the file with these keys only):
 
@@ -67,6 +67,8 @@ A release is a tag with its [changelog](CHANGELOG.md) entry. What `pnpm install`
     expo-keep-awake: 59.0.0
     expo-modules-core: 59.0.1
     expo-modules-jsi: 59.0.1
+    expo-image: 59.0.1
+    expo-video: 59.0.0
     "@react-native/metro-config": 0.89.0 # the tools around react-native ask for it by a range or for any version: it stays at React Native's version
   ```
 
@@ -403,7 +405,7 @@ peer dependencies
   pass  expo 59.0.1 satisfies ~59.0.1
 
 build integration
-  pass  expo-svelte 0.4.0-rc.27 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.28 is a dependency of the app
   ????  could not tell: vite.config.ts does not mention expoSvelte (a config that applies it from a file it imports is fine)
         fix: add expoSvelte() from "expo-svelte/vite" to your Vite plugins
   pass  app.json lists the expo-svelte plugin

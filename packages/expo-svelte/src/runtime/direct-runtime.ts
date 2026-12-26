@@ -61,6 +61,7 @@ export interface DirectRuntimeOptions {
   readonly jsi: GlobalDirectEngineJsi;
   readonly engineModule?: DirectEngineModuleLike | null;
   readonly foreignAdapter?: ForeignSlotAdapter | null;
+  readonly platformStyle?: DirectHostHooks["platformStyle"];
   readonly readWindowConfig?: () => DirectSurfaceConfig;
   readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
   readonly subscribeColorScheme?: (onChange: (scheme: "light" | "dark") => void) => () => void;
@@ -368,6 +369,8 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         }
       }
     },
+
+    platformStyle: options.platformStyle,
 
     untrack,
   };

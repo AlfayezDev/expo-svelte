@@ -28,12 +28,12 @@ Import the library's functions and call them, as you would in any JavaScript pro
 A library like this brings native code with it, so adding it takes three steps:
 
 ```sh
-npx expo install expo-haptics
+pnpm exec expo install expo-haptics
 pnpm exec expo prebuild --platform android
 pnpm android
 ```
 
-1. `npx expo install` picks the version that matches Expo SDK 59.
+1. `pnpm exec expo install` picks the version that matches Expo SDK 59.
 2. If the library has a config plugin or needs permissions, add them to `app.json` as its documentation says.
 3. Prebuild and build again, because the app on your device doesn't contain the new native code yet. [Development builds](development-builds#when-to-run-expo-prebuild) says when a prebuild is needed.
 

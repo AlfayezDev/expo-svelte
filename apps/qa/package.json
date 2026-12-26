@@ -80,6 +80,7 @@
 		"mixpanel-react-native": "^3.0.9",
 		"react": "catalog:",
 		"react-native": "0.89.0",
+		"react-native-svg": "15.16.2",
 		"react-native-adjust": "^5.5.0",
 		"react-native-device-info": "^15.0.2",
 		"react-native-get-random-values": "~2.0.0",

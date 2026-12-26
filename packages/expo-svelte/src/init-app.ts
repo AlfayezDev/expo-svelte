@@ -32,6 +32,12 @@ export const expoNativePackages: Readonly<Record<string, string>> = {
   "expo-modules-jsi": "59.0.1",
 };
 
+/** Libraries of `@expo-svelte/foreign` whose newest version, which `expo install` takes, needs that newer `expo-modules-core` too: Android's release build fails and the iOS app stops at launch. */
+export const foreignNativePackages: Readonly<Record<string, string>> = {
+  "expo-image": "59.0.1",
+  "expo-video": "59.0.0",
+};
+
 // The package's own name: Expo finds the package's `app.plugin.js`, the same plugin as `expo-svelte/app.plugin` and `expo-svelte/app.plugin.js` (the file's name, which a hand-written entry may have: init keeps it and adds no second one).
 const plugin = "expo-svelte";
 const pluginNames: readonly string[] = [plugin, `${plugin}/app.plugin`, `${plugin}/app.plugin.js`];
@@ -509,7 +515,7 @@ export function planInit(root: string, options: InitOptions = {}): Plan {
   // pnpm-workspace.yaml: allowBuilds, overrides.
   const workspacePath = join(root, "pnpm-workspace.yaml");
   const workspaceText = read(workspacePath);
-  const overrides: Record<string, string> = { ...expoNativePackages };
+  const overrides: Record<string, string> = { ...expoNativePackages, ...foreignNativePackages };
   const reactNative = appDependencies["react-native"];
   if (reactNative !== undefined) overrides["@react-native/metro-config"] = reactNative;
   const workspaceBlocks: Record<string, Readonly<Record<string, string>>> = {

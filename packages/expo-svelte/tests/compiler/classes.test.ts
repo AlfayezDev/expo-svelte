@@ -230,8 +230,7 @@ test(`a font-relative value is made from the font size of the element's own styl
   expect(own("leading-own-over-class")).toEqual({ fontSize: 12, lineHeight: 30 });
   expect(styleOf("leading-class-size")).toEqual({ fontSize: 12, lineHeight: 12 });
   // A spread's style counts too.
-  // (On a lowered tag Svelte stringifies a spread's `style` and the host drops it, as before: the class still had its size.)
-  expect(styleOf("spread-font")).toEqual(lowered ? { lineHeight: 26 } : [{ lineHeight: 26 }, { fontSize: 26 }]);
+  expect(styleOf("spread-font")).toEqual([{ lineHeight: 26 }, { fontSize: 26 }]);
   // The same list and size is the same object, whoever asks (a component copies it into its own props: `createNativeProps` keeps that copy's identity).
   if (lowered) expect(own("leading-own")).toBe(own("leading-own-twin"));
   else expect(own("leading-own")).toEqual(own("leading-own-twin"));

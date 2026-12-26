@@ -1,14 +1,8 @@
 /**
  * `react-native-view-shot` 6 without React (`index.tsx`). The library has no native view: its TurboModule `RNViewShot` takes a React
- * tag and draws the view that tag names. Which view that is depends on the platform.
- *
- * - iOS: React Native's own mounting makes every view (the engine does not replace it there), and the module finds it by tag, so the
- *   host's handles work as they are. What the module answers is passed on as it is (see `result` and `width` below), and the files of a
- *   `tmpfile` result that a process left are deleted when the next one starts (`native/svelte-core/ios/capture`).
- * - Android: the module resolves the tag through `FabricUIManager.addUIBlock` and React Native's mounting manager, which never saw the
- *   engine's views (SPEC.md, "How it hooks in": the delegate returns no mutations for them). A foreign view and what is inside it
- *   is React Native's, so the module resolves those; for every other tag the engine draws the view itself (`SvelteEngine.captureView`,
- *   `Capture.kt`), with the same options and the same results for the formats and results listed there.
+ * tag and draws the view that tag names, which it finds only when React Native made the view: a foreign view and what is inside it.
+ * The engine draws its own views (`captureView`: `Capture.kt` on Android, `SvelteViewCapture.swift` on iOS), with the same options and
+ * the same results. On iOS the files of a `tmpfile` result that a process left are deleted when the next one starts (`SvelteCaptureFiles`).
  *
  * Nothing here imports the library.
  */
@@ -77,9 +71,12 @@ type ViewShotModule = {
   captureScreen(options: CaptureOptions): Promise<string>;
   releaseCapture(uri: string): void;
 };
-/** The engine's Android module, which draws the views React Native's mounting manager does not know; null as a promise answer for a tag that is not one of them. */
+/** The engine's module, which draws the views React Native does not know; null as a promise answer for a tag that is not one of them. */
 type CaptureEngine = { captureView?(tag: number, options: CaptureOptions): Promise<string | null> };
-const engine = (): CaptureEngine | null => (globalThis as { expo?: { modules?: { SvelteEngine?: CaptureEngine } } }).expo?.modules?.SvelteEngine ?? null;
+const engine = (): CaptureEngine | null | undefined => {
+  const modules = (globalThis as { expo?: { modules?: { SvelteEngine?: CaptureEngine; SvelteDirect?: CaptureEngine } } }).expo?.modules;
+  return platform() === "android" ? modules?.SvelteEngine : modules?.SvelteDirect;
+};
 const viewShot = (): ViewShotModule => turboModule<ViewShotModule>("RNViewShot");
 const platform = (): Platform =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -99,13 +96,10 @@ const report = (errors: string[]) => {
 export async function captureRef(target: CaptureTarget, options?: CaptureOptions): Promise<string> {
   const tag = typeof target === "number" ? target : target?.tag;
   if (typeof tag !== "number" || !tag) throw new Error(`react-native-view-shot: no view to capture (${String(target)}): pass the handle a view's ref gives`);
-  const system = platform();
-  const checked = validateCaptureOptions(options, system);
+  const checked = validateCaptureOptions(options, platform());
   report(checked.errors);
-  if (system === "android") {
-    const drawn = await engine()?.captureView?.(tag, checked.options);
-    if (typeof drawn === "string") return drawn;
-  }
+  const drawn = await engine()?.captureView?.(tag, checked.options);
+  if (typeof drawn === "string") return drawn;
   return viewShot().captureRef(tag, checked.options);
 }
 

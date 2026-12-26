@@ -7,7 +7,15 @@ Expo Svelte handles icons and vector drawing in three ways:
 
 - **Inline HTML `<svg>` and monochrome icon sets (`@lucide/svelte`):** compile directly to build-time tinted `<RasterIcon>` assets via `lowerPackages` + `rasterizeSvgPackages` in `vite.config.ts` — zero extra native dependencies and zero runtime SVG tree overhead.
 - **Interactive 2D charts and custom paths:** use `<native-canvas>` + `createCanvasCommands()` directly on the Direct Engine (`EngineCanvas` / `DirectCanvasView`), driven on the UI thread with `motionBind`.
-- **Full `react-native-svg` vector trees:** install `react-native-svg` and import Svelte SVG components from the optional companion package `@expo-svelte/foreign/svg`.
+- **Full `react-native-svg` vector trees:** import the library's elements as Svelte components from `@expo-svelte/foreign/svg`.
+
+The last one needs two packages and a new native build:
+
+```sh
+pnpm add @expo-svelte/foreign@next
+pnpm exec expo install react-native-svg
+pnpm android # or: pnpm ios
+```
 
 ```svelte
 <!--- file: src/routes/+mobile.svelte --->
