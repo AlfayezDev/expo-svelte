@@ -17,20 +17,21 @@ const engineModule = `export const state = { listener: null, current: null, remo
 
 type Props = Record<string, unknown>;
 type Loaded = Pick<typeof import("../../src/runtime/insets.ts"), "avoidingStyle" | "flattenStyle" | "keyboardOverlap" | "safeAreaStyle" | "subscribeInsets"> & {
-  engine: Engine; Fixture: unknown; renderer: unknown; NativeNode: typeof NativeNode; mergeHostProps: (props: unknown) => Props;
+  engine: Engine; Fixture: unknown; KeyboardAvoidingView: unknown; renderer: unknown; NativeNode: typeof NativeNode; mergeHostProps: (props: unknown) => Props;
   insets: { top: number; bottom: number; keyboardHeight: number; keyboardVisible: boolean; frame: { height: number } }; resetInsets(): void;
   mount: (component: unknown, options: object) => unknown; tick: () => Promise<void>; unmount: (app: unknown) => void;
 };
 
 const loadModule = () => load<Loaded>({
   entry: `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/insets-fixture.svelte"))};
+    import KeyboardAvoidingView from ${JSON.stringify(src("components/KeyboardAvoidingView.svelte"))};
     import renderer, { NativeNode } from ${JSON.stringify(src("renderer.ts"))};
     import { mergeHostProps } from ${JSON.stringify(src("native-props.ts"))};
     import { insets, resetInsets } from ${JSON.stringify(src("insets.svelte.ts"))};
     import { mount, tick, unmount } from 'svelte';
     export { state as engine } from 'expo-modules-core';
     export { avoidingStyle, flattenStyle, keyboardOverlap, safeAreaStyle, subscribeInsets } from ${JSON.stringify(src("runtime/insets.ts"))};
-    export { Fixture, renderer, NativeNode, mergeHostProps, insets, resetInsets, mount, tick, unmount };`,
+    export { Fixture, KeyboardAvoidingView, renderer, NativeNode, mergeHostProps, insets, resetInsets, mount, tick, unmount };`,
   stubs: { "expo-modules-core": engineModule },
   converters: false,
 });
@@ -254,7 +255,70 @@ test("padding math", async () => {
   expect(avoidingStyle("height", { flex: 1 }, 200, 700)).toEqual([{ flex: 1 }, { height: 500, flex: 0 }]);
   // An overlap larger than the view's height leaves it no height, never a negative one.
   expect(avoidingStyle("height", { flex: 1 }, 800, 700)).toEqual([{ flex: 1 }, { height: 0, flex: 0 }]);
-  expect(avoidingStyle(undefined, { flex: 1 }, 200, 700)).toEqual({ flex: 1 });
+  // Edge-to-edge Android 15/16 ignores adjustResize so `behavior === undefined` receives positive overlap -> fall back to bottom padding;
+  // legacy resized Android windows report 0 overlap -> style stays untouched (zero double-padding).
+  expect(avoidingStyle(undefined, { flex: 1 }, 320, 840)).toEqual([{ flex: 1 }, { paddingBottom: 320 }]);
+  expect(avoidingStyle(undefined, { flex: 1 }, 0, 840)).toEqual({ flex: 1 });
+  expect(avoidingStyle("position", { flex: 1 }, 320, 840)).toEqual({ flex: 1 });
+});
+
+test("KeyboardAvoidingView with behavior=undefined avoids positive IME overlap on Android 15/16 edge-to-edge without double-padding legacy resized windows (#183)", async () => {
+  const m = await loadModule();
+  const stub = m.engine;
+  const mountKav = async (props: Props) => {
+    const root = new m.NativeNode("fragment");
+    const app = m.mount(m.KeyboardAvoidingView, { target: root, renderer: m.renderer, props });
+    await m.tick();
+    const props_of = (name: string, index = 0): Props => m.mergeHostProps(nodes(root).filter((n) => n.name === name)[index].getSnapshot().props);
+    return { root, app, props_of };
+  };
+
+  stub.current = event({ frame: { x: 0, y: 0, width: 400, height: 840 } });
+  m.resetInsets();
+
+  const { props_of } = await mountKav({ behavior: undefined, enabled: true, style: { flex: 1 } });
+  const outer = () => props_of("native-view", 0);
+  let viewHeight = 840;
+  (outer().ref as (h: unknown) => void)({ measureInWindow: (callback: (...a: number[]) => void) => callback(0, 0, 400, viewHeight) });
+  (outer().onLayout as (e: unknown) => void)({ nativeEvent: {} });
+  await m.tick();
+  await m.tick();
+  expect(outer().style).toEqual({ flex: 1 });
+
+  // Android 15/16 edge-to-edge: adjustResize is ignored, viewHeight stays 840 when a 320 dp IME opens -> overlap = 320 -> paddingBottom = 320.
+  stub.listener?.(event({ frame: { x: 0, y: 0, width: 400, height: 840 }, keyboardHeight: 320, keyboardVisible: true }));
+  await m.tick();
+  await m.tick();
+  expect(outer().style).toEqual([{ flex: 1 }, { paddingBottom: 320 }]);
+
+  // Legacy resized Android window: OS shrinks the view to 520 dp above the 320 dp IME -> overlap = 0 -> untouched style (zero double-padding).
+  viewHeight = 520;
+  (outer().onLayout as (e: unknown) => void)({ nativeEvent: {} });
+  await m.tick();
+  await m.tick();
+  expect(outer().style).toEqual({ flex: 1 });
+
+  // Back to unresized edge-to-edge view with IME still open -> pads again; closing IME clears padding.
+  viewHeight = 840;
+  (outer().onLayout as (e: unknown) => void)({ nativeEvent: {} });
+  await m.tick();
+  await m.tick();
+  expect(outer().style).toEqual([{ flex: 1 }, { paddingBottom: 320 }]);
+
+  stub.listener?.(event({ frame: { x: 0, y: 0, width: 400, height: 840 }, keyboardHeight: 0, keyboardVisible: false }));
+  await m.tick();
+  await m.tick();
+  expect(outer().style).toEqual({ flex: 1 });
+
+  // enabled={false} keeps style untouched even when edge-to-edge overlap is 320 dp.
+  const disabled = await mountKav({ behavior: undefined, enabled: false, style: { flex: 1 } });
+  const disabledOuter = () => disabled.props_of("native-view", 0);
+  (disabledOuter().ref as (h: unknown) => void)({ measureInWindow: (callback: (...a: number[]) => void) => callback(0, 0, 400, 840) });
+  (disabledOuter().onLayout as (e: unknown) => void)({ nativeEvent: {} });
+  stub.listener?.(event({ frame: { x: 0, y: 0, width: 400, height: 840 }, keyboardHeight: 320, keyboardVisible: true }));
+  await m.tick();
+  await m.tick();
+  expect(disabledOuter().style).toEqual({ flex: 1 });
 });
 
 test("the insets come from the engine module on Android and from SvelteInsets on iOS; without either there are none", async () => {
