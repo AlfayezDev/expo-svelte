@@ -75,7 +75,7 @@ export type ExpoSvelteOptions = {
  * costs ~13 ms and the engine loads images itself), and the React host starts from `Application.onCreate` so the Hermes
  * instance initializes while the activity is created.
  */
-/** Autolinked packages the build leaves out, passed to both Expo and React Native autolinking in `settings.gradle`. */
+/** Autolinked packages the build leaves out, passed to both Expo and React Native autolinking in `settings.gradle` and `Podfile`. */
 export declare const headlessExcludedPackages: string[];
 /** TurboModules the headless `MainReactPackage` replacement does not offer. Fresco is `needsEagerInit`; ImageLoader and ImageStore need it. */
 export declare const headlessDroppedTurboModules: string[];
@@ -127,6 +127,11 @@ export declare function applyHeadlessSettings(contents: string, extra?: readonly
  * reads `react-native.config.js` instead. Idempotent; an empty list restores the template.
  */
 export declare function applyPodfileAutolinkingExclude(contents: string, names: readonly string[]): string;
+/**
+ * `Podfile`: mirrors Android's `headlessExcludedPackages` plus caller-specified `extra` packages into both Expo's
+ * `use_expo_modules!` and React Native's config command for Android/iOS autolinking parity. Idempotent.
+ */
+export declare function applyHeadlessPodfile(contents: string, extra?: readonly string[]): string;
 /**
  * `Podfile`: `ENV['SODIUM_ENABLED'] = '1'` before anything else, which the podspec of react-native-quick-crypto reads when CocoaPods evaluates it (what quick-crypto's own Expo plugin wrote
  * at the top of the Podfile when `sodiumEnabled` was its option). Stripped and written again on every prebuild, so a project prebuilt with the option and then without it loses the line.
@@ -180,8 +185,25 @@ declare const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined>;
  * so Node `exports` maps never reject the CLI path.
  */
 export declare function applyGradleViteBundler(contents: string, enableVite: boolean): string;
-/** Idempotently configures `ios/.xcode.env.local` for Xcode's `react-native-xcode.sh` to invoke `expo-svelte bundle` (Vite 8 / Rolldown). */
-export declare function applyXcodeViteEnv(contents: string, enableVite: boolean): string;
+export type XcodeNodeProbe = {
+    execPath?: string;
+    nodeVersion?: string;
+    pathEnv?: string;
+    exists?: (candidate: string) => boolean;
+    probeVersion?: (candidate: string) => number | null;
+    fallbackPaths?: readonly string[];
+};
+/**
+ * Resolves the active Node >= 22 binary to pin in `ios/.xcode.env.local` so Xcode script phases
+ * (`EXConstants`'s `bash -l`, `react-native-xcode.sh`) never pick an older `/usr/local/bin/node`
+ * ahead of Homebrew/NVM Node in login-shell `PATH`.
+ */
+export declare function resolveXcodeNodeBinary(probe?: XcodeNodeProbe): string;
+/**
+ * Idempotently configures `ios/.xcode.env.local` so Xcode's `EXConstants` and `react-native-xcode.sh` phases
+ * pin `NODE_BINARY` (and prepend its bin directory to `PATH`) and invoke `expo-svelte bundle` (Vite 8 / Rolldown).
+ */
+export declare function applyXcodeViteEnv(contents: string, enableVite: boolean, nodeBinary?: string): string;
 /**
  * Idempotently adds `-Wno-deprecated-declarations` to Android CMake `cppFlags` so pre-generated C++ TurboModule specs
  * (such as `react-native-quick-base64@3.0.3` calling deprecated `invokeJavaMethod` overloads) compile cleanly under

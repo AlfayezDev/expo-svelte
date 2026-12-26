@@ -48,5 +48,9 @@ export declare function keyboardOverlap(args: {
     behavior?: AvoidBehavior;
     previous?: number;
 }): number;
-/** The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding" and "height"; the inner container of "position" uses `{ bottom }`). */
+/**
+ * The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding", "height", and
+ * `undefined` when positive overlap remains — e.g. Android 15/16 edge-to-edge where `adjustResize` does not shrink the root window;
+ * legacy resized Android windows measure `bottom === 0`, so returning `style` avoids double-padding; the inner container of "position" uses `{ bottom }`).
+ */
 export declare function avoidingStyle(behavior: AvoidBehavior, style: StyleValue, bottom: number, initialHeight: number): StyleValue;

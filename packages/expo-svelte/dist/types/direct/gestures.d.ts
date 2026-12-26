@@ -4,6 +4,7 @@ export declare const GESTURE_PHASE_ACTIVE = 1;
 export declare const GESTURE_PHASE_UPDATE = 2;
 export declare const GESTURE_PHASE_END = 3;
 export declare const GESTURE_PHASE_CANCEL = 4;
+export declare const GESTURE_PHASE_BEGIN = 5;
 export type PanDriveMode = "absolute" | "addStart" | "rubber";
 export interface NativeGestureEvent {
     readonly target: number;
@@ -17,6 +18,8 @@ export interface NativeGestureEvent {
     readonly x: number;
     readonly y: number;
     readonly scale: number;
+    readonly rotation: number;
+    readonly rotationDeg: number;
     readonly absoluteY: number;
 }
 export interface PanDriveConfig {
@@ -42,6 +45,8 @@ export interface PanGestureConfig {
         readonly zoneDp: number;
     };
     readonly onlyWhenScrollTop?: boolean;
+    /** Allow this Pan to recognize concurrently with native scrollable children (e.g. ScrollView/List) without cancelling their touch stream. */
+    readonly simultaneousWithNative?: boolean;
     readonly emitUpdates?: boolean;
     readonly driveX?: PanDriveConfig;
     readonly driveY?: PanDriveConfig;
@@ -50,6 +55,7 @@ export interface PanGestureConfig {
         readonly threshold: number;
         readonly disarmThreshold?: number;
     };
+    readonly onBegin?: (ev: NativeGestureEvent) => void;
     readonly onActive?: (ev: NativeGestureEvent) => void;
     readonly onUpdate?: (ev: NativeGestureEvent) => void;
     readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -60,13 +66,16 @@ export interface TapGestureConfig {
     readonly numberOfTaps?: number;
     readonly maxDurationMs?: number;
     readonly maxDistanceDp?: number;
+    readonly onBegin?: (ev: NativeGestureEvent) => void;
     readonly onEnd?: (ev: NativeGestureEvent) => void;
+    readonly onCancel?: (ev: NativeGestureEvent) => void;
 }
 export interface LongPressGestureConfig {
     readonly enabled?: boolean;
     readonly minDurationMs?: number;
     readonly maxDistanceDp?: number;
     readonly emitUpdates?: boolean;
+    readonly onBegin?: (ev: NativeGestureEvent) => void;
     readonly onActive?: (ev: NativeGestureEvent) => void;
     readonly onUpdate?: (ev: NativeGestureEvent) => void;
     readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -80,6 +89,20 @@ export interface PinchGestureConfig {
     readonly minScale?: number;
     readonly maxScale?: number;
     readonly emitUpdates?: boolean;
+    readonly onBegin?: (ev: NativeGestureEvent) => void;
+    readonly onActive?: (ev: NativeGestureEvent) => void;
+    readonly onUpdate?: (ev: NativeGestureEvent) => void;
+    readonly onEnd?: (ev: NativeGestureEvent) => void;
+    readonly onCancel?: (ev: NativeGestureEvent) => void;
+}
+export interface RotationGestureConfig {
+    readonly enabled?: boolean;
+    /** MotionValue driven in degrees (matches `motionBind(target, { rotate })`). */
+    readonly rotationValue?: MotionValue;
+    readonly focalXValue?: MotionValue;
+    readonly focalYValue?: MotionValue;
+    readonly emitUpdates?: boolean;
+    readonly onBegin?: (ev: NativeGestureEvent) => void;
     readonly onActive?: (ev: NativeGestureEvent) => void;
     readonly onUpdate?: (ev: NativeGestureEvent) => void;
     readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -106,3 +129,5 @@ export declare function attachTapGesture(target: MotionTargetRef, config: TapGes
 /** Attaches a native UI-thread LongPress recognizer. */
 export declare function attachLongPressGesture(target: MotionTargetRef, config: LongPressGestureConfig): NativeGestureHandle;
 export declare function attachPinchGesture(target: MotionTargetRef, config: PinchGestureConfig): NativeGestureHandle;
+/** Attaches a native UI-thread two-finger Rotation recognizer (simultaneous-compatible with Pinch). */
+export declare function attachRotationGesture(target: MotionTargetRef, config: RotationGestureConfig): NativeGestureHandle;

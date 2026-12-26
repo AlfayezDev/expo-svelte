@@ -657,6 +657,7 @@ __export(expo_exports, {
   applyGradleSodium: () => applyGradleSodium,
   applyGradleViteBundler: () => applyGradleViteBundler,
   applyHeadlessApplication: () => applyHeadlessApplication,
+  applyHeadlessPodfile: () => applyHeadlessPodfile,
   applyHeadlessSettings: () => applyHeadlessSettings,
   applyIosDirectionConfig: () => applyIosDirectionConfig,
   applyMainActivity: () => applyMainActivity,
@@ -673,9 +674,12 @@ __export(expo_exports, {
   leaveOutOfAutoPlugins: () => leaveOutOfAutoPlugins,
   localesConfigXml: () => localesConfigXml,
   onDemandPackageSource: () => onDemandPackageSource,
+  resolveXcodeNodeBinary: () => resolveXcodeNodeBinary,
   validateLocales: () => validateLocales
 });
 module.exports = __toCommonJS(expo_exports);
+var import_node_child_process = require("node:child_process");
+var import_node_fs5 = require("node:fs");
 var import_promises2 = require("node:fs/promises");
 var import_node_path5 = require("node:path");
 var import_config_plugins3 = require("expo/config-plugins");
@@ -883,7 +887,8 @@ var escapeText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var holdBlock = new RegExp(`\\n${escapeText(holdBegin)}\\n[\\s\\S]*?${escapeText(holdEnd)}\\n(?=\\n)`);
 var oldHoldHead = new RegExp(`\\n${escapeText(oldHoldBegin)}\\n[\\s\\S]*?${escapeText(oldHoldOpen)}(?=\\n)`);
 var oldHoldTail = new RegExp(`\\n${escapeText(oldHoldClose)}\\n${escapeText(oldHoldEnd)}(?=\\n)`);
-var holdImportLine = new RegExp(`^internal import (?:SvelteCore|SveltePush) (?:${escapeText(holdImportComment)}|${escapeText(oldHoldImportComment)})\\n`, "m");
+var holdImportLine = new RegExp(`^internal import (?:SvelteCore|SveltePush) (?:${escapeText(holdImportComment)}|${escapeText(oldHoldImportComment)})\\n`, "gm");
+var anySvelteCoreImport = /^[ \t]*(?:(?:internal|public|package|private|fileprivate) |@_exported |@preconcurrency )*import SvelteCore\b/m;
 function removePushAppDelegate(contents) {
   return contents.replace(holdBlock, "").replace(oldHoldHead, "").replace(oldHoldTail, "").replace(holdImportLine, "");
 }
@@ -916,6 +921,9 @@ function applyPushAppDelegate(contents) {
     "",
     ""
   ].join("\n");
+  if (anySvelteCoreImport.test(stripped)) {
+    return `${stripped.slice(0, last.index)}${block}${stripped.slice(last.index)}`;
+  }
   const importEnd = lastImport.index + lastImport[0].length;
   return `${stripped.slice(0, importEnd)}
 ${holdImport}${stripped.slice(importEnd, last.index)}${block}${stripped.slice(last.index)}`;
@@ -1275,7 +1283,9 @@ var launchEnd = "            // Svelte native: end of launch options";
 var delegateBegin = "  // Svelte native: navigation state restoration (generated, do not edit)";
 var delegateEnd = "  // Svelte native: end of navigation state restoration";
 var delegateImport = "internal import SvelteCore // Svelte native: navigation state restoration (generated, do not edit)";
-var delegateImportLine = /^internal import \w+ \/\/ Svelte native: navigation state restoration \(generated, do not edit\)\n/m;
+var delegateImportLine = /^internal import \w+ \/\/ Svelte native: navigation state restoration \(generated, do not edit\)\n/gm;
+var pushSvelteCoreImportLine = /^internal import (?:SvelteCore|SveltePush) \/\/ Svelte native: push, (?:a launch in the background starts the React host and no screen|the first screen of a launch in the background) \(generated, do not edit\)\n/gm;
+var anySvelteCoreImport2 = /^[ \t]*(?:(?:internal|public|package|private|fileprivate) |@_exported |@preconcurrency )*import SvelteCore\b/m;
 var sceneUiKitImport = "import UIKit // Svelte native: navigation state restoration (generated, do not edit)";
 var sceneImportLines = /^(?:internal )?import \w+ \/\/ Svelte native: navigation state restoration \(generated, do not edit\)\n/gm;
 var gradleBegin = "// Svelte native: headless autolinking excludes (generated, do not edit)";
@@ -1413,7 +1423,7 @@ function applyMainActivity(contents) {
 ${members}${stripped.slice(classEnd, createAnchor.index)}${saved}${stripped.slice(createAnchor.index, createEnd)}${chromeAttach}${stripped.slice(createEnd, delegateAnchor.index)}${launch}${stripped.slice(delegateEnd2)}`;
 }
 function applyAppDelegate(contents) {
-  const stripped = contents.replace(blockPattern(delegateBegin, delegateEnd), "").replace(delegateImportLine, "");
+  const stripped = contents.replace(blockPattern(delegateBegin, delegateEnd), "").replace(delegateImportLine, "").replace(pushSvelteCoreImportLine, "");
   const imports = [...stripped.matchAll(/^(?:(?:internal|public|package|private|fileprivate) |@_exported |@preconcurrency )*import [\w.]+[ \t]*$/gm)];
   const lastImport = imports.at(-1);
   const property = /^[ \t]*var reactNativeFactory: RCTReactNativeFactory\?[ \t]*$/m.exec(stripped);
@@ -1442,6 +1452,10 @@ function applyAppDelegate(contents) {
     delegateEnd
   ].join("\n");
   const propertyEnd = property.index + property[0].length;
+  if (anySvelteCoreImport2.test(stripped)) {
+    return `${stripped.slice(0, propertyEnd)}
+${block}${stripped.slice(propertyEnd)}`;
+  }
   const importEnd = lastImport.index + lastImport[0].length;
   return `${stripped.slice(0, importEnd)}
 ${delegateImport}${stripped.slice(importEnd, propertyEnd)}
@@ -1519,6 +1533,9 @@ function applyPodfileAutolinkingExclude(contents, names) {
   return `${stripped.slice(0, useAnchor.index)}${list}
 ${stripped.slice(useAnchor.index, useEnd).replace("use_expo_modules!", useCall)}${stripped.slice(useEnd, commandAnchor.index)}${command}
 ${stripped.slice(commandAnchor.index)}`;
+}
+function applyHeadlessPodfile(contents, extra = []) {
+  return applyPodfileAutolinkingExclude(contents, [.../* @__PURE__ */ new Set([...headlessExcludedPackages, ...extra])]);
 }
 var podfileSodiumBegin = "# Svelte native: libsodium for react-native-quick-crypto (generated, do not edit)";
 var podfileSodiumEnd = "# Svelte native: end of libsodium";
@@ -1776,7 +1793,7 @@ var withExpoSvelte = (config, options) => {
     return config2;
   });
   config = (0, import_config_plugins3.withPodfile)(config, (config2) => {
-    config2.modResults.contents = applyPodfileSodium(applyPodfileAutolinkingExclude(config2.modResults.contents, options?.autolinkingExclude ?? []), sodium);
+    config2.modResults.contents = applyPodfileSodium(applyHeadlessPodfile(config2.modResults.contents, options?.autolinkingExclude), sodium);
     return config2;
   });
   config = (0, import_config_plugins3.withGradleProperties)(config, (config2) => {
@@ -1896,16 +1913,66 @@ ${block}${stripped.slice(at)}`;
   return `${beforeClose}${sep2}${block}
 ${stripped.slice(closeBrace)}`;
 }
-function applyXcodeViteEnv(contents, enableVite) {
+var minXcodeNodeMajor = 22;
+function parseNodeMajor(version) {
+  const match = /^v?(\d+)\./.exec((version ?? "").trim());
+  return match ? Number(match[1]) : null;
+}
+function isNodeExecutableName(filePath) {
+  const base = (0, import_node_path5.basename)(filePath).toLowerCase();
+  return base === "node" || base === "node.exe";
+}
+function escapeShellDoubleQuoted(value) {
+  return value.replace(/[\\"$`]/g, "\\$&");
+}
+function resolveXcodeNodeBinary(probe = {}) {
+  const execPath = probe.execPath ?? process.execPath;
+  const nodeVersion = probe.nodeVersion ?? process.versions.node;
+  const execMajor = parseNodeMajor(nodeVersion);
+  if (execPath && isNodeExecutableName(execPath) && execMajor !== null && execMajor >= minXcodeNodeMajor) {
+    return execPath;
+  }
+  const exists = probe.exists ?? import_node_fs5.existsSync;
+  const probeVersion = probe.probeVersion ?? ((candidate) => {
+    try {
+      const res = (0, import_node_child_process.spawnSync)(candidate, ["-v"], { encoding: "utf8", timeout: 3e3 });
+      return res.status === 0 ? parseNodeMajor(res.stdout) : null;
+    } catch {
+      return null;
+    }
+  });
+  const pathDirs = (probe.pathEnv ?? process.env.PATH ?? "").split(import_node_path5.delimiter).filter(Boolean);
+  const fallbacks = probe.fallbackPaths ?? ["/opt/homebrew/bin/node", "/usr/local/bin/node"];
+  const candidates = [.../* @__PURE__ */ new Set([...pathDirs.map((dir) => (0, import_node_path5.join)(dir, "node")), ...fallbacks])];
+  let firstExisting = null;
+  for (const candidate of candidates) {
+    if (!exists(candidate)) continue;
+    firstExisting ??= candidate;
+    const major = probeVersion(candidate);
+    if (major !== null && major >= minXcodeNodeMajor) return candidate;
+  }
+  return firstExisting ?? (execPath || "node");
+}
+function applyXcodeViteEnv(contents, enableVite, nodeBinary) {
   const stripped = contents.replace(new RegExp(`${escapeRegExp(xcodeViteBegin)}[\\s\\S]*?${escapeRegExp(xcodeViteEnd)}\\n?`), "");
   if (!enableVite) return stripped;
-  const block = [
+  const resolvedNode = nodeBinary?.trim() || resolveXcodeNodeBinary();
+  const quotedNode = escapeShellDoubleQuoted(resolvedNode);
+  const nodeBinDir = (0, import_node_path5.dirname)(resolvedNode);
+  const lines = [
     xcodeViteBegin,
+    `export NODE_BINARY="${quotedNode}"`
+  ];
+  if (nodeBinDir && nodeBinDir !== ".") {
+    lines.push(`export PATH="${escapeShellDoubleQuoted(nodeBinDir)}:$PATH"`);
+  }
+  lines.push(
     `export CLI_PATH="$("$NODE_BINARY" --print "require('path').join(require('path').dirname(require.resolve('${libraryPackage}/package.json')), 'dist/node/cli.js')")"`,
     `export BUNDLE_COMMAND="bundle"`,
     xcodeViteEnd,
     ""
-  ].join("\n");
+  );
+  const block = lines.join("\n");
   const prefix = stripped.length > 0 && !stripped.endsWith("\n") ? `${stripped}
 ` : stripped;
   return `${prefix}${block}`;
@@ -1955,6 +2022,7 @@ function baselineProfile() {
   applyGradleSodium,
   applyGradleViteBundler,
   applyHeadlessApplication,
+  applyHeadlessPodfile,
   applyHeadlessSettings,
   applyIosDirectionConfig,
   applyMainActivity,
@@ -1970,5 +2038,6 @@ function baselineProfile() {
   leaveOutOfAutoPlugins,
   localesConfigXml,
   onDemandPackageSource,
+  resolveXcodeNodeBinary,
   validateLocales
 });
