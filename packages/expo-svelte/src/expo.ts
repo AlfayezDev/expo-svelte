@@ -6,7 +6,7 @@ import { withAndroidManifest, withAppBuildGradle, withAppDelegate, withDangerous
 import { syncNative } from "./build.ts";
 import { withCapabilities, type Capabilities } from "./capabilities.ts";
 export type { Capabilities, LocationCapability, PushCapability } from "./capabilities.ts";
-import { type RemoteHostConfig } from "./remote/host.ts";
+import type { RemoteHostConfig } from "./remote/host.ts";
 import { withRemoteHost } from "./remote/plugin.ts";
 import { applyUserInterfaceStyle, hasSystemUi, userInterfaceStyleOf } from "./user-interface-style.ts";
 

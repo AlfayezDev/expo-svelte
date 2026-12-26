@@ -57,9 +57,10 @@ describe("Direct Engine gestures (#176 parity)", () => {
     });
     expect(flushGestures()).toBe(true);
     expect(gestureBatches.length).toBe(1);
-    const ints = gestureBatches[0]!.ints;
-    expect(ints[0]).toBe(1); // GCMD_UPSERT_PAN
-    expect((ints[3]! & (1 << 5)) !== 0).toBe(true); // FLAG_SIMULTANEOUS_WITH_NATIVE
+    const batch = gestureBatches[0];
+    if (!batch) throw new Error("expected gesture batch");
+    expect(batch.ints[0]).toBe(1); // GCMD_UPSERT_PAN
+    expect(((batch.ints[3] ?? 0) & (1 << 5)) !== 0).toBe(true); // FLAG_SIMULTANEOUS_WITH_NATIVE
 
     expect(dispatchNativeGestureEvent({ target: 0x40020100, gestureId: pan.gestureId, phase: GESTURE_PHASE_BEGIN })).toBe(true);
     expect(dispatchNativeGestureEvent({ target: 0x40020100, gestureId: pan.gestureId, phase: GESTURE_PHASE_CANCEL })).toBe(true);
@@ -118,14 +119,16 @@ describe("Direct Engine gestures (#176 parity)", () => {
     expect(flushMotion()).toBe(true);
     expect(flushGestures()).toBe(true);
     expect(gestureBatches.length).toBe(1);
-    const ints = gestureBatches[0]!.ints;
+    const batch = gestureBatches[0];
+    if (!batch) throw new Error("expected gesture batch");
+    const ints = batch.ints;
     // Pinch (7 ints) followed by Rotation (7 ints, opcode 7)
     expect(ints[0]).toBe(4); // GCMD_UPSERT_PINCH
     expect(ints[7]).toBe(7); // GCMD_UPSERT_ROTATION
     expect(ints[8]).toBe(rot.gestureId);
     expect(ints[9]).toBe(0x40020300);
     expect(ints[11]).toBe(rotVal.id);
-    expect(gestureBatches[0]!.floats.length).toBe(2); // 2 pinch floats + 0 rotation floats
+    expect(batch.floats.length).toBe(2); // 2 pinch floats + 0 rotation floats
 
     dispatchNativeGestureEvent({ target: 0x40020300, gestureId: pinch.gestureId, phase: GESTURE_PHASE_BEGIN, scale: 1 });
     dispatchNativeGestureEvent({ target: 0x40020300, gestureId: rot.gestureId, phase: GESTURE_PHASE_BEGIN, translationX: 0 });
