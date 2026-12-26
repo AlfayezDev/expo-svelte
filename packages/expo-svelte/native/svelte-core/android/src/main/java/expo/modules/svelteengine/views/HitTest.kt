@@ -14,10 +14,10 @@ import android.widget.ScrollView
  * descendants first, then the view. Main thread only (shared scratch state).
  */
 object HitTest {
-  private const val AUTO = 0
-  private const val NONE = 1
-  private const val BOX_NONE = 2
-  private const val BOX_ONLY = 3
+  internal const val AUTO = 0
+  internal const val NONE = 1
+  internal const val BOX_NONE = 2
+  internal const val BOX_ONLY = 3
 
   private val inverse = Matrix()
   private val pt = FloatArray(2)

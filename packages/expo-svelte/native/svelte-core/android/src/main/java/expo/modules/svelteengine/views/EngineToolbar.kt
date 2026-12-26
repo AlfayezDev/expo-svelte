@@ -506,6 +506,7 @@ class EngineToolbar(context: Context) : EngineView(context) {
    * Resolves a touch at ([x], [y]) in toolbar coordinates against interactive controls inside the center slot
    * expanded to Android's 48x48 dp minimum touch target (clamped to the 56 dp bar row) so compact controls
    * such as 36 dp segmented pills remain reliably tappable without changing their visual layout.
+   * `pointerEvents` excludes a control, or what is in it, as it does in [HitTest].
    */
   internal fun findExpandedCenterTarget(x: Float, y: Float): View? {
     if (y < lastRowTop || y >= lastRowTop + barPx) return null
@@ -516,7 +517,9 @@ class EngineToolbar(context: Context) : EngineView(context) {
 
   private fun findExpandedInSubtree(view: View, ox: Int, oy: Int, x: Float, y: Float, minPx: Int): View? {
     if (view.visibility != VISIBLE) return null
-    if (view is EngineView && view !is EngineHeaderSlot && isInteractiveControl(view)) {
+    val pointer = (view as? EngineNode)?.node?.pointer ?: HitTest.AUTO
+    if (pointer == HitTest.NONE) return null
+    if (pointer != HitTest.BOX_NONE && view is EngineView && view !is EngineHeaderSlot && isInteractiveControl(view)) {
       val l = ox
       val t = oy
       val r = l + view.width
@@ -537,7 +540,7 @@ class EngineToolbar(context: Context) : EngineView(context) {
       }
       return null
     }
-    if (view is ViewGroup) {
+    if (pointer != HitTest.BOX_ONLY && view is ViewGroup) {
       for (i in view.childCount - 1 downTo 0) {
         val child = view.getChildAt(i)
         val hit = findExpandedInSubtree(child, ox + child.left, oy + child.top, x, y, minPx)
