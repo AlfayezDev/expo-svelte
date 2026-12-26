@@ -78,6 +78,9 @@ object HitTest {
       val hit = hitView(c, cx, cy)
       if (hit != null) return hit
     }
+    if (parent is EngineToolbar) {
+      parent.findExpandedCenterTarget(px, py)?.let { return it }
+    }
     return null
   }
 

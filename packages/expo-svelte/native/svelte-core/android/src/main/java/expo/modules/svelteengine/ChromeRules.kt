@@ -33,4 +33,88 @@ object ChromeRules {
    * the sheet there, short of or past the detent it reported, until a later layout moved it (#118).
    */
   fun settleAt(from: Float, to: Float, fraction: Float): Float = from + (to - from) * fraction
+
+  /**
+   * Expands an interactive control's rect `[l, t, r, b]` inside a toolbar center slot to at least `minPx x minPx`
+   * (48x48 dp on Android), clamped strictly inside the toolbar row `[barL, barT, barR, barB]` so visual geometry is
+   * untouched and the target never leaks into content above the toolbar. When horizontally short (`r - l < minPx`),
+   * expands away from adjacent interactive siblings first so side-by-side segmented buttons do not overlap.
+   */
+  fun expandToolbarTarget(
+    l: Int,
+    t: Int,
+    r: Int,
+    b: Int,
+    barL: Int,
+    barT: Int,
+    barR: Int,
+    barB: Int,
+    minPx: Int,
+    hasLeftSibling: Boolean,
+    hasRightSibling: Boolean,
+    out: IntArray,
+  ) {
+    require(out.size >= 4) { "out must have length >= 4" }
+    var nl = l
+    var nt = t
+    var nr = r
+    var nb = b
+
+    val h = nb - nt
+    if (minPx > 0 && h in 1 until minPx) {
+      val deficit = minPx - h
+      val topAdd = deficit / 2
+      val botAdd = deficit - topAdd
+      nt -= topAdd
+      nb += botAdd
+      if (nt < barT) {
+        val shift = barT - nt
+        nt = barT
+        nb = kotlin.math.min(barB, nb + shift)
+      }
+      if (nb > barB) {
+        val shift = nb - barB
+        nb = barB
+        nt = kotlin.math.max(barT, nt - shift)
+      }
+    }
+
+    val w = nr - nl
+    if (minPx > 0 && w in 1 until minPx) {
+      val deficit = minPx - w
+      if (!hasLeftSibling && hasRightSibling) {
+        // Leftmost segment: grow outward to the left first so it does not overlap its right neighbor.
+        val leftGrow = kotlin.math.min(deficit, kotlin.math.max(0, nl - barL))
+        nl -= leftGrow
+        val rem = deficit - leftGrow
+        if (rem > 0) nr = kotlin.math.min(barR, nr + rem)
+      } else if (hasLeftSibling && !hasRightSibling) {
+        // Rightmost segment: grow outward to the right first so it does not overlap its left neighbor.
+        val rightGrow = kotlin.math.min(deficit, kotlin.math.max(0, barR - nr))
+        nr += rightGrow
+        val rem = deficit - rightGrow
+        if (rem > 0) nl = kotlin.math.max(barL, nl - rem)
+      } else {
+        val leftAdd = deficit / 2
+        val rightAdd = deficit - leftAdd
+        nl -= leftAdd
+        nr += rightAdd
+        if (nl < barL) {
+          val shift = barL - nl
+          nl = barL
+          nr = kotlin.math.min(barR, nr + shift)
+        }
+        if (nr > barR) {
+          val shift = nr - barR
+          nr = barR
+          nl = kotlin.math.max(barL, nl - shift)
+        }
+      }
+    }
+
+    out[0] = nl
+    out[1] = nt
+    out[2] = nr
+    out[3] = nb
+  }
 }
