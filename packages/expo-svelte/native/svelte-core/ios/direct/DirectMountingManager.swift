@@ -326,7 +326,8 @@ public final class DirectMountingManager {
         let tag = ops[i]
         let x = f(i + 1), y = f(i + 2), w = f(i + 3), h = f(i + 4)
         let pL = f(i + 5), pT = f(i + 6), pR = f(i + 7), pB = f(i + 8)
-        let displayNone = ops[i + 9] != 0
+        let wireFlags = ops[i + 9]
+        let displayNone = (wireFlags & 1) != 0
         i += 10
         if let v = view(forTag: tag) {
           let st = v.directState
@@ -349,6 +350,9 @@ public final class DirectMountingManager {
             markDirtyList(list)
           }
           markEnclosingTabIconDirtyIfNeeded(v)
+          if let host = v.superview, let barContainer = host.superview as? DirectBarContainerView {
+            barContainer.notifyDescendantLayoutUpdated()
+          }
         }
 
       case .setVisibility:
@@ -624,7 +628,7 @@ public final class DirectMountingManager {
         tb.applyToolbarProps(from: props)
       }
     case .toolbarItem:
-      if props.nav.touched, let ti = view as? SvelteToolbarDirectItemView {
+      if let ti = view as? SvelteToolbarDirectItemView {
         ti.applyToolbarItemProps(from: props)
       }
     default:
@@ -713,6 +717,9 @@ public final class DirectMountingManager {
     if let list = parent as? DirectListView { markDirtyList(list) }
     else if let sv = parent as? DirectScrollView { markDirtyScroll(sv) }
     markEnclosingTabIconDirtyIfNeeded(parent)
+    if let barContainer = container.superview as? DirectBarContainerView {
+      barContainer.notifyDescendantLayoutUpdated()
+    }
   }
 
   private func removeChild(parentTag: Int32, childTag: Int32) {
@@ -759,7 +766,9 @@ public final class DirectMountingManager {
       markEnclosingTabIconDirtyIfNeeded(parent)
     }
 
+    let prevBarContainer = child.superview?.superview as? DirectBarContainerView
     child.removeFromSuperview()
+    prevBarContainer?.notifyDescendantLayoutUpdated()
   }
 
   private func deleteView(tag: Int32) {
