@@ -32,7 +32,7 @@ Add `@expo-svelte/foreign` once, at the version of `expo-svelte` that the app ha
 
 ```sh
 pnpm add @expo-svelte/foreign@next
-npx expo install expo-linear-gradient
+pnpm exec expo install expo-linear-gradient
 pnpm android # or: pnpm ios
 ```
 

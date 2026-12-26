@@ -40,7 +40,7 @@ Two exports cover every case:
 Install Skia and rebuild your native app:
 
 ```sh
-npx expo install @shopify/react-native-skia
+pnpm exec expo install @shopify/react-native-skia
 pnpm exec expo prebuild --platform android
 pnpm android
 ```
@@ -153,7 +153,7 @@ For a library built around React hooks and context, such as `react-native-webgpu
 Install `react-native-webgpu` and rebuild your native app:
 
 ```sh
-npx expo install react-native-webgpu
+pnpm exec expo install react-native-webgpu
 pnpm exec expo prebuild --platform android
 pnpm android
 ```

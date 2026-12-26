@@ -13,7 +13,7 @@ The last one needs two packages and a new native build:
 
 ```sh
 pnpm add @expo-svelte/foreign@next
-npx expo install react-native-svg
+pnpm exec expo install react-native-svg
 pnpm android # or: pnpm ios
 ```
 

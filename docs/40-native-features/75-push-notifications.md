@@ -442,7 +442,7 @@ A silent push can start the app in the background. The plugin makes that launch 
 Create a Firebase project and add both apps to it: download `google-services.json` (Android) and `GoogleService-Info.plist` (iOS). In the project's settings, under Cloud Messaging, upload your APNs key (the `.p8`, its key id and your team id). For the server, create a service account key, as for the standalone package.
 
 ```sh
-npx expo install @react-native-firebase/app @react-native-firebase/messaging expo-build-properties
+pnpm exec expo install @react-native-firebase/app @react-native-firebase/messaging expo-build-properties
 ```
 
 ```ts
@@ -595,7 +595,7 @@ A data-only message (no `notification`) reaches `setBackgroundMessageHandler`; o
 You need an EAS project (`eas init` writes its id into the config as `extra.eas.projectId`). Upload the credentials there with `eas credentials`: a Firebase service account key for Android (FCM V1), and an APNs key for iOS, which EAS can create for you. Android also needs a Firebase project's `google-services.json` in the app, because Expo delivers to Android through FCM.
 
 ```sh
-npx expo install expo-notifications expo-constants expo-task-manager
+pnpm exec expo install expo-notifications expo-constants expo-task-manager
 ```
 
 ```ts

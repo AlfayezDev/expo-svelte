@@ -14,7 +14,7 @@ Add this package next to `expo-svelte`, at the same version, and then the librar
 
 ```sh
 pnpm add @expo-svelte/foreign@next
-npx expo install expo-linear-gradient
+pnpm exec expo install expo-linear-gradient
 ```
 
 Both add native code, so build the app again (`pnpm android` or `pnpm ios`).
