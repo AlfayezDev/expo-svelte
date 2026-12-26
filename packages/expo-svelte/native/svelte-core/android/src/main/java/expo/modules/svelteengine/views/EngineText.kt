@@ -12,6 +12,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import expo.modules.svelteengine.A11y
 import expo.modules.svelteengine.BoxStyle
+import expo.modules.svelteengine.BuiltText
 import expo.modules.svelteengine.Fragment
 import expo.modules.svelteengine.TextHitRules
 import expo.modules.svelteengine.TextLayouts

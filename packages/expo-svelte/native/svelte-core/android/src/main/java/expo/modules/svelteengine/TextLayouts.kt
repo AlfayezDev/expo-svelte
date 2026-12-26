@@ -29,12 +29,14 @@ import kotlin.math.roundToInt
  * A layout ready to draw, with vertical (`textAlignVertical`) and horizontal (width-reused RTL/centered)
  * offsets in px plus optional spanned fragment hooks for zero-rebuild color-agnostic Dark/Light drawing.
  */
-class BuiltText(
+class BuiltText internal constructor(
   val layout: Layout,
   val verticalOffset: Float,
   val horizontalOffset: Float = 0f,
   internal val spans: Array<TextLayouts.FragmentSpan>? = null,
-)
+) {
+  constructor(layout: Layout, verticalOffset: Float) : this(layout, verticalOffset, 0f, null)
+}
 
 /**
  * Builds `android.text.Layout` objects the way React Native's `TextLayoutManager` does (SPEC.md, "Text parity"): the same
