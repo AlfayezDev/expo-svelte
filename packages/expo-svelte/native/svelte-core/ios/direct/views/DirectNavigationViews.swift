@@ -16,14 +16,28 @@ private func nearestViewController(from view: UIView) -> UIViewController? {
   return view.window?.rootViewController
 }
 
-private final class DirectBarContainerView: UIView {
+internal final class DirectBarContainerView: UIView {
   let contentHost = UIView()
+  /// Enables accessibility-frame clamping to `bounds` when a single accessible child (e.g. a
+  /// 48x48 header button) overflows UIKit's 36pt navigation bar slot vertically (#185).
+  var clampOverflowingLeafAccessibility = false
+  /// Optional horizontal anchor inside `contentHost` (in `contentHost` coordinates) to center
+  /// inside `bounds.midX`, used by `SvelteToolbarCenterView` so tight center controls align cleanly
+  /// inside a `flex: 1` Yoga slot (#179).
+  var alignContentMidX: CGFloat? = nil {
+    didSet {
+      if oldValue != alignContentMidX {
+        setNeedsLayout()
+      }
+    }
+  }
+  var onContentLayoutChanged: (() -> Void)?
 
   var contentSize: CGSize = .zero {
     didSet {
       if oldValue != contentSize {
         invalidateIntrinsicContentSize()
-        if bounds.size == .zero {
+        if translatesAutoresizingMaskIntoConstraints && bounds.size == .zero {
           bounds = CGRect(origin: .zero, size: contentSize)
         }
         setNeedsLayout()
@@ -48,16 +62,119 @@ private final class DirectBarContainerView: UIView {
 
   override func sizeThatFits(_ size: CGSize) -> CGSize { contentSize }
 
+  func notifyDescendantLayoutUpdated() {
+    setNeedsLayout()
+    onContentLayoutChanged?()
+  }
+
+  /// Union bounding box of visible, non-zero direct children inside `contentHost`.
+  func occupiedContentRect() -> CGRect? {
+    var unionRect = CGRect.null
+    let limit = min(contentHost.subviews.count, 64)
+    for i in 0..<limit {
+      let sub = contentHost.subviews[i]
+      if sub.isHidden || sub.alpha <= 0.01 { continue }
+      let f = sub.frame
+      if f.width <= 0.5 || f.height <= 0.5 { continue }
+      unionRect = unionRect.isNull ? f : unionRect.union(f)
+    }
+    return unionRect.isNull ? nil : unionRect
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     let sz = (contentSize.width > 0 && contentSize.height > 0) ? contentSize : bounds.size
     contentHost.bounds = CGRect(origin: .zero, size: sz)
-    contentHost.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    let centerX: CGFloat
+    if let anchorX = alignContentMidX {
+      centerX = bounds.midX + (sz.width * 0.5 - anchorX)
+    } else {
+      centerX = bounds.midX
+    }
+    contentHost.center = CGPoint(x: centerX, y: bounds.midY)
   }
 
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     if super.point(inside: point, with: event) { return true }
     return contentHost.frame.contains(point)
+  }
+
+  // When a single accessible leaf (e.g. 48x48 `Notifications` / `Close` button) is centered inside
+  // UIKit's 36pt Liquid Glass navigation bar slot, keep `contentHost` visually centered and keep
+  // the full 48x48 touch target via `point(inside:)`, while proxying accessibility at `self.bounds`
+  // so its VoiceOver frame stays strictly inside the navigation bar row (`y >= barSlot.minY`) (#185).
+  private var singleOverflowingAccessibleLeaf: UIView? {
+    guard clampOverflowingLeafAccessibility, bounds.height > 0 else { return nil }
+    var stack: [UIView] = []
+    stack.reserveCapacity(16)
+    for sub in contentHost.subviews.reversed() {
+      stack.append(sub)
+    }
+    var found: UIView?
+    var leafCount = 0
+    var visited = 0
+    let maxScanNodes = 64
+    while let cur = stack.popLast(), visited < maxScanNodes {
+      visited += 1
+      if cur.isHidden || cur.alpha <= 0.01 || cur.accessibilityElementsHidden { continue }
+      if cur.isAccessibilityElement {
+        leafCount += 1
+        if leafCount == 1 {
+          found = cur
+        } else {
+          return nil
+        }
+        continue
+      }
+      for sub in cur.subviews.reversed() {
+        stack.append(sub)
+      }
+    }
+    guard leafCount == 1, let leaf = found else { return nil }
+    let leafFrame = leaf.convert(leaf.bounds, to: self)
+    return (leafFrame.minY < bounds.minY - 0.5 || leafFrame.maxY > bounds.maxY + 0.5) ? leaf : nil
+  }
+
+  override var isAccessibilityElement: Bool {
+    get { singleOverflowingAccessibleLeaf != nil || super.isAccessibilityElement }
+    set { super.isAccessibilityElement = newValue }
+  }
+
+  override var accessibilityLabel: String? {
+    get { singleOverflowingAccessibleLeaf?.accessibilityLabel ?? super.accessibilityLabel }
+    set { super.accessibilityLabel = newValue }
+  }
+
+  override var accessibilityValue: String? {
+    get { singleOverflowingAccessibleLeaf?.accessibilityValue ?? super.accessibilityValue }
+    set { super.accessibilityValue = newValue }
+  }
+
+  override var accessibilityHint: String? {
+    get { singleOverflowingAccessibleLeaf?.accessibilityHint ?? super.accessibilityHint }
+    set { super.accessibilityHint = newValue }
+  }
+
+  override var accessibilityTraits: UIAccessibilityTraits {
+    get { singleOverflowingAccessibleLeaf?.accessibilityTraits ?? super.accessibilityTraits }
+    set { super.accessibilityTraits = newValue }
+  }
+
+  override var accessibilityIdentifier: String? {
+    get { singleOverflowingAccessibleLeaf?.accessibilityIdentifier ?? super.accessibilityIdentifier }
+    set { super.accessibilityIdentifier = newValue }
+  }
+
+  override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+    get { singleOverflowingAccessibleLeaf?.accessibilityCustomActions ?? super.accessibilityCustomActions }
+    set { super.accessibilityCustomActions = newValue }
+  }
+
+  override func accessibilityActivate() -> Bool {
+    if let leaf = singleOverflowingAccessibleLeaf {
+      return leaf.accessibilityActivate()
+    }
+    return super.accessibilityActivate()
   }
 }
 
@@ -254,6 +371,8 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
   }
 
   public func modalWasDismissedByUser(_ screen: DirectScreenView) {
+    guard !screen.userDismissEmitted else { return }
+    screen.userDismissEmitted = true
     screen.dismissedByNative = true
     if presentedModal === screen {
       presentedModal = nil
@@ -348,6 +467,25 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
   }
 
   public func popByEscape(_ screen: DirectScreenView) -> Bool {
+    guard !screen.directState.exiting, !screen.dismissedByNative else { return false }
+    if screen.presentation != 0 {
+      // Modally presented screens (`modal`, `transparentModal`, `sheet`, `formSheet`) live on
+      // `presentingViewController.presentedViewController`, not inside `navController.viewControllers` (#180).
+      guard screen.backDismissal && screen.dismissible else { return false }
+      let target = screen.presentedController ?? screen.controller
+      guard target.presentingViewController != nil,
+            !target.isBeingDismissed,
+            target.presentedViewController == nil else { return false }
+      screen.dismissedByNative = true
+      if presentedModal === screen {
+        presentedModal = nil
+      }
+      target.dismiss(animated: screen.animation != 1) { [weak self, weak screen] in
+        guard let self, let screen, !screen.directState.exiting else { return }
+        self.modalWasDismissedByUser(screen)
+      }
+      return true
+    }
     guard navController.viewControllers.count > 1,
           navController.topViewController === screen.controller,
           screen.backDismissal else { return false }
@@ -359,6 +497,13 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
 public final class DirectNavController: UINavigationController {
   public override var childForStatusBarStyle: UIViewController? { topViewController }
   public override var childForStatusBarHidden: UIViewController? { topViewController }
+
+  public override func accessibilityPerformEscape() -> Bool {
+    if let top = topViewController as? DirectScreenController {
+      return top.accessibilityPerformEscape()
+    }
+    return super.accessibilityPerformEscape()
+  }
 }
 
 // MARK: - Kind 11: DirectScreenView (`UIViewController` + `UISheetPresentationController`)
@@ -385,8 +530,8 @@ public final class DirectScreenController: UIViewController {
   public override var prefersStatusBarHidden: Bool { prefersHidden }
 
   public override func accessibilityPerformEscape() -> Bool {
-    if let sv = screenView, let stack = sv.stack {
-      return stack.popByEscape(sv)
+    if let sv = screenView {
+      return sv.accessibilityPerformEscape()
     }
     return false
   }
@@ -406,6 +551,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
 
   public var activityState: Int32 = 2
   public var dismissedByNative = false
+  fileprivate var userDismissEmitted = false
   public var presentation: Int32 = 0 // 0 push, 1 modal, 2 transparentModal, 3 sheet, 4 formSheet
   public var gestureEnabled = true
   public var animation: Int32 = 0
@@ -415,13 +561,14 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   private var detents: [Float] = []
   private var initialDetent: Int32 = 0
   private var grabber = true
-  private var dismissible = true
+  public private(set) var dismissible = true
   private var backdropNone = false
 
   private var exitReported = false
   private var headerView: DirectHeaderView?
   private var toolbarView: SvelteToolbarDirectView?
   private var modalNavWrapper: DirectNavController?
+  private weak var adjustedScrollView: DirectScrollView?
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .screen)
@@ -430,6 +577,16 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
 
   required init?(coder: NSCoder) {
     fatalError("DirectScreenView does not support NSCoder")
+  }
+
+  public override func layoutSubviews() {
+    super.layoutSubviews()
+    configureScrollView()
+  }
+
+  public override func accessibilityPerformEscape() -> Bool {
+    guard let stack else { return false }
+    return stack.popByEscape(self)
   }
 
   public override func didMoveToSuperview() {
@@ -442,6 +599,10 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   }
 
   public func directWillUnmount() {
+    if let prev = adjustedScrollView {
+      prev.contentInsetAdjustmentBehavior = .never
+      adjustedScrollView = nil
+    }
     if let pc = presentedController, pc.presentingViewController != nil {
       pc.dismiss(animated: false, completion: nil)
     }
@@ -475,6 +636,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     if n.seen {
       if activityState == 0 && n.activityState != 0 {
         dismissedByNative = false
+        userDismissEmitted = false
       }
       activityState = n.activityState
       presentation = n.presentation
@@ -517,9 +679,48 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     if let toolbar = toolbarView {
       toolbar.apply(to: controller)
     }
+    configureScrollView()
     if let nav = controller.navigationController, nav.topViewController === controller {
       applyBarConfiguration(to: nav, animated: false)
     }
+  }
+
+  private static func firstScrollView(in root: UIView) -> DirectScrollView? {
+    var queue: [UIView] = []
+    queue.reserveCapacity(16)
+    for sub in root.subviews { queue.append(sub) }
+    var head = 0
+    let maxNodes = 128
+    while head < queue.count && head < maxNodes {
+      let cur = queue[head]
+      head += 1
+      if let sv = cur as? DirectScrollView, sv.directState.kind == .scroll {
+        return sv
+      }
+      for sub in cur.subviews where queue.count < maxNodes {
+        queue.append(sub)
+      }
+    }
+    return nil
+  }
+
+  // Under a large or translucent header (`nav-spec.ts` overlay mode), the first `DirectScrollView`
+  // runs under the navigation bar; let UIKit inset it by the bar height and drive large-title
+  // collapse so body copy never starts at `y=16` behind the header (#185).
+  private func configureScrollView() {
+    let underBar = (headerView?.prefersLargeTitle == true) || (headerView?.isTranslucent == true)
+    let nextScroll = underBar ? Self.firstScrollView(in: self) : nil
+    if nextScroll === adjustedScrollView { return }
+    if let prev = adjustedScrollView {
+      prev.contentInsetAdjustmentBehavior = .never
+    }
+    if #available(iOS 15.0, *) {
+      controller.setContentScrollView(nextScroll, for: .top)
+    }
+    if let nextScroll {
+      nextScroll.contentInsetAdjustmentBehavior = .automatic
+    }
+    adjustedScrollView = nextScroll
   }
 
   public func applyBarConfiguration(to nav: UINavigationController, animated: Bool) {
@@ -537,6 +738,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
       if !anyLarge { nav.navigationBar.prefersLargeTitles = false }
     }
     headerView?.applyBarTint(to: nav.navigationBar)
+    configureScrollView()
     if let toolbar = toolbarView {
       let hideToolbar = toolbar.isToolbarHidden
       if nav.isToolbarHidden != hideToolbar {
@@ -660,6 +862,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   private weak var lastAppliedVC: UIViewController?
 
   public var prefersLargeTitle: Bool { (headerFlags & 1) != 0 }
+  public var isTranslucent: Bool { (headerFlags & 2) != 0 }
 
   public func applyBarTint(to bar: UINavigationBar) {
     if let tint = tintColorValue, bar.tintColor != tint {
@@ -796,11 +999,17 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
   private let barContainer = DirectBarContainerView()
   public lazy var barItem: UIBarButtonItem = UIBarButtonItem(customView: barContainer)
   public var barView: UIView { barContainer }
+  internal var barContainerView: DirectBarContainerView { barContainer }
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .headerSlot)
     super.init(frame: .zero)
     isHidden = true
+    barContainer.translatesAutoresizingMaskIntoConstraints = false
+    barContainer.clampOverflowingLeafAccessibility = true
+    barContainer.onContentLayoutChanged = { [weak self] in
+      self?.toolbar?.syncCenterSlotLayout()
+    }
   }
 
   required init?(coder: NSCoder) {
@@ -813,6 +1022,7 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     let n = props.nav
     if n.slotSeen { slotKind = n.slot }
     if n.searchSeen { searchPlaceholder = n.placeholder }
+    barContainer.clampOverflowingLeafAccessibility = (slotKind == 0 || slotKind == 1 || slotKind == 2)
     header?.markChromeDirty()
     header?.screen?.applyChromeToController()
   }
@@ -1049,14 +1259,14 @@ public final class DirectTabView: UIView, DirectNodeView {
 
   private static let iconPointSize: CGFloat = 24
 
-  private static func renderTemplate(size: CGSize, _ draw: (UIGraphicsImageRendererContext) -> Void) -> UIImage {
+  fileprivate static func renderTemplate(size: CGSize, _ draw: (UIGraphicsImageRendererContext) -> Void) -> UIImage {
     let fmt = UIGraphicsImageRendererFormat()
     fmt.opaque = false
     fmt.scale = UIScreen.main.scale
     return UIGraphicsImageRenderer(size: size, format: fmt).image(actions: draw).withRenderingMode(.alwaysTemplate)
   }
 
-  private static func renderTemplateImage(from source: UIImage) -> UIImage {
+  fileprivate static func renderTemplateImage(from source: UIImage) -> UIImage {
     let pt = iconPointSize
     return renderTemplate(size: CGSize(width: pt, height: pt)) { _ in
       let sw = max(1, source.size.width)
@@ -1192,27 +1402,139 @@ public final class DirectTabIconView: UIView, DirectNodeView {
 
 @objc(SvelteToolbarCenterView)
 private final class SvelteToolbarCenterView: UIView {
-  private let inner: UIView
+  private struct CenterMetrics: Equatable {
+    var width: CGFloat
+    var minWidth: CGFloat
+    var height: CGFloat
+    var widthPriority: Float
+    var minWidthPriority: Float
+    var alignContentMidX: CGFloat?
 
-  init(inner: UIView) {
+    static let zero = CenterMetrics(
+      width: 0, minWidth: 0, height: 0,
+      widthPriority: UILayoutPriority.defaultLow.rawValue,
+      minWidthPriority: UILayoutPriority.defaultHigh.rawValue,
+      alignContentMidX: nil
+    )
+  }
+
+  private let inner: DirectBarContainerView
+  private var preferredWidthConstraint: NSLayoutConstraint!
+  private var minWidthConstraint: NSLayoutConstraint!
+  private var heightConstraint: NSLayoutConstraint!
+  private var lastMetrics: CenterMetrics = .zero
+
+  init(inner: DirectBarContainerView) {
     self.inner = inner
-    super.init(frame: inner.bounds)
-    inner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    super.init(frame: .zero)
+    // iOS 26/27 Liquid Glass `UIToolbar` sizes custom `UIBarButtonItem` views with Auto Layout:
+    // keep `translatesAutoresizingMaskIntoConstraints = false` and drive explicit width/height
+    // constraints from `syncSize()` so the center control never collapses or pushes trailing items
+    // into `"•••"` overflow (#179).
+    translatesAutoresizingMaskIntoConstraints = false
+    clipsToBounds = true
+    inner.translatesAutoresizingMaskIntoConstraints = false
     addSubview(inner)
+    NSLayoutConstraint.activate([
+      inner.leadingAnchor.constraint(equalTo: leadingAnchor),
+      inner.trailingAnchor.constraint(equalTo: trailingAnchor),
+      inner.topAnchor.constraint(equalTo: topAnchor),
+      inner.bottomAnchor.constraint(equalTo: bottomAnchor),
+    ])
+    preferredWidthConstraint = widthAnchor.constraint(equalToConstant: 0)
+    preferredWidthConstraint.priority = .defaultLow
+    minWidthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    minWidthConstraint.priority = UILayoutPriority(999)
+    heightConstraint = heightAnchor.constraint(equalToConstant: 36)
+    heightConstraint.priority = .defaultHigh
+    setContentHuggingPriority(.defaultLow, for: .horizontal)
+    setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    setContentHuggingPriority(.defaultHigh, for: .vertical)
+    setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
+    _ = syncSize()
   }
 
   required init?(coder: NSCoder) {
     fatalError("SvelteToolbarCenterView does not support NSCoder")
   }
 
-  override var intrinsicContentSize: CGSize { inner.intrinsicContentSize }
-  override func sizeThatFits(_ size: CGSize) -> CGSize { inner.sizeThatFits(size) }
+  override var intrinsicContentSize: CGSize {
+    lastMetrics.width > 0 ? CGSize(width: lastMetrics.width, height: lastMetrics.height) : .zero
+  }
 
-  func syncSize() {
-    let sz = inner.intrinsicContentSize
-    bounds = CGRect(origin: .zero, size: sz)
-    inner.frame = bounds
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    intrinsicContentSize
+  }
+
+  private func computeMetrics() -> CenterMetrics {
+    let slotSize = inner.contentSize
+    let occupied = inner.occupiedContentRect()
+    if let occ = occupied, occ.width > 0.5, slotSize.width > 0.5, occ.width < slotSize.width - 1.0 {
+      // Intrinsic content (e.g. `List | Grid` segmented control) is narrower than Yoga's `flex: 1`
+      // slot: size the glass capsule tightly to the content and align its midpoint so trailing
+      // toolbar buttons (`Send`) always fit cleanly inside 375pt iPhone SE width.
+      let w = ceil(occ.width)
+      let minW = min(w, 160)
+      let h = max(36, ceil(max(slotSize.height, occ.height)))
+      return CenterMetrics(
+        width: w,
+        minWidth: minW,
+        height: h,
+        widthPriority: UILayoutPriority.defaultHigh.rawValue,
+        minWidthPriority: 999,
+        alignContentMidX: occ.midX
+      )
+    }
+    let rawW = max(slotSize.width, occupied?.width ?? 0)
+    if rawW > 0.5 {
+      // Full-width center content (or parent layout before children lay out): allow horizontal
+      // compression (`defaultLow`) while protecting a non-zero minimum width so UIKit neither
+      // collapses the center view nor overflows trailing items into `"•••"`.
+      let w = ceil(rawW)
+      let minW = min(w, 120)
+      let h = max(36, ceil(max(slotSize.height, occupied?.height ?? 0)))
+      return CenterMetrics(
+        width: w,
+        minWidth: minW,
+        height: h,
+        widthPriority: UILayoutPriority.defaultLow.rawValue,
+        minWidthPriority: UILayoutPriority.defaultHigh.rawValue,
+        alignContentMidX: nil
+      )
+    }
+    return .zero
+  }
+
+  @discardableResult
+  func syncSize() -> Bool {
+    let next = computeMetrics()
+    if next == lastMetrics { return false }
+    lastMetrics = next
+    inner.alignContentMidX = next.alignContentMidX
+    if next.width > 0 {
+      if preferredWidthConstraint.priority.rawValue != next.widthPriority {
+        preferredWidthConstraint.isActive = false
+        preferredWidthConstraint.priority = UILayoutPriority(next.widthPriority)
+      }
+      preferredWidthConstraint.constant = next.width
+      preferredWidthConstraint.isActive = true
+      if minWidthConstraint.priority.rawValue != next.minWidthPriority {
+        minWidthConstraint.isActive = false
+        minWidthConstraint.priority = UILayoutPriority(next.minWidthPriority)
+      }
+      minWidthConstraint.constant = next.minWidth
+      minWidthConstraint.isActive = true
+      heightConstraint.constant = next.height
+      heightConstraint.isActive = true
+    } else {
+      preferredWidthConstraint.isActive = false
+      minWidthConstraint.isActive = false
+      heightConstraint.isActive = false
+    }
     invalidateIntrinsicContentSize()
+    inner.setNeedsLayout()
+    setNeedsLayout()
+    return true
   }
 }
 
@@ -1228,6 +1550,9 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
   private var items: [SvelteToolbarDirectItemView] = []
   private var centerSlot: DirectHeaderSlotView?
   private var centerWrapper: SvelteToolbarCenterView?
+  private var centerBarItem: UIBarButtonItem?
+  private let spaceBefore = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+  private let spaceAfter = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
   private var lastReportedHeight: CGFloat = -1
 
   public init(tag: Int32) {
@@ -1268,35 +1593,51 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
     centerSlot?.toolbar = nil
     centerSlot = slot
     slot?.toolbar = self
-    centerWrapper = slot.map { SvelteToolbarCenterView(inner: $0.barView) }
+    if let slot {
+      slot.barContainerView.clampOverflowingLeafAccessibility = false
+      let wrapper = SvelteToolbarCenterView(inner: slot.barContainerView)
+      centerWrapper = wrapper
+      centerBarItem = UIBarButtonItem(customView: wrapper)
+    } else {
+      centerWrapper = nil
+      centerBarItem = nil
+    }
     screen?.applyChromeToController()
   }
 
   public func syncCenterSlotLayout() {
-    centerWrapper?.syncSize()
+    let changed = centerWrapper?.syncSize() ?? false
+    if changed, let nav = screen?.controller.navigationController {
+      nav.toolbar.setNeedsLayout()
+      if nav.toolbar.window != nil {
+        nav.toolbar.layoutIfNeeded()
+      }
+    }
   }
 
   public func apply(to vc: UIViewController) {
-    centerWrapper?.syncSize()
+    _ = centerWrapper?.syncSize()
     var built: [UIBarButtonItem] = []
-    built.reserveCapacity(items.count + (centerWrapper != nil ? 2 : 0))
+    built.reserveCapacity(items.count + (centerBarItem != nil ? 2 : 0))
     var insertedCenter = false
     for item in items {
-      if item.isSpacerItem, let cw = centerWrapper, !insertedCenter {
-        built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
-        built.append(UIBarButtonItem(customView: cw))
-        built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+      if item.isSpacerItem, let cbi = centerBarItem, !insertedCenter {
+        built.append(spaceBefore)
+        built.append(cbi)
+        built.append(spaceAfter)
         insertedCenter = true
       } else {
         built.append(item.buildBarButtonItem())
       }
     }
-    if let cw = centerWrapper, !insertedCenter {
-      built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
-      built.append(UIBarButtonItem(customView: cw))
-      built.append(UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil))
+    if let cbi = centerBarItem, !insertedCenter {
+      built.append(spaceBefore)
+      built.append(cbi)
+      built.append(spaceAfter)
     }
-    vc.toolbarItems = built
+    if vc.toolbarItems != built {
+      vc.setToolbarItems(built, animated: false)
+    }
   }
 
   public func applyAppearance(to toolbar: UIToolbar) {
@@ -1305,7 +1646,9 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
     else { app.configureWithOpaqueBackground() }
     if let bg = bgColorVal { app.backgroundColor = bg }
     toolbar.standardAppearance = app
+    toolbar.compactAppearance = app
     toolbar.scrollEdgeAppearance = app
+    toolbar.compactScrollEdgeAppearance = app
     if let tint = tintColorVal { toolbar.tintColor = tint }
   }
 
@@ -1328,7 +1671,250 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
 }
 
 @objc(SvelteToolbarButton)
-private final class SvelteToolbarButton: UIButton {}
+private final class SvelteToolbarButton: UIControl {
+  private static let minWidthPt: CGFloat = 44
+  private static let minHeightPt: CGFloat = 38
+  private static let iconPointSize: CGFloat = 24
+
+  private let iconView = UIImageView()
+  private let titleLabel = UILabel()
+  private weak var hostedContainer: DirectBarContainerView?
+  private var badgeLabel: UILabel?
+  private var badgeKind: Int32 = 0
+  private var badgeText: String?
+  private var hasIconSlot = false
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    translatesAutoresizingMaskIntoConstraints = false
+    isAccessibilityElement = true
+    accessibilityTraits = [.button]
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+    setContentHuggingPriority(.defaultHigh, for: .vertical)
+    setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
+
+    iconView.contentMode = .center
+    iconView.isUserInteractionEnabled = false
+    iconView.isHidden = true
+    addSubview(iconView)
+
+    titleLabel.adjustsFontForContentSizeCategory = true
+    titleLabel.textAlignment = .center
+    titleLabel.isUserInteractionEnabled = false
+    titleLabel.isHidden = true
+    titleLabel.textColor = tintColor
+    addSubview(titleLabel)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("SvelteToolbarButton does not support NSCoder")
+  }
+
+  func configure(
+    icon: UIImage?,
+    expectsIcon: Bool,
+    title: String?,
+    host: DirectBarContainerView?,
+    badgeKind nextBadgeKind: Int32,
+    badgeText nextBadgeText: String?,
+    enabled: Bool,
+    a11yLabel: String?,
+    a11yIdentifier: String?
+  ) {
+    var layoutDirty = false
+    if hostedContainer !== host {
+      hostedContainer?.removeFromSuperview()
+      hostedContainer = host
+      if let host {
+        // Custom snippet icons (e.g. `Flag`) are visual content owned by this `UIControl` so taps
+        // and VoiceOver focus/activation hit the toolbar item cleanly (#179).
+        host.isUserInteractionEnabled = false
+        host.accessibilityElementsHidden = true
+        host.translatesAutoresizingMaskIntoConstraints = true
+        insertSubview(host, at: 0)
+      }
+      layoutDirty = true
+    }
+
+    let shownIcon = (host == nil) ? icon : nil
+    if iconView.image !== shownIcon {
+      iconView.image = shownIcon
+      iconView.isHidden = (shownIcon == nil)
+      layoutDirty = true
+    }
+
+    let nextHasIcon = (host != nil) || (shownIcon != nil) || expectsIcon
+    if hasIconSlot != nextHasIcon {
+      hasIconSlot = nextHasIcon
+      layoutDirty = true
+    }
+
+    let trimmedTitle = (title?.isEmpty == false) ? title : nil
+    if titleLabel.text != trimmedTitle {
+      titleLabel.text = trimmedTitle
+      titleLabel.isHidden = (trimmedTitle == nil)
+      layoutDirty = true
+    }
+    let desiredFont = UIFont.preferredFont(forTextStyle: hasIconSlot ? .caption2 : .body)
+    if titleLabel.font != desiredFont {
+      titleLabel.font = desiredFont
+      layoutDirty = true
+    }
+    titleLabel.textColor = tintColor
+
+    if badgeKind != nextBadgeKind || badgeText != nextBadgeText {
+      badgeKind = nextBadgeKind
+      badgeText = nextBadgeText
+      if badgeKind != 0 {
+        let lbl = badgeLabel ?? {
+          let b = UILabel()
+          b.backgroundColor = .systemRed
+          b.textColor = .white
+          b.font = .systemFont(ofSize: 11, weight: .semibold)
+          b.textAlignment = .center
+          b.clipsToBounds = true
+          b.isUserInteractionEnabled = false
+          addSubview(b)
+          badgeLabel = b
+          return b
+        }()
+        lbl.text = (badgeKind == 2) ? badgeText : nil
+        lbl.isHidden = false
+      } else {
+        badgeLabel?.isHidden = true
+      }
+      layoutDirty = true
+    }
+
+    if isEnabled != enabled {
+      isEnabled = enabled
+    }
+    accessibilityTraits = enabled ? [.button] : [.button, .notEnabled]
+    accessibilityLabel = a11yLabel
+    accessibilityIdentifier = a11yIdentifier
+    updateLook()
+
+    if layoutDirty {
+      invalidateIntrinsicContentSize()
+      setNeedsLayout()
+    }
+  }
+
+  func contentSizeDidChange() {
+    invalidateIntrinsicContentSize()
+    setNeedsLayout()
+  }
+
+  private func hostedSize() -> CGSize {
+    if let host = hostedContainer {
+      if host.contentSize.width > 0.5 && host.contentSize.height > 0.5 {
+        return host.contentSize
+      }
+      if let occ = host.occupiedContentRect() {
+        return occ.size
+      }
+      return CGSize(width: Self.iconPointSize, height: Self.iconPointSize)
+    }
+    return hasIconSlot ? CGSize(width: Self.iconPointSize, height: Self.iconPointSize) : .zero
+  }
+
+  private func titleSize() -> CGSize {
+    guard !titleLabel.isHidden else { return .zero }
+    let sz = titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+    return CGSize(width: ceil(sz.width), height: ceil(sz.height))
+  }
+
+  override var intrinsicContentSize: CGSize {
+    let hosted = hostedSize()
+    let title = titleSize()
+    let gap: CGFloat = (hosted.height > 0 && title.height > 0) ? 1 : 0
+    return CGSize(
+      width: ceil(max(max(hosted.width, title.width), Self.minWidthPt)),
+      height: ceil(max(hosted.height + gap + title.height, Self.minHeightPt))
+    )
+  }
+
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    intrinsicContentSize
+  }
+
+  private static func roundToPixel(_ value: CGFloat) -> CGFloat {
+    let scale = max(1, UIScreen.main.scale)
+    return (value * scale).rounded() / scale
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let b = bounds.size
+    let hosted = hostedSize()
+    let title = titleSize()
+    let gap: CGFloat = (hosted.height > 0 && title.height > 0) ? 1 : 0
+    let top = (b.height - (hosted.height + gap + title.height)) * 0.5
+    let imageFrame = CGRect(
+      x: Self.roundToPixel((b.width - hosted.width) * 0.5),
+      y: Self.roundToPixel(top),
+      width: hosted.width,
+      height: hosted.height
+    )
+    let titleFrame = CGRect(
+      x: Self.roundToPixel((b.width - title.width) * 0.5),
+      y: Self.roundToPixel(top + hosted.height + gap),
+      width: title.width,
+      height: title.height
+    )
+    if let host = hostedContainer {
+      host.frame = imageFrame
+    } else {
+      iconView.frame = imageFrame
+    }
+    titleLabel.frame = titleFrame
+
+    if let badge = badgeLabel, !badge.isHidden {
+      let isDot = (badgeKind == 1)
+      let bh: CGFloat = isDot ? 8 : 16
+      let bw: CGFloat = isDot ? 8 : max(bh, ceil(badge.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bh)).width) + 10)
+      var anchor = hasIconSlot ? imageFrame : titleFrame
+      if let host = hostedContainer, let occ = host.occupiedContentRect() {
+        anchor = CGRect(
+          x: imageFrame.origin.x + occ.origin.x,
+          y: imageFrame.origin.y + occ.origin.y,
+          width: occ.width,
+          height: occ.height
+        )
+      }
+      let rtl = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+      let bx = rtl ? (anchor.minX - bw * 0.6) : (anchor.maxX - bw * 0.4)
+      badge.frame = CGRect(
+        x: Self.roundToPixel(bx),
+        y: Self.roundToPixel(anchor.minY - bh * 0.4),
+        width: bw,
+        height: bh
+      )
+      badge.layer.cornerRadius = bh * 0.5
+    }
+  }
+
+  private func updateLook() {
+    alpha = !isEnabled ? 0.4 : (isHighlighted ? 0.5 : 1.0)
+  }
+
+  override var isHighlighted: Bool {
+    didSet { updateLook() }
+  }
+
+  override var isEnabled: Bool {
+    didSet {
+      accessibilityTraits = isEnabled ? [.button] : [.button, .notEnabled]
+      updateLook()
+    }
+  }
+
+  override func tintColorDidChange() {
+    super.tintColorDidChange()
+    titleLabel.textColor = tintColor
+  }
+}
 
 @objc(SvelteToolbarDirectItemView)
 public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
@@ -1337,9 +1923,19 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
   public var itemKey: String?
 
   private var itemTitle: String?
+  private var itemIconUri: String?
+  private var itemIconIsView = false
+  private var itemBadgeKind: Int32 = 0
+  private var itemBadgeText: String?
   private var itemDisabled = false
   private var itemSpacer = false
+  private var explicitA11yLabel: String?
+  private var explicitTestID: String?
+  private var uriIconImage: UIImage?
   private let barContainer = DirectBarContainerView()
+  private var spacerBarItem: UIBarButtonItem?
+  private var buttonControl: SvelteToolbarButton?
+  private var buttonBarItem: UIBarButtonItem?
 
   public var isSpacerItem: Bool { itemSpacer }
 
@@ -1347,6 +1943,11 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
     self.directState = DirectNodeState(tag: tag, kind: .toolbarItem)
     super.init(frame: .zero)
     isHidden = true
+    barContainer.translatesAutoresizingMaskIntoConstraints = true
+    barContainer.clampOverflowingLeafAccessibility = false
+    barContainer.onContentLayoutChanged = { [weak self] in
+      self?.handleSnippetLayoutChanged()
+    }
   }
 
   required init?(coder: NSCoder) {
@@ -1356,39 +1957,105 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
   public var directChildContainer: UIView { barContainer.contentHost }
 
   public func applyToolbarItemProps(from props: DirectPropSet) {
+    explicitA11yLabel = props.label
+    explicitTestID = props.testID
     let n = props.nav
     if n.itemSeen {
       itemKey = n.itemKey
       itemTitle = n.itemTitle
+      itemIconIsView = n.itemIconIsView
+      itemBadgeKind = n.itemBadgeKind
+      itemBadgeText = n.itemBadgeText
       itemDisabled = n.itemDisabled
       itemSpacer = n.itemSpacer
-      toolbar?.screen?.applyChromeToController()
+      if itemIconIsView {
+        itemIconUri = nil
+        uriIconImage = nil
+      } else {
+        syncUriIcon(n.itemIconUri)
+      }
     }
+    syncButtonAppearance()
+    toolbar?.screen?.applyChromeToController()
   }
 
   public func directDidUpdateLayout() {
     barContainer.contentSize = bounds.size
+    handleSnippetLayoutChanged()
+  }
+
+  private func handleSnippetLayoutChanged() {
+    syncButtonAppearance()
+    buttonControl?.contentSizeDidChange()
+    toolbar?.screen?.controller.navigationController?.toolbar.setNeedsLayout()
+  }
+
+  private func syncUriIcon(_ nextUri: String?) {
+    if itemIconUri == nextUri { return }
+    itemIconUri = nextUri
+    uriIconImage = nil
+    guard let uri = nextUri, !uri.isEmpty else { return }
+    let maxPx = Int((24.0 * max(1, UIScreen.main.scale)).rounded(.up))
+    DirectImageCache.shared.load(uri: uri, targetMaxPixel: maxPx, headers: nil, cacheKey: nil, cachePolicy: 0) { [weak self] img, _ in
+      guard let self, !self.itemIconIsView, self.itemIconUri == uri else { return }
+      self.uriIconImage = img.map { DirectTabView.renderTemplateImage(from: $0) }
+      self.syncButtonAppearance()
+      self.toolbar?.screen?.controller.navigationController?.toolbar.setNeedsLayout()
+    }
+  }
+
+  private func resolveAccessibilityLabel() -> String? {
+    if let explicit = explicitA11yLabel, !explicit.isEmpty {
+      return explicit
+    }
+    if let title = itemTitle, !title.isEmpty {
+      if itemBadgeKind == 1 {
+        return "\(title), new items"
+      }
+      if itemBadgeKind == 2, let b = itemBadgeText, !b.isEmpty {
+        return "\(title), \(b)"
+      }
+      return title
+    }
+    if let key = itemKey, !key.isEmpty {
+      return key
+    }
+    return nil
+  }
+
+  private func syncButtonAppearance() {
+    guard !itemSpacer, let btn = buttonControl else { return }
+    let hasHost = itemIconIsView || !barContainer.contentHost.subviews.isEmpty
+    let expectsIcon = hasHost || (itemIconUri?.isEmpty == false)
+    btn.configure(
+      icon: hasHost ? nil : uriIconImage,
+      expectsIcon: expectsIcon,
+      title: itemTitle,
+      host: hasHost ? barContainer : nil,
+      badgeKind: itemBadgeKind,
+      badgeText: itemBadgeText,
+      enabled: !itemDisabled,
+      a11yLabel: resolveAccessibilityLabel(),
+      a11yIdentifier: explicitTestID
+    )
+    buttonBarItem?.isEnabled = !itemDisabled
   }
 
   public func buildBarButtonItem() -> UIBarButtonItem {
     if itemSpacer {
-      return UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+      if let existing = spacerBarItem { return existing }
+      let s = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+      spacerBarItem = s
+      return s
     }
-    if !barContainer.contentHost.subviews.isEmpty {
-      return UIBarButtonItem(customView: barContainer)
+    if buttonControl == nil {
+      let btn = SvelteToolbarButton(frame: .zero)
+      btn.addTarget(self, action: #selector(onTap), for: .touchUpInside)
+      buttonControl = btn
+      buttonBarItem = UIBarButtonItem(customView: btn)
     }
-    let btn = SvelteToolbarButton(type: .system)
-    let title = itemTitle ?? ""
-    btn.setTitle(title, for: .normal)
-    btn.isEnabled = !itemDisabled
-    btn.isAccessibilityElement = true
-    btn.accessibilityLabel = title
-    btn.accessibilityTraits = itemDisabled ? [.button, .notEnabled] : [.button]
-    btn.addTarget(self, action: #selector(onTap), for: .touchUpInside)
-    btn.sizeToFit()
-    let item = UIBarButtonItem(customView: btn)
-    item.isEnabled = !itemDisabled
-    return item
+    syncButtonAppearance()
+    return buttonBarItem!
   }
 
   @objc private func onTap() {
