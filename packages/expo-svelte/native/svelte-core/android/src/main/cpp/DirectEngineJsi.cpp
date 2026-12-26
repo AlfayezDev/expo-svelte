@@ -203,6 +203,32 @@ class AndroidHostMeasurer final : public HostMeasurer {
       }
     }
 
+    // Multi-fragment rich <Text>: consult shared 512-entry 2-way LRU cache before allocating JNI arrays,
+    // and transfer the built `StaticLayout` back via `batchHandle` so UI-thread `EngineText.rebuild()`
+    // reuses it without re-shaping in Minikin.
+    thread_local std::string multiKeyScratch;
+    bool multiCacheable = false;
+    const TextMeasureKey multiKey = makeMultiTextMeasureKey(
+        spec,
+        widthPx,
+        widthMode,
+        heightPx,
+        heightMode,
+        safeDensity,
+        fontScale,
+        effectiveRtl,
+        /*categoryToken=*/0,
+        /*includeColors=*/false,
+        multiKeyScratch,
+        &multiCacheable);
+    if (multiCacheable) {
+      float cachedW = 0.f;
+      float cachedH = 0.f;
+      if (singleCache_.lookup(multiKey, cachedW, cachedH)) {
+        return {cachedW, cachedH, -1};
+      }
+    }
+
     try {
       static const auto cls = JTextLayouts::javaClassStatic();
       static const auto fn = cls->getStaticMethod<jfloatArray(
@@ -230,7 +256,13 @@ class AndroidHostMeasurer final : public HostMeasurer {
           jint,
           jfloat,
           jint,
-          jfloat)>("measureDirect");
+          jfloat,
+          jint)>("measureDirect");
+
+      const int32_t batchHandle = (spec.textAlignVertical == 0 && !spec.adjustsFontSizeToFit)
+          ? nextPreparedHandle_++
+          : -1;
+      if (batchHandle >= 0) hasPrepared_ = true;
 
       const size_t n = spec.fragments.size();
       auto jTexts = jni::JArrayClass<jni::JString>::newArray(n);
@@ -300,12 +332,16 @@ class AndroidHostMeasurer final : public HostMeasurer {
           static_cast<jint>(widthMode),
           heightPx,
           static_cast<jint>(heightMode),
-          safeDensity);
+          safeDensity,
+          batchHandle);
 
       if (resArr && resArr->size() >= 2) {
         jfloat out[2] = {0.f, 0.f};
         resArr->getRegion(0, 2, out);
-        return {out[0], out[1], -1};
+        if (multiCacheable) {
+          singleCache_.insert(multiKey, out[0], out[1], -1);
+        }
+        return {out[0], out[1], batchHandle};
       }
     } catch (const std::exception &ex) {
       __android_log_print(ANDROID_LOG_WARN, kDirectTag, "measureText JNI fallback: %s", ex.what());

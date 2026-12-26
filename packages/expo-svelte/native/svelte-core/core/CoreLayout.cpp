@@ -32,7 +32,16 @@ float DirectEngineCore::layoutTopDp(uint16_t slot) const noexcept {
   return sanitizeFloat(YGNodeLayoutGetTop(ygNodes_[slot]));
 }
 
-bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept {
+bool DirectEngineCore::resolveRelayoutBoundary(
+    uint16_t slot,
+    uint16_t rootSlot,
+    float scale,
+    float &outAvailW,
+    float &outAvailH,
+    bool &outIsListItem) const noexcept {
+  outAvailW = YGUndefined;
+  outAvailH = YGUndefined;
+  outIsListItem = false;
   if (slot == rootSlot) return false;
   if (arena_.stateOf(slot) != SlotState::Live) return false;
   const auto &a = aux_[slot];
@@ -43,14 +52,6 @@ bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, floa
   YGNodeRef yg = ygNodes_[slot];
   if (!yg || YGNodeHasMeasureFunc(yg)) return false;
 
-  const YGValue w = YGNodeStyleGetWidth(yg);
-  const YGValue h = YGNodeStyleGetHeight(yg);
-  if (w.unit != YGUnitPoint || h.unit != YGUnitPoint) return false;
-  if (!std::isfinite(w.value) || !std::isfinite(h.value) || w.value <= 0.f || h.value <= 0.f) return false;
-  if (YGNodeStyleGetMinWidth(yg).unit != YGUnitUndefined || YGNodeStyleGetMaxWidth(yg).unit != YGUnitUndefined ||
-      YGNodeStyleGetMinHeight(yg).unit != YGUnitUndefined || YGNodeStyleGetMaxHeight(yg).unit != YGUnitUndefined) {
-    return false;
-  }
   if (!std::isnan(YGNodeStyleGetAspectRatio(yg))) return false;
   if (YGNodeStyleGetDisplay(yg) != YGDisplayFlex) return false;
   // Zero margins and non-percentage padding guarantee `YGNodeCalculateLayout(B, w, h, dir)`
@@ -67,13 +68,99 @@ bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, floa
       YGNodeStyleGetAlignItems(ygNodes_[parentSlot]) == YGAlignBaseline) {
     return false;
   }
-  // Verify committed frame matches explicit Point dimensions within 1 physical pixel on both Android (px) and iOS (pt).
+
+  const YGValue w = YGNodeStyleGetWidth(yg);
+  const YGValue h = YGNodeStyleGetHeight(yg);
+  const YGValue minW = YGNodeStyleGetMinWidth(yg);
+  const YGValue maxW = YGNodeStyleGetMaxWidth(yg);
+  const YGValue minH = YGNodeStyleGetMinHeight(yg);
+  const YGValue maxH = YGNodeStyleGetMaxHeight(yg);
+  const float tolWire = emitPixels_ ? 1.0f : (1.0f / std::max(1.0f, activeDensity_));
   const float committedWPx = bitsToFloat(a.committedLayout.wPxBits);
   const float committedHPx = bitsToFloat(a.committedLayout.hPxBits);
-  const float expectedWPx = sanitizeFloat(w.value * scale);
-  const float expectedHPx = sanitizeFloat(h.value * scale);
-  const float tolWire = emitPixels_ ? 1.0f : (1.0f / std::max(1.0f, activeDensity_));
-  if (std::fabs(committedWPx - expectedWPx) > tolWire || std::fabs(committedHPx - expectedHPx) > tolWire) return false;
+
+  bool matched = false;
+  if (w.unit == YGUnitPoint && h.unit == YGUnitPoint &&
+      std::isfinite(w.value) && std::isfinite(h.value) && w.value > 0.f && h.value > 0.f &&
+      minW.unit == YGUnitUndefined && maxW.unit == YGUnitUndefined &&
+      minH.unit == YGUnitUndefined && maxH.unit == YGUnitUndefined) {
+    const float expectedWPx = sanitizeFloat(w.value * scale);
+    const float expectedHPx = sanitizeFloat(h.value * scale);
+    if (std::fabs(committedWPx - expectedWPx) <= tolWire && std::fabs(committedHPx - expectedHPx) <= tolWire) {
+      outAvailW = w.value;
+      outAvailH = h.value;
+      outIsListItem = false;
+      matched = true;
+    }
+  }
+
+  // Variable-height (or variable-width for horizontal) direct child of `kList`: `EngineList` /
+  // `DirectListView` owns item placement along the scroll axis via `ListAnchorCore`, so mutating
+  // content inside one list item only needs to re-measure that single item with its fixed cross-axis
+  // span and emit `OP_UPDATE_LAYOUT` for the item itself (zero full-tree Yoga walk).
+  if (!matched && parentSlot != kNoSlot && arena_.kindOf(static_cast<uint16_t>(parentSlot)) == kList) {
+    const uint16_t pSlot = static_cast<uint16_t>(parentSlot);
+    const auto &pa = aux_[pSlot];
+    YGNodeRef pYg = ygNodes_[pSlot];
+    if (pa.createdOnWire && pa.committedLayout.valid && pa.committedLayout.displayNone == 0 &&
+        !pa.layoutMutated && !pa.childrenDirty && pYg != nullptr) {
+      const bool listHoriz = (props_[pSlot].kindSlab != kNoSlab) &&
+          ((listPool_.at(props_[pSlot].kindSlab).flags & (1 << 0)) != 0);
+      const bool isAbs = YGNodeStyleGetPositionType(yg) == YGPositionTypeAbsolute;
+      const YGAlign selfAlign = YGNodeStyleGetAlignSelf(yg);
+      const YGAlign parentAlign = YGNodeStyleGetAlignItems(pYg);
+      const bool stretchesCross = (selfAlign == YGAlignStretch) ||
+          (selfAlign == YGAlignAuto && parentAlign == YGAlignStretch);
+      if (!listHoriz) {
+        const float laidW = sanitizeFloat(YGNodeLayoutGetWidth(yg));
+        const bool fixedW = (w.unit == YGUnitPoint && std::isfinite(w.value) && w.value > 0.f &&
+                             minW.unit == YGUnitUndefined && maxW.unit == YGUnitUndefined &&
+                             std::fabs(committedWPx - sanitizeFloat(w.value * scale)) <= tolWire);
+        const bool definiteAutoW = ((w.unit == YGUnitUndefined || w.unit == YGUnitAuto) &&
+                                    minW.unit == YGUnitUndefined && maxW.unit == YGUnitUndefined &&
+                                    laidW > 0.f && (isAbs || stretchesCross));
+        const bool listMainFixed = isAbs ||
+            YGNodeStyleGetHeight(pYg).unit == YGUnitPoint ||
+            YGNodeStyleGetFlexGrow(pYg) > 0.f ||
+            YGNodeStyleGetPositionType(pYg) == YGPositionTypeAbsolute;
+        const bool validH =
+            (h.unit == YGUnitPoint && std::isfinite(h.value) && h.value > 0.f &&
+             minH.unit == YGUnitUndefined && maxH.unit == YGUnitUndefined) ||
+            ((h.unit == YGUnitUndefined || h.unit == YGUnitAuto) &&
+             minH.unit != YGUnitPercent && maxH.unit != YGUnitPercent);
+        if ((fixedW || definiteAutoW) && listMainFixed && validH) {
+          outAvailW = fixedW ? w.value : laidW;
+          outAvailH = (h.unit == YGUnitPoint) ? h.value : YGUndefined;
+          outIsListItem = true;
+          matched = true;
+        }
+      } else {
+        const float laidH = sanitizeFloat(YGNodeLayoutGetHeight(yg));
+        const bool fixedH = (h.unit == YGUnitPoint && std::isfinite(h.value) && h.value > 0.f &&
+                             minH.unit == YGUnitUndefined && maxH.unit == YGUnitUndefined &&
+                             std::fabs(committedHPx - sanitizeFloat(h.value * scale)) <= tolWire);
+        const bool definiteAutoH = ((h.unit == YGUnitUndefined || h.unit == YGUnitAuto) &&
+                                    minH.unit == YGUnitUndefined && maxH.unit == YGUnitUndefined &&
+                                    laidH > 0.f && (isAbs || stretchesCross));
+        const bool listMainFixed = isAbs ||
+            YGNodeStyleGetWidth(pYg).unit == YGUnitPoint ||
+            YGNodeStyleGetFlexGrow(pYg) > 0.f ||
+            YGNodeStyleGetPositionType(pYg) == YGPositionTypeAbsolute;
+        const bool validW =
+            (w.unit == YGUnitPoint && std::isfinite(w.value) && w.value > 0.f &&
+             minW.unit == YGUnitUndefined && maxW.unit == YGUnitUndefined) ||
+            ((w.unit == YGUnitUndefined || w.unit == YGUnitAuto) &&
+             minW.unit != YGUnitPercent && maxW.unit != YGUnitPercent);
+        if ((fixedH || definiteAutoH) && listMainFixed && validW) {
+          outAvailW = (w.unit == YGUnitPoint) ? w.value : YGUndefined;
+          outAvailH = fixedH ? h.value : laidH;
+          outIsListItem = true;
+          matched = true;
+        }
+      }
+    }
+  }
+  if (!matched) return false;
 
   // Verify accumulated origin is pixel-grid-aligned so `roundLayoutResultsToPixelGrid(B, 0, 0)` matches root layout bit-for-bit.
   const float d = activeDensity_ > 0.f ? activeDensity_ : 1.f;
@@ -96,14 +183,27 @@ bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, floa
   return true;
 }
 
-uint32_t DirectEngineCore::findRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept {
-  // Always climb to a STRICT ancestor of `slot` so `slot`'s own mutation cannot alter the boundary's size.
+bool DirectEngineCore::isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept {
+  float availW = YGUndefined;
+  float availH = YGUndefined;
+  bool isListItem = false;
+  return resolveRelayoutBoundary(slot, rootSlot, scale, availW, availH, isListItem);
+}
+
+uint32_t DirectEngineCore::findRelayoutBoundary(
+    uint16_t slot,
+    uint16_t rootSlot,
+    float scale,
+    float &outAvailW,
+    float &outAvailH,
+    bool &outIsListItem) const noexcept {
+  // Always climb to a STRICT ancestor of `slot` so `slot`'s own mutation cannot alter a fixed boundary's size.
   uint32_t cur = arena_.parentOf(slot);
   uint32_t hops = 0;
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
     const uint16_t s = static_cast<uint16_t>(cur);
     if (arena_.kindOf(s) == kModal) return kNoSlot;
-    if (isRelayoutBoundary(s, rootSlot, scale)) return s;
+    if (resolveRelayoutBoundary(s, rootSlot, scale, outAvailW, outAvailH, outIsListItem)) return s;
     cur = arena_.parentOf(s);
     ++hops;
   }
@@ -358,6 +458,9 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   const auto tYogaStart = std::chrono::steady_clock::now();
   bool ranLayout = false;
   uint16_t boundaryRoots[kMaxBoundaryDirtySlots]{};
+  float boundaryAvailW[kMaxBoundaryDirtySlots]{};
+  float boundaryAvailH[kMaxBoundaryDirtySlots]{};
+  bool boundaryIsListItem[kMaxBoundaryDirtySlots]{};
   uint32_t boundaryRootCount = 0u;
   bool usedBoundaryLayout = false;
   try {
@@ -368,8 +471,8 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
 
     // RelayoutBoundary fast path: when every layout-dirty slot sits inside a valid fixed-box
-    // boundary with pixel-aligned origin and no structural/config/modal changes, run Yoga only on
-    // those boundary subtrees instead of `rootYg` (avoids full-tree `roundLayoutResultsToPixelGrid`).
+    // boundary or direct `kList` item boundary with pixel-aligned origin and no structural/config/modal
+    // changes, run Yoga only on those boundary subtrees instead of `rootYg`.
     if (canUseFastLayout && !sd.fullLayoutDirty && !dirtyModal && !sd.layoutDirtySlots.empty()) {
       const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
       bool allBounded = true;
@@ -378,7 +481,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             arena_.surfaceIdxOf(ls) != surfIdxU8) {
           continue;
         }
-        const uint32_t b = findRelayoutBoundary(ls, rootSlot, wScale);
+        float bAvailW = YGUndefined;
+        float bAvailH = YGUndefined;
+        bool bIsListItem = false;
+        const uint32_t b = findRelayoutBoundary(ls, rootSlot, wScale, bAvailW, bAvailH, bIsListItem);
         if (b == kNoSlot) {
           allBounded = false;
           break;
@@ -392,7 +498,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             allBounded = false;
             break;
           }
-          boundaryRoots[boundaryRootCount++] = static_cast<uint16_t>(b);
+          boundaryRoots[boundaryRootCount] = static_cast<uint16_t>(b);
+          boundaryAvailW[boundaryRootCount] = bAvailW;
+          boundaryAvailH[boundaryRootCount] = bAvailH;
+          boundaryIsListItem[boundaryRootCount] = bIsListItem;
+          ++boundaryRootCount;
         }
       }
       // Deduplicate nested boundaries: if ancestor `A` and descendant `B` are both in `boundaryRoots`,
@@ -416,7 +526,11 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             ++hops;
           }
           if (!coveredByAncestor) {
-            boundaryRoots[writeIdx++] = candidate;
+            boundaryRoots[writeIdx] = candidate;
+            boundaryAvailW[writeIdx] = boundaryAvailW[k];
+            boundaryAvailH[writeIdx] = boundaryAvailH[k];
+            boundaryIsListItem[writeIdx] = boundaryIsListItem[k];
+            ++writeIdx;
           }
         }
         boundaryRootCount = writeIdx;
@@ -430,13 +544,13 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             aux_[b].boundaryTopDp = layoutTopDp(b);
             aux_[b].boundaryOriginValid = true;
           }
-          const float bw = YGNodeStyleGetWidth(bYg).value;
-          const float bh = YGNodeStyleGetHeight(bYg).value;
           const uint32_t p = arena_.parentOf(b);
           const bool parentRtl = (p != kNoSlot) ? resolveNodeRtl(static_cast<uint16_t>(p), activeRtl_) : activeRtl_;
           const YGDirection bDir = (parentRtl && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
-          YGNodeCalculateLayout(bYg, bw, bh, bDir);
-          YGNodeSetHasNewLayout(bYg, false);
+          YGNodeCalculateLayout(bYg, boundaryAvailW[k], boundaryAvailH[k], bDir);
+          if (!boundaryIsListItem[k]) {
+            YGNodeSetHasNewLayout(bYg, false);
+          }
           ranLayout = true;
           ++layoutRootsRun;
           ++layoutBoundariesHit;
@@ -497,21 +611,28 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     stack.clear();
     for (uint32_t k = 0; k < boundaryRootCount; ++k) {
       const uint16_t b = boundaryRoots[k];
-      const size_t mark = scratchKids_.size();
-      for (uint32_t ch = arena_.firstChildOf(b); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
-        scratchKids_.push_back(static_cast<uint16_t>(ch));
+      if (boundaryIsListItem[k]) {
+        // Variable-axis list item boundary: include `b` itself at depth 0 so its updated height/width
+        // emits `OP_UPDATE_LAYOUT` to `EngineList`/`DirectListView` while keeping `b`'s saved origin intact.
+        stack.push_back({b, 0});
+      } else {
+        const size_t mark = scratchKids_.size();
+        for (uint32_t ch = arena_.firstChildOf(b); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+          scratchKids_.push_back(static_cast<uint16_t>(ch));
+        }
+        for (size_t i = scratchKids_.size(); i > mark; --i) {
+          stack.push_back({scratchKids_[i - 1], 1});
+        }
+        scratchKids_.resize(mark);
       }
-      for (size_t i = scratchKids_.size(); i > mark; --i) {
-        stack.push_back({scratchKids_[i - 1], 1});
-      }
-      scratchKids_.resize(mark);
     }
     while (!stack.empty()) {
       const DfsFrame f = stack.back();
       stack.pop_back();
       if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
-      // Clear any saved nested-boundary origin on descendants whose parent boundary just ran Yoga.
-      aux_[f.slot].boundaryOriginValid = false;
+      // Clear any saved nested-boundary origin on strict descendants whose parent boundary just ran Yoga;
+      // preserve `boundaryOriginValid` at depth 0 (`kList` item boundary root itself).
+      if (f.depth > 0) aux_[f.slot].boundaryOriginValid = false;
       ordered.push_back(f.slot);
       const size_t mark = scratchKids_.size();
       for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
