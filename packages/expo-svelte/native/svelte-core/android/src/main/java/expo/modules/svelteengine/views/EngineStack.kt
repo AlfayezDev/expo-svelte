@@ -462,6 +462,27 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   }
 
   /**
+   * Defense-in-depth mirror of [EngineRoot.addChildrenForAccessibility]: never expose hidden, exited,
+   * or a11y-occluded screens (settled covered push screens or screens under a modal) to TalkBack/uiautomator.
+   */
+  override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
+    val all = ArrayList<View>()
+    super.addChildrenForAccessibility(all)
+    for (v in all) {
+      var p: View? = v
+      var occluded = false
+      while (p != null && p !== this) {
+        if (p is EngineScreen && p.parent === this && p.isA11yOccluded) {
+          occluded = true
+          break
+        }
+        p = p.parent as? View
+      }
+      if (!occluded) outChildren.add(v)
+    }
+  }
+
+  /**
    * Recomputes what the screens' state implies: visibility (a settled push screen under another settled push
    * screen is hidden to save draw, never under a modal), touchability (the top screen, and the screens a sheet without
    * scrim lets through), accessibility focus, the back callback, and the appearance events.
@@ -860,14 +881,14 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       under.veil = 0f
       under.veilOf = null
       under.translationX = 0f
-      var finishedDeferredExit = false
       if (under.leaving && !under.exited && under.activityState == 0) {
         under.exited = true
-        finishedDeferredExit = true
         val exitingUnder = under
         post { if (exitingUnder.parent === this && exitingUnder.exited) NavEvents.exited(exitingUnder.node.tag) }
       }
-      if (finishedDeferredExit) refresh()
+      // Always refresh after clearing `under.mover` so covered screens settle to `hidden = true`, `alpha = 0f`,
+      // `IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS`, and `VIS_OCCLUDED` on both normal and cancelled paths.
+      if (under.parent === this) refresh()
       // Whole again: a push's end has hidden it (refresh) and it stays so; anything else shows it.
       under.alpha = if (under.hidden) 0f else 1f
     }
@@ -884,8 +905,11 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         if (cancelled && s.veil > 0f) s.alpha *= 1f - s.veil
         s.veil = 0f
         s.veilOf = null
-        // A push's end hides the screen below (refresh) before it goes back in place, so it is never seen jumping.
-        if (!cancelled) done()
+        // Clear `under.mover` BEFORE `done()` so `refresh()` hides the settled screen below before `putBack()` resets its translationX.
+        if (!cancelled) {
+          if (under != null && under.mover === s) under.mover = null
+          done()
+        }
         putBack()
         releaseUnder()
         invalidate()
@@ -901,6 +925,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       s.scaleX = 1f
       s.scaleY = 1f
       s.extendsEdge = false
+      if (under != null && under.mover === s) under.mover = null
       done()
       putBack()
       releaseUnder()

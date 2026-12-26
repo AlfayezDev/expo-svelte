@@ -62,6 +62,9 @@ open class EngineScreen(context: Context) : EngineView(context) {
   /** A screen above holds focus for accessibility services: this one is hidden from them. */
   private var a11yHidden = false
 
+  /** True whenever this screen is occluded from accessibility services (hidden, exited, or below a modal). */
+  internal val isA11yOccluded: Boolean get() = hidden || exited || a11yHidden
+
   /** The transition moving this view: a `ViewPropertyAnimator` (one screen), or the `ValueAnimator` of a transition between two screens ([EngineStack.system]). */
   internal var running: Any? = null
   /** The screen whose transition moves or fades this one as the full screen below it ([EngineStack.system]); null otherwise. */
@@ -222,6 +225,9 @@ open class EngineScreen(context: Context) : EngineView(context) {
   open val dismissible: Boolean get() = true
 
   open fun apply(p: NavProps, deferredExits: ArrayList<EngineScreen>? = null) {
+    // Common props (`Props.applyCommon -> A11y.apply`) reset `importantForAccessibility` on every OP_UPDATE_PROPS;
+    // re-apply the stack's occlusion/a11y hide state even when nav record 110 was not re-sent (`!p.seen`).
+    applyA11y()
     if (!p.seen) return
     val changed = activityState != p.activityState || presentation != p.presentation || gestureEnabled != p.gestureEnabled ||
       animation != p.animation || backDismissal != p.backDismissal
