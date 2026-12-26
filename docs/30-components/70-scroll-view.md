@@ -27,7 +27,7 @@ video: scroll-view
 
 `style` sizes the scroll view itself, and `contentContainerStyle` the content inside it: put padding and `gap` there. A vertical `ScrollView` fills the space it's given; in a column, give it `flex: 1`.
 
-A screen with a large title collapses the title as its first `ScrollView` scrolls.
+A screen with a large title collapses the title as its first `ScrollView` scrolls. Under a large or translucent header that `ScrollView` starts below the header by itself, at an offset of 0 ([Bars over the content](screen#bars-over-the-content)).
 
 ## Props
 

@@ -7,6 +7,7 @@
 //   - Generational SoA NodeArena + DirectEngineCore chaos swarm (delayed reclaim, 2x bit-exact digest)
 //   - Anti-theatre mutation checks proving mutants #3, #4, #8, #10 fail deterministically.
 
+#include "DirectEngineBridge.h"
 #include "DirectEngineCore.h"
 #include "DirectEventRing.h"
 #include "rules/GestureArenaCore.h"
@@ -4243,6 +4244,42 @@ void testScrolledListClientRect() {
   std::printf("PASS  direct:scrolled-list-client-rect (#178 viewport-relative kList gBCR + child + content-space drift proof)\n");
 }
 
+void testScrollUnderHeader() {
+  // iOS: under a large or translucent header the content rests `headerInset` below the scroll view's top edge.
+  // JavaScript's offset is 0 there, and a rect is where the content is on screen.
+  bridge::DirectEngineSession<DeterministicHostMeasurer> session(false);
+  auto &core = session.core;
+  assert(core.createSurface(82, 375.f, 667.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  const auto scroll = core.createNode(82, kScroll);
+  const auto child = core.createNode(82, kView);
+  assert(core.setSurfaceRoot(82, scroll.handle.tag) == CoreStatus::Ok);
+  assert(core.setChildren(scroll.handle.tag, &child.handle.tag, 1) == CoreStatus::Ok);
+  const int32_t cmds[] = {
+      kCmdSetProp, scroll.handle.tag, kStyleWidth, kUnitPoint, fbits(375.f),
+      kCmdSetProp, scroll.handle.tag, kStyleHeight, kUnitPoint, fbits(667.f),
+      kCmdSetProp, child.handle.tag, kStyleHeight, kUnitPoint, fbits(2000.f),
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), nullptr, 0) == CoreStatus::Ok);
+  OutBatch batch;
+  assert(core.commit(82, 1, batch) == CoreStatus::Ok);
+
+  for (const float headerInset : {168.f, 0.f}) {
+    for (const float offsetY : {0.f, 40.f, 300.f}) {
+      bridge::dispatchScroll(
+          session, [] {}, scroll.handle.tag, 0, 0.f, offsetY, 375.f, 2000.f, 375.f, 667.f, 0.f, 0.f, headerInset);
+      std::vector<DirectEventRecord> events;
+      std::vector<std::string> strings;
+      session.eventRing.drain(events, strings);
+      assert(events.size() == 1u && events[0].f[1] == offsetY);
+      LayoutRect rect{};
+      assert(core.getBoundingClientRect(child.handle.tag, true, rect));
+      assert(std::fabs(rect.y - (headerInset - offsetY)) < 0.01f);
+    }
+  }
+  assert(core.destroySurface(82) == CoreStatus::Ok);
+  std::printf("PASS  direct:scroll-under-header (JavaScript offset 0 at rest, gBCR on screen)\n");
+}
+
 void testMultiFragCacheFontFlipAndListBoundary() {
   // #182 (ENG-08):
   // 1. Multi-fragment TextMeasureCache hit/miss/style-sensitivity + Mutant M29.
@@ -4936,6 +4973,7 @@ int main(int argc, char **argv) {
   testBoundaryReclaimIsolationAndIosPointSwarm();
   testLayoutBoundaryModalAndEventInvariants();
   testScrolledListClientRect();
+  testScrollUnderHeader();
   testMultiFragCacheFontFlipAndListBoundary();
   testIssue182DeepTailPerfAndMutantM34();
   testTsanConcurrencySuite();

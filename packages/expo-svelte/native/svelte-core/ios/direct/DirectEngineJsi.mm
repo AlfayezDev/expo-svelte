@@ -206,9 +206,9 @@ namespace bridge = expo::sveltecore::bridge;
 
 + (void)dispatchScrollForTag:(int32_t)tag kind:(int32_t)kind offsetX:(float)offsetX offsetY:(float)offsetY
                     contentW:(float)contentW contentH:(float)contentH containerW:(float)containerW
-                  containerH:(float)containerH velocityX:(float)velocityX velocityY:(float)velocityY {
+                  containerH:(float)containerH velocityX:(float)velocityX velocityY:(float)velocityY headerInset:(float)headerInset {
   auto st = expo::sveltecore::ios::sharedState();
-  bridge::dispatchScroll(*st, expo::sveltecore::ios::wakeFor(st), tag, kind, offsetX, offsetY, contentW, contentH, containerW, containerH, velocityX, velocityY);
+  bridge::dispatchScroll(*st, expo::sveltecore::ios::wakeFor(st), tag, kind, offsetX, offsetY, contentW, contentH, containerW, containerH, velocityX, velocityY, headerInset);
 }
 
 + (void)dispatchTouchForTag:(int32_t)tag kind:(int32_t)kind timestampMs:(double)timestampMs

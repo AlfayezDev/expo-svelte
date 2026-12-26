@@ -54,7 +54,7 @@ export const PANE_CONTEXT = Symbol.for("expo-svelte.pane");
  */
 export const BACKGROUND_CONTEXT = Symbol.for("expo-svelte.background");
 
-/** The header geometry of the screen around the caller, in dp: `height` includes the status bar `inset`. Read it to pad content under a `large` or `translucent` header. */
+/** The header geometry of the screen around the caller, in dp: `height` includes the status bar `inset`. Read it to pad content under a `large` or `translucent` header. The screen's first vertical `ScrollView` needs none: it starts below the header by itself. */
 export function useHeader(): { readonly height: number; readonly inset: number } {
   return getContext<{ readonly height: number; readonly inset: number } | undefined>(HEADER_CONTEXT) ?? { height: 0, inset: 0 };
 }

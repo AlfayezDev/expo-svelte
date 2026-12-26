@@ -66,7 +66,7 @@ The header is shown when the screen has a `title`, a `subtitle`, a `header` opti
 | --- | --- | --- |
 | `large` | `boolean` | A large title, which collapses into the regular bar as the screen's first [`ScrollView`](scroll-view) scrolls. |
 | `hidden` | `boolean` | No header, even with a title. |
-| `translucent` | `boolean` | The header floats over the content instead of taking space above it. Pad the content with [`useHeader()`](#bars-over-the-content). |
+| `translucent` | `boolean` | The header floats over the content instead of taking space above it. See [bars over the content](#bars-over-the-content). |
 | `hideBack` | `boolean` | No back button. |
 | `backTitle` | `string` | iOS: the label of the back button. Android: the back arrow's accessibility label. |
 | `tint` | `string` | The colour of the back button and the header's buttons. |
@@ -208,7 +208,11 @@ A `Screen` that no navigator holds, the content of a [`Modal`](modal) for instan
 
 ## Bars over the content
 
-With a `translucent` header or toolbar, or a `large` header, content runs under the bars. Three functions tell you how much room they take. Call them in a component's `<script>`, inside the page:
+With a `translucent` header or toolbar, or a `large` header, content runs under the bars.
+
+The screen's first vertical [`ScrollView`](scroll-view) starts below the header by itself, and its scroll offset is 0 there. Don't pad it for the header, or the gap is there twice. Pad everything else yourself: a [`List`](list), content that doesn't scroll, and the end of anything under a translucent toolbar.
+
+Three functions tell you how much room the bars take. Call them in a component's `<script>`, inside the page:
 
 | Function | Returns |
 | --- | --- |
@@ -218,15 +222,18 @@ With a `translucent` header or toolbar, or a `large` header, content runs under 
 
 ```svelte
 <script lang="ts">
-	import { Screen, ScrollView, useHeader } from 'expo-svelte';
+	import { List, Screen, Text, useHeader } from 'expo-svelte';
 
 	const header = useHeader();
+	const photos = ['Beirut', 'Cairo', 'Riyadh'];
 </script>
 
 <Screen title="Photos" header={{ translucent: true }}>
-	<ScrollView contentContainerStyle={{ paddingTop: header.height }}>
-		<!-- ... -->
-	</ScrollView>
+	<List items={photos} contentContainerStyle={{ paddingTop: header.height }}>
+		{#snippet row(photo)}
+			<Text>{photo}</Text>
+		{/snippet}
+	</List>
 </Screen>
 ```
 

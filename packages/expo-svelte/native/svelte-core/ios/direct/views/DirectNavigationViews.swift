@@ -569,6 +569,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   private var toolbarView: SvelteToolbarDirectView?
   private var modalNavWrapper: DirectNavController?
   private weak var adjustedScrollView: DirectScrollView?
+  private var adjustedForLargeTitle = false
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .screen)
@@ -599,10 +600,8 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   }
 
   public func directWillUnmount() {
-    if let prev = adjustedScrollView {
-      prev.contentInsetAdjustmentBehavior = .never
-      adjustedScrollView = nil
-    }
+    releaseScrollView()
+    adjustedScrollView = nil
     if let pc = presentedController, pc.presentingViewController != nil {
       pc.dismiss(animated: false, completion: nil)
     }
@@ -694,7 +693,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     while head < queue.count && head < maxNodes {
       let cur = queue[head]
       head += 1
-      if let sv = cur as? DirectScrollView, sv.directState.kind == .scroll {
+      if let sv = cur as? DirectScrollView, sv.directState.kind == .scroll, !sv.horizontal {
         return sv
       }
       for sub in cur.subviews where queue.count < maxNodes {
@@ -708,19 +707,26 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   // runs under the navigation bar; let UIKit inset it by the bar height and drive large-title
   // collapse so body copy never starts at `y=16` behind the header (#185).
   private func configureScrollView() {
-    let underBar = (headerView?.prefersLargeTitle == true) || (headerView?.isTranslucent == true)
+    let large = headerView?.prefersLargeTitle == true
+    let underBar = large || headerView?.isTranslucent == true
     let nextScroll = underBar ? Self.firstScrollView(in: self) : nil
-    if nextScroll === adjustedScrollView { return }
-    if let prev = adjustedScrollView {
-      prev.contentInsetAdjustmentBehavior = .never
+    if nextScroll !== adjustedScrollView || large != adjustedForLargeTitle { releaseScrollView() }
+    adjustedForLargeTitle = large
+    if nextScroll !== adjustedScrollView {
+      if #available(iOS 15.0, *) {
+        controller.setContentScrollView(nextScroll, for: .top)
+      }
+      adjustedScrollView = nextScroll
     }
-    if #available(iOS 15.0, *) {
-      controller.setContentScrollView(nextScroll, for: .top)
+    // The header of a screen inside this one is the nearer one.
+    if let nextScroll, nextScroll.headerScreen?.isDescendant(of: self) != true {
+      nextScroll.restUnderHeader(of: self)
     }
-    if let nextScroll {
-      nextScroll.contentInsetAdjustmentBehavior = .automatic
-    }
-    adjustedScrollView = nextScroll
+  }
+
+  /// A pooled scroll view may already be another screen's.
+  private func releaseScrollView() {
+    if let prev = adjustedScrollView, prev.headerScreen === self { prev.restUnderHeader(of: nil) }
   }
 
   public func applyBarConfiguration(to nav: UINavigationController, animated: Bool) {

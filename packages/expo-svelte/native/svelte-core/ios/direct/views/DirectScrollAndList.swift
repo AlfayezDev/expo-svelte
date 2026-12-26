@@ -2,7 +2,7 @@ import QuartzCore
 import UIKit
 
 /// Direct Engine scroll view (`Kind::kScroll`), named `SvelteEngineScrollView` for QA parity.
-/// `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly), and
+/// `contentInsetAdjustmentBehavior = .never` (layout owns insets explicitly) except under a header, and
 /// `suppressScrollDelegateDepth` is depth-counted so nested contentSize/prepend adjustments
 /// do not fire re-entrant `scrollViewDidScroll`.
 @objc(SvelteEngineScrollView)
@@ -10,7 +10,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   public let directState: DirectNodeState
   public var onScrollDidChange: ((CGFloat, CGFloat) -> Void)?
 
-  private var horizontal = false
+  private(set) var horizontal = false
   private var scrollThrottleMs: Double = 0
   private var lastScrollEmitMs: Double = 0
   private var snapInterval: CGFloat = 0
@@ -19,6 +19,17 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   private var snapOffsets: [CGFloat]? = nil
   private var suppressScrollDelegateDepth = 0
   private var appliedInitialOffset = false
+
+  /// The screen whose large or translucent header the content rests under.
+  private(set) weak var headerScreen: UIView?
+  /// How far the content rests below the top edge: the tallest bar seen since it was last at rest.
+  private var headerInset: CGFloat = 0
+  private var settledInset: CGFloat = 0
+  private var settledWidth: CGFloat = 0
+  private var offsetY: CGFloat = 0
+
+  /// JavaScript's offset: 0 at rest, under a header too, and the same whatever the height of the bar.
+  internal var scrollOffset: CGPoint { CGPoint(x: bounds.origin.x, y: bounds.origin.y + headerInset) }
 
   public init(tag: Int32, kind: DirectKind = .scroll) {
     self.directState = DirectNodeState(tag: tag, kind: kind)
@@ -63,16 +74,86 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 
     if !appliedInitialOffset && (props.contentOffsetX != 0 || props.contentOffsetY != 0) {
       appliedInitialOffset = true
+      offsetY = CGFloat(props.contentOffsetY)
       withSuppressedScrollDelegate {
-        bounds.origin = CGPoint(x: CGFloat(props.contentOffsetX), y: CGFloat(props.contentOffsetY))
+        bounds.origin = CGPoint(x: CGFloat(props.contentOffsetX), y: offsetY - headerInset)
       }
-      SvelteDirectBridge.updateScrollOffset(
-        forTag: directState.tag, xPt: Float(bounds.origin.x), yPt: Float(bounds.origin.y))
+      syncContentPosition()
     }
   }
 
   public func directDidUpdateLayout() {
+    // A turned device has another bar: count from the one it has now.
+    if headerScreen != nil && bounds.width != settledWidth {
+      settledWidth = bounds.width
+      headerInset = settledInset
+      offsetY = scrollOffset.y
+    }
     updateContentSizeFromChildren()
+  }
+
+  /// Lets UIKit inset the content by the bar of `screen` and collapse its large title; nil gives the top edge back.
+  internal func restUnderHeader(of screen: UIView?) {
+    guard screen !== headerScreen else { return }
+    headerScreen = screen
+    settledWidth = bounds.width
+    withSuppressedScrollDelegate {
+      contentInsetAdjustmentBehavior = screen == nil ? .never : .automatic
+      if screen == nil { contentInset.bottom = 0 }
+    }
+    settledInset = -1
+    settleUnderHeader()
+  }
+
+  public override func adjustedContentInsetDidChange() {
+    super.adjustedContentInsetDidChange()
+    settleUnderHeader()
+  }
+
+  /// Keeps JavaScript's offset when the bar changes its height. UIKit reports the inset or the scroll first, depending on the iOS version.
+  private func settleUnderHeader() {
+    let underHeader = headerScreen != nil
+    if underHeader {
+      // The bottom inset is the app's (`useSafeAreaInsets`), not UIKit's.
+      let bottom = contentInset.bottom - adjustedContentInset.bottom
+      if contentInset.bottom != bottom { withSuppressedScrollDelegate { contentInset.bottom = bottom } }
+    }
+    let top = underHeader ? adjustedContentInset.top : 0
+    guard top != settledInset else { return }
+    settledInset = top
+    headerInset = underHeader && offsetY > 0 ? max(headerInset, top) : top
+    let y = offsetY
+    updateContentSizeFromChildren()
+    offsetY = y
+    // UIKit moves a dragged page itself.
+    if !isDragging && !isDecelerating && abs(scrollOffset.y - y) > 0.01 {
+      withSuppressedScrollDelegate { contentOffset.y = y - headerInset }
+    }
+    syncContentPosition()
+  }
+
+  /// `getBoundingClientRect` subtracts where the content is, not JavaScript's offset (leaf-locked L0 update).
+  private func syncContentPosition() {
+    SvelteDirectBridge.updateScrollOffset(
+      forTag: directState.tag, xPt: Float(bounds.origin.x), yPt: Float(bounds.origin.y))
+  }
+
+  // The screen looks for its first scroll view again when one comes or goes after it was laid out.
+  public override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { enclosingScreen?.setNeedsLayout() }
+  }
+
+  public override func willMove(toWindow newWindow: UIWindow?) {
+    super.willMove(toWindow: newWindow)
+    if newWindow == nil { enclosingScreen?.setNeedsLayout() }
+  }
+
+  private var enclosingScreen: UIView? {
+    guard directState.kind == .scroll, !horizontal else { return nil }
+    var view = superview
+    while let current = view, !(current is DirectScreenView) { view = current.superview }
+    return view
   }
 
   public func prepareForDirectPoolReuse() {
@@ -87,6 +168,11 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     disableIntervalMomentum = false
     snapOffsets = nil
     appliedInitialOffset = false
+    headerScreen = nil
+    headerInset = 0
+    settledInset = 0
+    settledWidth = 0
+    offsetY = 0
     DirectStyleApplier.resetBaseViewForPoolReuse(self)
     clipsToBounds = true
     isScrollEnabled = true
@@ -108,7 +194,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 
   public func updateContentSizeFromChildren() {
     var maxX: CGFloat = bounds.width
-    var maxY: CGFloat = bounds.height
+    var maxY: CGFloat = bounds.height - headerInset
     for sub in subviews {
       guard let node = sub as? DirectNodeView else { continue }
       let st = node.directState
@@ -121,6 +207,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
       withSuppressedScrollDelegate {
         contentSize = next
       }
+      offsetY = scrollOffset.y
     }
   }
 
@@ -128,20 +215,21 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 
   public func scrollTo(x: CGFloat, y: CGFloat, animated: Bool) {
     let clampedX = max(0, min(max(0, contentSize.width - bounds.width), x))
-    let clampedY = max(0, min(max(0, contentSize.height - bounds.height), y))
+    let clampedY = max(0, min(contentSize.height - bounds.height + headerInset, y))
+    let target = CGPoint(x: clampedX, y: clampedY - headerInset)
     if animated {
-      setContentOffset(CGPoint(x: clampedX, y: clampedY), animated: true)
+      setContentOffset(target, animated: true)
     } else {
-      withSuppressedScrollDelegate {
-        bounds.origin = CGPoint(x: clampedX, y: clampedY)
-      }
+      offsetY = clampedY
+      // Not `bounds.origin`: a large title only follows `contentOffset`.
+      withSuppressedScrollDelegate { setContentOffset(target, animated: false) }
       emitScrollEvent(kind: 0, velocity: .zero)
     }
   }
 
   public func scrollToEnd(animated: Bool) {
     let targetX = horizontal ? max(0, contentSize.width - bounds.width) : bounds.origin.x
-    let targetY = horizontal ? bounds.origin.y : max(0, contentSize.height - bounds.height)
+    let targetY = horizontal ? bounds.origin.y : contentSize.height - bounds.height + headerInset
     scrollTo(x: targetX, y: targetY, animated: animated)
   }
 
@@ -150,11 +238,13 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard suppressScrollDelegateDepth == 0 else { return }
 
-    let ox = bounds.origin.x
-    let oy = bounds.origin.y
-    // Leaf-locked L0 update for `getBoundingClientRect` accuracy on every scroll frame.
-    SvelteDirectBridge.updateScrollOffset(forTag: directState.tag, xPt: Float(ox), yPt: Float(oy))
-    onScrollDidChange?(ox, oy)
+    settleUnderHeader()
+    syncContentPosition()
+    let offset = scrollOffset
+    // Moved by the bar alone.
+    if headerScreen != nil && abs(offset.y - offsetY) < 0.01 { return }
+    offsetY = offset.y
+    onScrollDidChange?(offset.x, offset.y)
 
     let nowMs = CACurrentMediaTime() * 1000.0
     if scrollThrottleMs > 0 && (nowMs - lastScrollEmitMs) < scrollThrottleMs {
@@ -175,7 +265,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     targetContentOffset: UnsafeMutablePointer<CGPoint>
   ) {
     if let offsets = snapOffsets, !offsets.isEmpty {
-      let proposed = horizontal ? targetContentOffset.pointee.x : targetContentOffset.pointee.y
+      let proposed = horizontal ? targetContentOffset.pointee.x : targetContentOffset.pointee.y + headerInset
       var best = offsets[0]
       var bestDist = abs(proposed - best)
       for cand in offsets {
@@ -183,10 +273,10 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
         if d < bestDist { bestDist = d; best = cand }
       }
       if horizontal { targetContentOffset.pointee.x = best }
-      else { targetContentOffset.pointee.y = best }
+      else { targetContentOffset.pointee.y = best - headerInset }
     } else if snapInterval > 1 {
-      let proposed = horizontal ? targetContentOffset.pointee.x : targetContentOffset.pointee.y
-      let cur = horizontal ? bounds.origin.x : bounds.origin.y
+      let proposed = horizontal ? targetContentOffset.pointee.x : targetContentOffset.pointee.y + headerInset
+      let cur = horizontal ? bounds.origin.x : scrollOffset.y
       let snapped: CGFloat
       if disableIntervalMomentum {
         let baseIdx = floor(cur / snapInterval)
@@ -197,7 +287,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
         snapped = round(proposed / snapInterval) * snapInterval
       }
       if horizontal { targetContentOffset.pointee.x = max(0, snapped) }
-      else { targetContentOffset.pointee.y = max(0, snapped) }
+      else { targetContentOffset.pointee.y = max(0, snapped) - headerInset }
     }
     emitScrollEvent(kind: 2, velocity: velocity)
   }
@@ -221,14 +311,15 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     SvelteDirectBridge.dispatchScroll(
       forTag: directState.tag,
       kind: kind,
-      offsetX: Float(bounds.origin.x),
-      offsetY: Float(bounds.origin.y),
+      offsetX: Float(scrollOffset.x),
+      offsetY: Float(scrollOffset.y),
       contentW: Float(contentSize.width),
       contentH: Float(contentSize.height),
       containerW: Float(bounds.width),
       containerH: Float(bounds.height),
       velocityX: Float(velocity.x),
-      velocityY: Float(velocity.y)
+      velocityY: Float(velocity.y),
+      headerInset: Float(headerInset)
     )
   }
 }

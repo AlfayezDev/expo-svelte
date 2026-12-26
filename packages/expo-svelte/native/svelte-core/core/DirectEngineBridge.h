@@ -96,13 +96,14 @@ inline void dispatchSurfaceConfig(
   sess.pushEvent(rec, nullptr, wake);
 }
 
+/// `offsetY` is JavaScript's: 0 at rest, also where the content rests `headerInset` below the scroll view's top. `getBoundingClientRect` needs the content's own position.
 template <typename Session, typename WakeFn>
 inline void dispatchScroll(
     Session &sess, WakeFn &&wake,
     int32_t tag, int32_t kind,
     float offsetX, float offsetY, float contentW, float contentH,
-    float containerW, float containerH, float velocityX, float velocityY) {
-  sess.core.updateScrollOffset(tag, offsetX, offsetY);
+    float containerW, float containerH, float velocityX, float velocityY, float headerInset = 0.f) {
+  sess.core.updateScrollOffset(tag, offsetX, offsetY - headerInset);
   static constexpr DirectEventKind kKinds[5] = {
       DirectEventKind::Scroll,
       DirectEventKind::ScrollBeginDrag,

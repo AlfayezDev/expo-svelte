@@ -80,7 +80,7 @@ public final class DirectMotionHost: NSObject {
       sv.onScrollDidChange = { [weak self] ox, oy in
         self?.handleScrollChange(scrollTag: tag, ox: ox, oy: oy)
       }
-      handleScrollChange(scrollTag: tag, ox: sv.bounds.origin.x, oy: sv.bounds.origin.y)
+      handleScrollChange(scrollTag: tag, ox: sv.scrollOffset.x, oy: sv.scrollOffset.y)
     }
     if graph.hasTargetBindings(forTag: tag), let view = lookupView(tag) {
       CATransaction.begin()
@@ -334,7 +334,7 @@ public final class DirectMotionHost: NSObject {
       sv.onScrollDidChange = { [weak self] ox, oy in
         self?.handleScrollChange(scrollTag: link.scrollTag, ox: ox, oy: oy)
       }
-      handleScrollChange(scrollTag: link.scrollTag, ox: sv.bounds.origin.x, oy: sv.bounds.origin.y)
+      handleScrollChange(scrollTag: link.scrollTag, ox: sv.scrollOffset.x, oy: sv.scrollOffset.y)
     }
   }
 
@@ -644,7 +644,7 @@ public final class DirectGestureHost {
           let tag = node.directState.tag
           if seenTags.insert(tag).inserted {
             let localPt = primary.location(in: node)
-            let scrollAtTop = (node as? UIScrollView).map { $0.contentOffset.y <= 0.5 } ?? true
+            let scrollAtTop = (node as? DirectScrollView).map { $0.scrollOffset.y <= 0.5 } ?? true
             arena.forEachSpec(forTag: tag) { [weak self] spec in
               guard let self else { return }
               let isEnabled = (spec.flags & (1 << 0)) != 0

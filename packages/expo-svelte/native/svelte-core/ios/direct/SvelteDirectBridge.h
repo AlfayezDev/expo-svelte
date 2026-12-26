@@ -108,7 +108,8 @@ SVELTE_DIRECT_EXPORT
                   containerW:(float)containerW
                   containerH:(float)containerH
                    velocityX:(float)velocityX
-                   velocityY:(float)velocityY;
+                   velocityY:(float)velocityY
+                 headerInset:(float)headerInset;
 
 + (void)dispatchTouchForTag:(int32_t)tag
                        kind:(int32_t)kind
