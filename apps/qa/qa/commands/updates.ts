@@ -22,6 +22,7 @@ import { easCommand, easEnvironment, easName, redact, tail, type Eas } from "../
 import { assertClearable, clearAppData, identify, resetMode, resetRelease, resetRequest } from "../lib/reset.ts";
 import { defaultPackage, platformDir, qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, updatesFailures } from "../lib/verdict.ts";
 import type { BuildFile, Launch } from "../lib/types.ts";
 import {
 	badFaults,
@@ -399,6 +400,7 @@ export async function updates(argv: string[]): Promise<void> {
 	for (const line of [...file.notes, ...scenario.notes]) console.log(`note: ${line}`);
 	for (const error of scenario.errors) console.error(`problem: ${redact(error)}`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("updates", updatesFailures(file));
 }
 
 const signed = (value: number | null) => (value === null ? "-" : `${value >= 0 ? "+" : ""}${value} ms`);

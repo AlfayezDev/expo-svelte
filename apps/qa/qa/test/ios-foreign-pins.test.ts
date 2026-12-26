@@ -42,13 +42,15 @@ describe("the iOS pin of each library, against the view trees the first iPhone r
 		for (const library of unrecorded) expect([library, library in recorded.libraries]).toEqual([library, false]);
 	});
 
-	test("the built-in blur's pin is the Swift class below its container, spelled without a module, and Android's the Kotlin class's simple name", () => {
-		expect(pins.svelteblur).toEqual({ inside: "SvelteBlurView", ios: { inside: "SvelteBlurView" } });
-		// the section's handle names the container View; the view is below it, as the entries of `SvelteQA.inspect` and `SvelteEngine.inspect` spell it (a name and a size)
-		expect(resolvePin(false, pins.svelteblur, { class: "RCTViewComponentView", views: ["SvelteBlurView 618x132 clip=bounds", "  UIVisualEffectView 618x132 clip=none"] })).toMatchObject({ there: true, name: "SvelteBlurView inside" });
-		expect(resolvePin(true, pins.svelteblur, { class: "expo.modules.svelteengine.views.EngineView", views: ["SvelteBlurView 618x132 clip=children"] })).toMatchObject({ there: true, name: "SvelteBlurView", entry: "SvelteBlurView 618x132 clip=children" });
-		// expo-blur's own view is not it, and neither is the visual-effect view alone
-		expect(resolvePin(false, pins.svelteblur, { class: "RCTViewComponentView", views: ["ExpoBlurView 618x132 clip=bounds", "  BlurEffectView 618x132 clip=none"] }).there).toBe(false);
+	test("the built-in blur's pin is Direct Engine's host class on both Android (EngineBlur) and iOS (SvelteCore.DirectBlurView)", () => {
+		expect(pins.svelteblur).toEqual({ host: "expo.modules.svelteengine.views.EngineBlur", ios: { host: "SvelteCore.DirectBlurView" } });
+		// `<BlurView>` renders `<native-blur>` directly without a Fabric wrapper container: the section's handle is the blur view itself.
+		expect(resolvePin(false, pins.svelteblur, { class: "SvelteCore.DirectBlurView", views: ["UIVisualEffectView 618x132 clip=bounds"] })).toMatchObject({ there: true, name: "SvelteCore.DirectBlurView" });
+		expect(resolvePin(true, pins.svelteblur, { class: "expo.modules.svelteengine.views.EngineBlur", views: ["EngineView 130x71 clip=none", "  EngineText 73x54 clip=none"] })).toMatchObject({ there: true, name: "expo.modules.svelteengine.views.EngineBlur" });
+		// Removed Fabric SvelteBlurView, expo-blur's ExpoBlurView, and plain EngineView do not satisfy the pin.
+		expect(resolvePin(false, pins.svelteblur, { class: "RCTViewComponentView", views: ["SvelteBlurView 618x132 clip=bounds"] }).there).toBe(false);
+		expect(resolvePin(false, pins.svelteblur, { class: "RCTViewComponentView", views: ["ExpoBlurView 618x132 clip=bounds"] }).there).toBe(false);
+		expect(resolvePin(true, pins.svelteblur, { class: "expo.modules.svelteengine.views.EngineView", views: ["SvelteBlurView 618x132 clip=children"] }).there).toBe(false);
 		expect(resolvePin(true, pins.svelteblur, { class: "x", views: ["ExpoBlurView 1x1"] }).there).toBe(false);
 	});
 

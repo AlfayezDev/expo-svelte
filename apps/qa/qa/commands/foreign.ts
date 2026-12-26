@@ -7,6 +7,7 @@ import { pressDriver } from "../lib/foreign-press.ts";
 import { runsDir } from "../lib/paths.ts";
 import { readBuilds, slug, stamp, writeRun } from "../lib/runs.ts";
 import { commonOptions, startSuite } from "../lib/suite.ts";
+import { applySuiteVerdict, foreignFailures } from "../lib/verdict.ts";
 import type { ForeignFile, ForeignLaunch, LabRun } from "../lib/types.ts";
 import { parseForeignChecks } from "../parse/foreign.ts";
 import { iosForeign } from "./ios-foreign.ts";
@@ -114,4 +115,5 @@ export async function foreign(argv: string[]): Promise<void> {
 	for (const line of describeForeign(file, { libraries: asked })) console.log(line);
 	const name = await writeRun("foreign", serial, startedAt, file);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("foreign", foreignFailures(file));
 }

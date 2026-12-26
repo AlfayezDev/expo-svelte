@@ -26,6 +26,7 @@ import { remote, remoteOk } from "../lib/iphone/mac.ts";
 import { currentSource, iosOptions, newToken, startIosSuite, type IosSession } from "../lib/iphone/session.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, resilienceFailures } from "../lib/verdict.ts";
 import type { BuildIdentity, NavigationOutcome, ResilienceFile, ResilienceStep } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 import { parseIdentity } from "../parse/ios.ts";
@@ -205,4 +206,5 @@ export async function iosResilience(argv: string[]): Promise<void> {
 	if (kept) console.log(`kept the crash reports in ${kept.slice(qaDir.length + 1)}`);
 	console.log(`resilience: ${results.length} steps, ${failed} failed, ${results.filter((step) => step.skipped !== undefined).length} skipped`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("resilience", resilienceFailures(file));
 }

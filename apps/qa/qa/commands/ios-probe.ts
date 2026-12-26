@@ -7,6 +7,7 @@ import { reportedIdentity } from "../lib/iphone/identity.ts";
 import { iosOptions, newToken, startIosSuite, type IosSession } from "../lib/iphone/session.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp } from "../lib/runs.ts";
+import { applySuiteVerdict, evaluateProbeRun, type ProbeFilePayload, type ProbeIndex } from "../lib/verdict.ts";
 import { launchArguments } from "../lib/iphone/capture.ts";
 import { sleep } from "../lib/wait.ts";
 import { parseIdentity } from "../parse/ios.ts";
@@ -45,10 +46,28 @@ export async function iosProbe(argv: string[]): Promise<void> {
 	const installed = reportedIdentity([parseIdentity(reported)], session.build, "probe");
 	if (installed === null) console.log("warning: the probe index carries no build identity: the build under probe is not verified");
 	const root = (await readdir(dir)).includes("index.json") ? dir : join(dir, "probe");
-	const index = JSON.parse(await readFile(join(root, "index.json"), "utf8")) as { probes: { name: string; error: string | null; file: string }[] };
-	for (const probe of index.probes) console.log(`  ${probe.error ? "error" : "ok   "} ${probe.name}${probe.error ? `: ${probe.error}` : ""}`);
-	await writeFile(join(dir, "summary.txt"), `${index.probes.map((probe) => `${probe.name}\t${probe.error ?? "ok"}`).join("\n")}\n`);
+	const index = JSON.parse(await readFile(join(root, "index.json"), "utf8")) as ProbeIndex;
+	const payloads: Record<string, ProbeFilePayload | null> = {};
+	for (const probe of index.probes) {
+		if (probe.error) continue;
+		try {
+			payloads[probe.file] = JSON.parse(await readFile(join(root, probe.file), "utf8")) as ProbeFilePayload;
+		} catch {
+			payloads[probe.file] = null;
+		}
+	}
+	const verdict = evaluateProbeRun(index, payloads, found.record.crashReports);
+	const summaryLines: string[] = [];
+	for (const probe of index.probes) {
+		const ownFailures = verdict.perProbe[probe.name] ?? [];
+		const status = probe.error ? "error" : ownFailures.length > 0 ? "FAIL " : "ok   ";
+		const detail = probe.error ?? (ownFailures.length > 0 ? ownFailures.join("; ") : "");
+		console.log(`  ${status} ${probe.name}${detail ? `: ${detail}` : ""}`);
+		summaryLines.push(`${probe.name}\t${detail || "ok"}`);
+	}
+	await writeFile(join(dir, "summary.txt"), `${summaryLines.join("\n")}\n`);
 	console.log(`wrote ${dir}`);
+	applySuiteVerdict("probe", verdict.failures);
 }
 
 /** Starts the probes, waits for them, brings `Documents/probe` into `dir` and ends the app; returns the build identity the probe index reported. */

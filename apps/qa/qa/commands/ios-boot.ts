@@ -7,6 +7,7 @@ import { notReported, reportedIdentity, withIdentity } from "../lib/iphone/ident
 import { currentSource, iosOptions, startIosSuite, type IosSession } from "../lib/iphone/session.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, bootFailures } from "../lib/verdict.ts";
 import type { BootDefinition, BootFile, BuildIdentity, Launch } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 import { launchFromReport, parseBootReport, type BootReport } from "../parse/ios.ts";
@@ -189,4 +190,5 @@ export async function iosBoot(argv: string[]): Promise<void> {
 	const kept = await keepCrashFiles(found, name);
 	if (kept) console.log(`kept the crash reports in ${kept.slice(qaDir.length + 1)}`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("boot", bootFailures(file));
 }

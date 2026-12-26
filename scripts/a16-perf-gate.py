@@ -181,6 +181,164 @@ def run_simpleperf_stat(device: str, package: str, duration_sec: int) -> tuple[i
     return r.returncode, out, cpus_used
 
 
+def derive_static_idle_url(url: str, explicit_static_url: str = "") -> str:
+    """Returns the static-idle route to use when separating static idle from animated screens."""
+    if explicit_static_url:
+        return explicit_static_url
+    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)", url.strip())
+    scheme = m.group(1) if m else "expo-svelte-qa://"
+    return f"{scheme}/__dev/styles/rect"
+
+
+def is_continuously_animated_url(url: str) -> bool:
+    """Screens that intentionally run an infinite foreground animation (e.g. `orbPulse` on `/__dev/scale-perf`)."""
+    return "/__dev/scale-perf" in url
+
+
+def resolve_idle_plan(
+    url: str,
+    idle_mode: str,
+    tap_before_idle: str,
+    static_idle_url: str,
+) -> dict[str, Any]:
+    """
+    Separates static-idle (`/__dev/styles/rect`) from active-vs-occluded (`/__dev/scale-perf` with `orbPulse`).
+
+    Returns a plan specifying which windows to sample:
+      - `sample_active`: sample unoccluded active window (expects frames > 0, never gated as <= 0 idle)
+      - `sample_occluded`: tap `tap_before_idle` and gate occluded idle strictly (<= max_idle_frames, <= max_idle_cpu)
+      - `sample_static`: gate static idle strictly on `static_url` (or current screen if `static_url` is empty)
+    """
+    animated = is_continuously_animated_url(url)
+    if idle_mode == "static":
+        return {
+            "mode": "static",
+            "sample_active": False,
+            "sample_occluded": False,
+            "sample_static": True,
+            "static_url": static_idle_url or (derive_static_idle_url(url) if animated else ""),
+        }
+    if idle_mode == "occluded":
+        return {
+            "mode": "occluded",
+            "sample_active": animated,
+            "sample_occluded": True,
+            "sample_static": bool(static_idle_url),
+            "static_url": static_idle_url,
+        }
+    if idle_mode == "active":
+        return {
+            "mode": "active",
+            "sample_active": True,
+            "sample_occluded": False,
+            "sample_static": False,
+            "static_url": "",
+        }
+    # auto mode:
+    if tap_before_idle:
+        return {
+            "mode": "occluded",
+            "sample_active": animated,
+            "sample_occluded": True,
+            "sample_static": bool(static_idle_url),
+            "static_url": static_idle_url,
+        }
+    if animated:
+        return {
+            "mode": "active+static",
+            "sample_active": True,
+            "sample_occluded": False,
+            "sample_static": True,
+            "static_url": derive_static_idle_url(url, static_idle_url),
+        }
+    return {
+        "mode": "static",
+        "sample_active": False,
+        "sample_occluded": False,
+        "sample_static": True,
+        "static_url": static_idle_url,
+    }
+
+
+def evaluate_gates(
+    *,
+    scrub: bool,
+    frame_summary: dict[str, Any],
+    input_summary: dict[str, Any],
+    gfx_meta: dict[str, Any],
+    max_frame_ms: float,
+    max_p99_ms: float,
+    max_p95_ms: float,
+    max_input_ms: float,
+    max_idle_frames: int,
+    max_idle_cpu: float,
+    static_idle: dict[str, Any] | None = None,
+    occluded_idle: dict[str, Any] | None = None,
+    active_window: dict[str, Any] | None = None,
+    simpleperf_sec: int = 0,
+    simpleperf_rc: int = 0,
+) -> list[str]:
+    """Pure fail-closed gate evaluator for tail frame time, input latency, and separated idle/occluded/active windows."""
+    failures: list[str] = []
+    if scrub and frame_summary["count"] == 0:
+        failures.append("zero frame samples collected during --scrub workload")
+    if scrub and input_summary["count"] == 0:
+        failures.append("zero input samples collected during --scrub workload")
+    if gfx_meta.get("dropped_outliers", 0) > 0:
+        failures.append(f"dropped {gfx_meta['dropped_outliers']} >5000ms outlier frames (ANR/freeze)")
+    if frame_summary["count"] > 0:
+        if frame_summary["max_ms"] > max_frame_ms:
+            failures.append(f"max frame time {frame_summary['max_ms']} ms > {max_frame_ms} ms")
+        if frame_summary["p99_ms"] > max_p99_ms:
+            failures.append(f"1% low (p99) frame time {frame_summary['p99_ms']} ms > {max_p99_ms} ms")
+        if frame_summary["p95_ms"] > max_p95_ms:
+            failures.append(f"p95 frame time {frame_summary['p95_ms']} ms > {max_p95_ms} ms")
+    if input_summary["count"] > 0 and input_summary["max_ms"] > max_input_ms:
+        failures.append(f"Input max {input_summary['max_ms']} ms > {max_input_ms} ms")
+
+    def check_strict_idle(label: str, sample: dict[str, Any]) -> None:
+        frames = int(sample.get("frames", -1))
+        cpu = float(sample.get("cpu_pct", -1.0))
+        if frames < 0:
+            failures.append(f"failed to parse {label} frames from dumpsys gfxinfo")
+        elif frames > max_idle_frames:
+            failures.append(f"{label} rendered frames {frames} > {max_idle_frames}")
+        if cpu < 0.0:
+            failures.append(f"failed to sample {label} cpu_pct from /proc/<pid>/stat (process died?)")
+        elif cpu > max_idle_cpu:
+            failures.append(f"{label} CPU {cpu}% > {max_idle_cpu}%")
+
+    if static_idle is not None:
+        check_strict_idle("Static idle", static_idle)
+    if occluded_idle is not None:
+        check_strict_idle("Occluded idle", occluded_idle)
+    if active_window is not None:
+        frames = int(active_window.get("frames", -1))
+        cpu = float(active_window.get("cpu_pct", -1.0))
+        if frames < 0:
+            failures.append("failed to parse Active window frames from dumpsys gfxinfo")
+        elif frames == 0:
+            failures.append("Active animated window rendered 0 frames (animation did not run)")
+        if cpu < 0.0:
+            failures.append("failed to sample Active window cpu_pct from /proc/<pid>/stat (process died?)")
+    if static_idle is None and occluded_idle is None and active_window is None:
+        failures.append("no idle or active window was sampled")
+
+    if simpleperf_sec > 0 and simpleperf_rc != 0:
+        failures.append(f"simpleperf stat exited non-zero (rc={simpleperf_rc})")
+    return failures
+
+
+def sample_window(device: str, package: str, pid: int, duration_sec: float) -> dict[str, Any]:
+    """Resets gfxinfo and measures rendered frames + process CPU % over `duration_sec`."""
+    adb(device, ["shell", "dumpsys", "gfxinfo", package, "reset"], timeout=10, check=True)
+    cpu_pct = measure_idle_cpu_pct(device, pid, duration_sec)
+    gfx = adb(device, ["shell", "dumpsys", "gfxinfo", package], timeout=15, check=True).stdout
+    m_fr = re.search(r"Total frames rendered:\s*(\d+)", gfx)
+    frames = int(m_fr.group(1)) if m_fr else -1
+    return {"frames": frames, "cpu_pct": cpu_pct, "duration_sec": duration_sec}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Galaxy A16 tail-first + simpleperf hardware perf gate")
     ap.add_argument("--device", default="R58Y90KNGRP", help="ADB serial (default: Galaxy A16 R58Y90KNGRP)")
@@ -190,18 +348,38 @@ def main() -> int:
     ap.add_argument("--compile-aot", action="store_true", help="Run cmd package compile -m speed before measuring")
     ap.add_argument("--scrub", action="store_true", help="Drive horizontal scrub + scroll gesture workload")
     ap.add_argument("--swipes", type=int, default=8, help="Number of gesture sweeps during workload")
-    ap.add_argument("--idle-sec", type=float, default=3.0, help="Seconds to sample idle CPU %%")
-    ap.add_argument("--tap-before-idle", default="", help="Optional X,Y pixel tap before idle CPU sampling (e.g. open occlusion modal)")
+    ap.add_argument("--idle-sec", type=float, default=3.0, help="Seconds to sample idle/occluded/active CPU %%")
+    ap.add_argument(
+        "--idle-mode",
+        choices=["auto", "static", "occluded", "active"],
+        default="auto",
+        help=(
+            "Idle sampling mode: 'auto' separates static idle (/__dev/styles/rect) from animated screens "
+            "(/__dev/scale-perf) and uses occluded idle when --tap-before-idle is given; "
+            "'static' gates a static route; 'occluded' requires --tap-before-idle; 'active' checks live animation only."
+        ),
+    )
+    ap.add_argument(
+        "--static-idle-url",
+        default="",
+        help="Optional static screen URI for strict 0-frame idle verification (defaults to <scheme>:///__dev/styles/rect when --url is continuously animated)",
+    )
+    ap.add_argument("--tap-before-idle", default="", help="Optional X,Y pixel tap before occluded idle sampling (e.g. open occlusion modal)")
     ap.add_argument("--simpleperf", type=int, default=0, help="Optional simpleperf stat duration in seconds")
     ap.add_argument("--gate", action="store_true", help="Fail non-zero if tail/input/idle gates breach")
     ap.add_argument("--max-frame-ms", type=float, default=24.0, help="Gate max worst-frame time (ms)")
     ap.add_argument("--max-p99-ms", type=float, default=18.5, help="Gate max 1%% low (p99) frame time (ms)")
     ap.add_argument("--max-p95-ms", type=float, default=16.67, help="Gate max p95 frame time (ms)")
     ap.add_argument("--max-input-ms", type=float, default=4.0, help="Gate max Input stage time (ms)")
-    ap.add_argument("--max-idle-frames", type=int, default=0, help="Gate max rendered frames during idle/occluded window")
-    ap.add_argument("--max-idle-cpu", type=float, default=10.0, help="Gate max idle CPU %% (1-core %%; RN 0.86 Android Choreographer baseline is ~6-9%%)")
+    ap.add_argument("--max-idle-frames", type=int, default=0, help="Gate max rendered frames during static/occluded idle window")
+    ap.add_argument("--max-idle-cpu", type=float, default=10.0, help="Gate max static/occluded idle CPU %% (1-core %%; RN Android Choreographer baseline is ~6-9%%)")
     ap.add_argument("--json-out", default="", help="Optional path to write JSON metrics")
     args = ap.parse_args()
+
+    idle_plan = resolve_idle_plan(args.url, args.idle_mode, args.tap_before_idle, args.static_idle_url)
+    if idle_plan["sample_occluded"] and not args.tap_before_idle:
+        print("ERROR: --idle-mode=occluded requires --tap-before-idle X,Y", file=sys.stderr)
+        return 2
 
     if args.compile_aot:
         adb(args.device, ["shell", "cmd", "package", "compile", "-m", "speed", "-f", args.package], timeout=120, check=True)
@@ -251,16 +429,36 @@ def main() -> int:
     frame_summary = summarize_tail_first(frame_ms)
     input_summary = summarize_tail_first(input_ms)
 
-    if args.tap_before_idle:
+    active_window: dict[str, Any] | None = None
+    occluded_idle: dict[str, Any] | None = None
+    static_idle: dict[str, Any] | None = None
+
+    if idle_plan["sample_active"]:
+        active_window = sample_window(args.device, args.package, pid, args.idle_sec)
+
+    if idle_plan["sample_occluded"]:
         tx, ty = [p.strip() for p in args.tap_before_idle.split(",", 1)]
         adb(args.device, ["shell", "input", "tap", tx, ty], timeout=10, check=True)
         time.sleep(1.0)
+        occluded_idle = sample_window(args.device, args.package, pid, args.idle_sec)
 
-    adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package, "reset"], timeout=10, check=True)
-    idle_cpu = measure_idle_cpu_pct(args.device, pid, args.idle_sec)
-    idle_gfx = adb(args.device, ["shell", "dumpsys", "gfxinfo", args.package], timeout=15, check=True).stdout
-    m_idle_fr = re.search(r"Total frames rendered:\s*(\d+)", idle_gfx)
-    idle_frames = int(m_idle_fr.group(1)) if m_idle_fr else -1
+    if idle_plan["sample_static"]:
+        static_url = idle_plan["static_url"]
+        if static_url and static_url != args.url:
+            adb(
+                args.device,
+                ["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", static_url, args.package],
+                timeout=25,
+                check=True,
+            )
+            time.sleep(1.5)
+            pid = get_pid(args.device, args.package) or pid
+        static_idle = sample_window(args.device, args.package, pid, args.idle_sec)
+        static_idle["url"] = static_url or args.url
+
+    primary_idle = occluded_idle if occluded_idle is not None else (static_idle if static_idle is not None else active_window)
+    idle_frames = int(primary_idle["frames"]) if primary_idle is not None else -1
+    idle_cpu = float(primary_idle["cpu_pct"]) if primary_idle is not None else -1.0
     sp_rc, sp_out, sp_cpus_used = run_simpleperf_stat(args.device, args.package, args.simpleperf) if args.simpleperf > 0 else (0, "", None)
 
     report = {
@@ -272,8 +470,12 @@ def main() -> int:
         "gfx_meta": gfx_meta,
         "frame_tail_first": frame_summary,
         "input_tail_first": input_summary,
+        "idle_mode": idle_plan["mode"],
         "idle_frames": idle_frames,
         "idle_cpu_pct": idle_cpu,
+        "static_idle": static_idle,
+        "occluded_idle": occluded_idle,
+        "active_window": active_window,
         "simpleperf_rc": sp_rc,
         "simpleperf_cpus_used": sp_cpus_used,
         "simpleperf_stat": sp_out,
@@ -281,7 +483,7 @@ def main() -> int:
 
     print(f"=== A16 Hardware Tail-First Perf Report ({args.device} / {args.package}) ===")
     print(
-        f"AOT status : {aot_status} (pid={pid}, screen={w_px}x{h_px}, "
+        f"AOT status : {aot_status} (pid={pid}, screen={w_px}x{h_px}, idle_mode={idle_plan['mode']}, "
         f"dropped_flagged={gfx_meta.get('dropped_flagged', 0)}, dropped_outliers={gfx_meta.get('dropped_outliers', 0)})"
     )
     print(
@@ -294,7 +496,12 @@ def main() -> int:
         f"Input ms   : max={input_summary['max_ms']} ms | p99={input_summary['p99_ms']} ms | "
         f"p95={input_summary['p95_ms']} ms | p50={input_summary['p50_ms']} ms [n={input_summary['count']}]"
     )
-    print(f"Idle window: frames={idle_frames}, cpu={idle_cpu}% (over {args.idle_sec}s)")
+    if active_window is not None:
+        print(f"Active win : frames={active_window['frames']}, cpu={active_window['cpu_pct']}% (over {args.idle_sec}s; unoccluded animation)")
+    if occluded_idle is not None:
+        print(f"Occluded   : frames={occluded_idle['frames']}, cpu={occluded_idle['cpu_pct']}% (over {args.idle_sec}s; modal occluded)")
+    if static_idle is not None:
+        print(f"Static idle: frames={static_idle['frames']}, cpu={static_idle['cpu_pct']}% (over {args.idle_sec}s; {static_idle.get('url') or 'current screen'})")
     if sp_out:
         print(f"--- simpleperf stat (rc={sp_rc}, cpus_used={sp_cpus_used}) ---")
         for ln in sp_out.splitlines()[:18]:
@@ -305,33 +512,23 @@ def main() -> int:
             json.dump(report, fh, indent=2)
 
     if args.gate:
-        failures: list[str] = []
-        # Fail closed when telemetry is missing or the process died.
-        if args.scrub and frame_summary["count"] == 0:
-            failures.append("zero frame samples collected during --scrub workload")
-        if args.scrub and input_summary["count"] == 0:
-            failures.append("zero input samples collected during --scrub workload")
-        if gfx_meta.get("dropped_outliers", 0) > 0:
-            failures.append(f"dropped {gfx_meta['dropped_outliers']} >5000ms outlier frames (ANR/freeze)")
-        if frame_summary["count"] > 0:
-            if frame_summary["max_ms"] > args.max_frame_ms:
-                failures.append(f"max frame time {frame_summary['max_ms']} ms > {args.max_frame_ms} ms")
-            if frame_summary["p99_ms"] > args.max_p99_ms:
-                failures.append(f"1% low (p99) frame time {frame_summary['p99_ms']} ms > {args.max_p99_ms} ms")
-            if frame_summary["p95_ms"] > args.max_p95_ms:
-                failures.append(f"p95 frame time {frame_summary['p95_ms']} ms > {args.max_p95_ms} ms")
-        if input_summary["count"] > 0 and input_summary["max_ms"] > args.max_input_ms:
-            failures.append(f"Input max {input_summary['max_ms']} ms > {args.max_input_ms} ms")
-        if idle_frames < 0:
-            failures.append("failed to parse idle_frames from dumpsys gfxinfo")
-        elif idle_frames > args.max_idle_frames:
-            failures.append(f"Idle rendered frames {idle_frames} > {args.max_idle_frames}")
-        if idle_cpu < 0.0:
-            failures.append("failed to sample idle_cpu_pct from /proc/<pid>/stat (process died?)")
-        elif idle_cpu > args.max_idle_cpu:
-            failures.append(f"Idle CPU {idle_cpu}% > {args.max_idle_cpu}%")
-        if args.simpleperf > 0 and sp_rc != 0:
-            failures.append(f"simpleperf stat exited non-zero (rc={sp_rc})")
+        failures = evaluate_gates(
+            scrub=args.scrub,
+            frame_summary=frame_summary,
+            input_summary=input_summary,
+            gfx_meta=gfx_meta,
+            max_frame_ms=args.max_frame_ms,
+            max_p99_ms=args.max_p99_ms,
+            max_p95_ms=args.max_p95_ms,
+            max_input_ms=args.max_input_ms,
+            max_idle_frames=args.max_idle_frames,
+            max_idle_cpu=args.max_idle_cpu,
+            static_idle=static_idle,
+            occluded_idle=occluded_idle,
+            active_window=active_window,
+            simpleperf_sec=args.simpleperf,
+            simpleperf_rc=sp_rc,
+        )
         if failures:
             print("GATE FAIL  : " + "; ".join(failures), file=sys.stderr)
             return 1

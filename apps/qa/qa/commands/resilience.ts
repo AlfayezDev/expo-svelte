@@ -21,6 +21,7 @@ import {
 	type PlannedStep,
 } from "../lib/resilience.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, resilienceFailures } from "../lib/verdict.ts";
 import { cases } from "../lib/screens.ts";
 import { commonOptions, startSuite } from "../lib/suite.ts";
 import type { ResilienceFile, ResilienceStep } from "../lib/types.ts";
@@ -239,4 +240,5 @@ export async function resilience(argv: string[]): Promise<void> {
 	console.log(`resilience: ${steps.length} steps, ${failed} failed`);
 	console.log(`wrote qa/runs/${name}.json`);
 	reportRestore(notes);
+	applySuiteVerdict("resilience", resilienceFailures(file));
 }

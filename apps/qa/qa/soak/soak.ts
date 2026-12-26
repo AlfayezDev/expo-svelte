@@ -15,6 +15,7 @@ import { currentSource } from "../lib/git.ts";
 import { lockFor, reexecUnderLock } from "../lib/lock.ts";
 import { defaultPackage, qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun, writeSideRun } from "../lib/runs.ts";
+import { applySuiteVerdict, soakFailures } from "../lib/verdict.ts";
 import type { MemSample, SoakFile } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 import { findEngineWarnings, findFaults, isJsFatal, parseLine } from "../parse/logcat.ts";
@@ -279,4 +280,5 @@ export async function soak(argv: string[]): Promise<void> {
 		console.log(`  ${key.padEnd(30)} ${value ?? "not measured"}`);
 	for (const crash of crashes.slice(0, 5)) console.log(`  crash: ${crash.slice(0, 200)}`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("soak", soakFailures(file));
 }

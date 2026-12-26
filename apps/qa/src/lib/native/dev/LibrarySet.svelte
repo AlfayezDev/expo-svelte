@@ -160,6 +160,7 @@
     <View style={{ gap: 4 }}>
       <Text style={{ color: theme.muted, fontSize: 12 }}>{titles[kind]}</Text>
       <View style={box} collapsable={false} ref={keep(boxes, kind)}>
+        <svelte:boundary>
         {#if kind === "image"}
           <ExpoImage source={libraryLab.image === "red" ? labImageRed : libraryLab.image === "blue" ? labImageBlue : labImage} placeholder={libraryLab.image === "default" ? "blurhash:/LEHV6nWB2yk8pyo0adR*.7kCMdnj/32/32" : undefined}
             contentFit="cover" transition={libraryLab.image === "default" ? 150 : 0} cachePolicy="memory-disk" alt="Lab image" style={{ flex: 1 }} ref={keep(hosts, kind)}
@@ -300,6 +301,12 @@
             {/if}
           </View>
         {/if}
+        {#snippet failed(cause)}
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 8 }}>
+            <Text style={{ color: theme.muted, fontSize: 12 }}>{titles[kind]} unavailable: {cause instanceof Error ? cause.message : String(cause)}</Text>
+          </View>
+        {/snippet}
+        </svelte:boundary>
       </View>
     </View>
   {/each}

@@ -35,6 +35,8 @@ const smokePlugins: NonNullable<ExpoConfig["plugins"]> = !smoke ? [] : [
   // Before `expo-notifications` and Adjust (mods run last-listed first): takes out the push entitlement and the StoreKit link they add, which
   // the Personal Team that signs the QA iPhone's builds cannot sign.
   "./qa/smoke-personal-team.cjs",
+  // Aligns third-party Android library subprojects whose hardcoded `compileSdk` is below 36 (e.g. `mixpanel-react-native` at 34).
+  "./qa/smoke-android-sdk.cjs",
   "expo-notifications",
   "@config-plugins/react-native-adjust",
   // Firebase's iOS pods build as static frameworks (RNFirebase's requirement; a real app does the same). The HMS library resolves

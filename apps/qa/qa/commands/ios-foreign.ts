@@ -10,6 +10,7 @@ import { currentSource, iosOptions, readIosBuild, startIosSuite } from "../lib/i
 import { describeRun } from "../lib/lab-run.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, foreignFailures } from "../lib/verdict.ts";
 import type { BuildIdentity, ForeignBundle, ForeignFile, ForeignLaunch, LabRun } from "../lib/types.ts";
 import { iosLabOnce } from "./ios-lab.ts";
 
@@ -112,4 +113,5 @@ export async function iosForeign(argv: string[]): Promise<void> {
 	const kept = await keepCrashFiles(found, name);
 	if (kept) console.log(`kept the crash reports in ${kept.slice(qaDir.length + 1)}`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("foreign", foreignFailures(file));
 }

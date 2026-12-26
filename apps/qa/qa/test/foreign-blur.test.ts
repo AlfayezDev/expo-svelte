@@ -174,7 +174,7 @@ function device(model: Model, { blurs = true, canBlur = blurs, frozen = false, w
 		skip: (name: string, why: string) => { recorded.push({ name: `skipped ${name}`, passed: false, detail: why }); },
 		until: async (test: () => boolean) => test(),
 		pause: async (milliseconds: number) => { clock += milliseconds; },
-		inspect: () => ({ owner: "engine", class: "expo.modules.svelteengine.views.EngineView", width: width * 3, height: H * 3, x: 0, y: 0, attached: true, shown: true, visibility: 0, alpha: 1, density: 3, text: "", views: [`SvelteBlurView ${width * 3}x${H * 3} clip=children`], surfaces: [], parent: "", clip: "children" }),
+		inspect: () => ({ owner: "engine", class: onAndroid ? "expo.modules.svelteengine.views.EngineBlur" : "SvelteCore.DirectBlurView", width: width * 3, height: H * 3, x: 0, y: 0, attached: true, shown: true, visibility: 0, alpha: 1, density: 3, text: "", views: [], surfaces: [], parent: "", clip: "children" }),
 		rect: async () => ({ x: 0, y: 0, width, height: H }),
 		point: async (_host: unknown, fx: number, fy: number) => [(width / 2 - chip.width / 2 + chip.width * fx) / width, (chip.y + chip.height * fy) / H],
 		look: async (points: readonly (readonly [number, number])[]): Promise<Look | null> => {

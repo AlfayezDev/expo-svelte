@@ -7,6 +7,7 @@ import { describeLaunch, namesFor, resultFrom, runValue, scenarioNamesFrom } fro
 import { currentSource } from "../git.ts";
 import { qaDir, runsDir } from "../paths.ts";
 import { slug, stamp, writeRun } from "../runs.ts";
+import { applySuiteVerdict, gesturesFailures } from "../verdict.ts";
 import { sleep } from "../wait.ts";
 import { appProcesses, readAppFile, terminateApp } from "./device.ts";
 import { describeStories, storiesFrom, type TraceAction, type TraceFile } from "./gesture-trace.ts";
@@ -520,5 +521,6 @@ export async function iosGestures(argv: string[]): Promise<void> {
 	const kept = await keepCrashFiles(found, name);
 	if (kept) console.log(`kept the crash reports in ${kept.slice(qaDir.length + 1)}`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("gestures", gesturesFailures(file));
 }
 

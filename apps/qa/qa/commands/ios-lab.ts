@@ -9,6 +9,7 @@ import { currentSource, iosOptions, newToken, startIosSuite, type IosSession } f
 import { describeRun, stressRequested } from "../lib/lab-run.ts";
 import { qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
+import { applySuiteVerdict, labFailures } from "../lib/verdict.ts";
 import type { BuildIdentity, LabFile, LabRun } from "../lib/types.ts";
 import { sleep } from "../lib/wait.ts";
 
@@ -123,4 +124,5 @@ export async function iosLab(argv: string[]): Promise<void> {
 	const kept = await keepCrashFiles(found, name);
 	if (kept) console.log(`kept the crash reports in ${kept.slice(qaDir.length + 1)}`);
 	console.log(`wrote qa/runs/${name}.json`);
+	applySuiteVerdict("lab", labFailures(file));
 }
