@@ -253,6 +253,7 @@ public final class DirectModalView: UIView, DirectNodeView {
     if wantsVisible { presentRetryCount = 0 }
     if modalState == .presented {
       updateRootOcclusion(wantsVisible && !transparent)
+      modalVC?.updateTransparent(transparent)
     }
     scheduleSyncPresentation()
   }
@@ -375,7 +376,9 @@ public final class DirectModalView: UIView, DirectNodeView {
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 1, width: 0, height: 0)
       }
       if vc.presentingViewController == nil && presenter.presentedViewController !== vc {
-        // UIKit refused presentation without running completion; roll back and retry once presenter settles.
+        // UIKit refused presentation without running completion; detach `contentHost` from the
+        // discarded controller's root view, roll back, and retry once presenter settles.
+        vc.detachContentHostIfOwned()
         modalState = .idle
         modalVC = nil
         if wantsVisible && !pendingDelete && presentRetryCount < 40 {
@@ -474,7 +477,7 @@ private final class DirectModalContentContainer: UIView {
 
 private final class DirectModalViewController: UIViewController {
   private let contentHost: DirectModalContentContainer
-  private let transparent: Bool
+  private var transparent: Bool
   var onEscapeRequestClose: (() -> Void)?
 
   init(contentHost: DirectModalContentContainer, transparent: Bool) {
@@ -488,8 +491,43 @@ private final class DirectModalViewController: UIViewController {
   }
 
   override func loadView() {
-    contentHost.backgroundColor = transparent ? .clear : .systemBackground
-    view = contentHost
+    // Never assign the long-lived `contentHost` directly to `self.view`: UIKit enforces a strict
+    // 1:1 `UIViewController` <-> root `UIView._viewDelegate` invariant, so refused-present retries
+    // or rapid dismiss->re-present while UIKit still retains a prior VC aborts in
+    // `-[UIView __setViewDelegate:]` (#175). Allocate a fresh root view per controller instance
+    // and reparent `contentHost` as a full-bounds subview instead.
+    let root = UIView()
+    root.backgroundColor = transparent ? .clear : .systemBackground
+    root.accessibilityViewIsModal = true
+    contentHost.backgroundColor = .clear
+    if contentHost.superview !== root {
+      contentHost.removeFromSuperview()
+      root.addSubview(contentHost)
+    }
+    contentHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    contentHost.frame = root.bounds
+    view = root
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    // Guard ownership so a tearing-down VC never clobbers `contentHost` after a newer VC attaches it.
+    if contentHost.superview === view && contentHost.frame != view.bounds {
+      contentHost.frame = view.bounds
+    }
+  }
+
+  func updateTransparent(_ isTransparent: Bool) {
+    transparent = isTransparent
+    if isViewLoaded {
+      view.backgroundColor = isTransparent ? .clear : .systemBackground
+    }
+  }
+
+  func detachContentHostIfOwned() {
+    if isViewLoaded && contentHost.superview === view {
+      contentHost.removeFromSuperview()
+    }
   }
 
   override func accessibilityPerformEscape() -> Bool {
