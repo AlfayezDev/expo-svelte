@@ -616,16 +616,30 @@ describe("capabilities.push on iOS: a push that wakes the app mounts no screen",
     expect(removePushAppDelegate(earlier)).toBe(template);
   });
 
-  test("it goes with the navigation patch, in either order, and each leaves the other's text alone", () => {
+  test("it goes with the navigation patch, in either order, emits internal import SvelteCore once, and each leaves the other's text alone (#186)", () => {
     const navigationFirst = applyPushAppDelegate(applyAppDelegate(template));
     const pushFirst = applyAppDelegate(applyPushAppDelegate(template));
     expect(navigationFirst).toContain("SvelteNavigationRestoration.shouldSave(coder)");
     expect(navigationFirst).toContain("SveltePushBackgroundLaunch.start(");
+    // Deduplicated: `internal import SvelteCore` appears exactly once in either ordering.
+    expect(navigationFirst.match(/import SvelteCore/g)).toHaveLength(1);
+    expect(pushFirst.match(/import SvelteCore/g)).toHaveLength(1);
+    expect(pushFirst).toBe(navigationFirst);
     // The two blocks sit in different places (the property section, the launch), so the order the mods run in does not matter.
     expect(applyPushAppDelegate(navigationFirst)).toBe(navigationFirst);
     expect(applyAppDelegate(pushFirst)).toBe(pushFirst);
+    expect(removePushAppDelegate(navigationFirst)).toBe(applyAppDelegate(template));
+    expect(removePushAppDelegate(pushFirst)).toBe(applyAppDelegate(template));
     expect(removePushAppDelegate(navigationFirst).replace(/^internal import SvelteCore .*\n/gm, "").replace(/\n {2}\/\/ Svelte native: navigation state restoration[\s\S]*?end of navigation state restoration/, "")).toBe(template);
     expect(pushFirst.split("\n").length).toBe(navigationFirst.split("\n").length);
+    // Healing an older prebuild that had duplicate imports collapses back to a single import.
+    const duplicated = navigationFirst.replace(
+      /^(internal import SvelteCore .*)$/m,
+      "$1\ninternal import SvelteCore // Svelte native: push, a launch in the background starts the React host and no screen (generated, do not edit)",
+    );
+    expect(duplicated.match(/import SvelteCore/g)).toHaveLength(2);
+    expect(applyAppDelegate(duplicated).match(/import SvelteCore/g)).toHaveLength(1);
+    expect(applyPushAppDelegate(duplicated).match(/import SvelteCore/g)).toHaveLength(1);
   });
 
   test("a template without the place it was written for stops the prebuild and says what it looked for", () => {

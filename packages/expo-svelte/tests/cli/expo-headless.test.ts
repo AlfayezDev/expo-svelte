@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRunOncePlugin } from "expo/config-plugins";
 import { expoTemplateSceneDelegate } from "./support/app-delegate.ts";
-import { applyAppDelegate, applySceneDelegate, applyHeadlessApplication, applyHeadlessSettings, applyMainActivity, applyPodfileAutolinkingExclude, leaveOutOfAutoPlugins, headlessExcludedPackages, headlessPackageSource, onDemandPackageSource } from "../../src/expo.ts";
+import withExpoSvelte, { applyAppDelegate, applySceneDelegate, applyHeadlessApplication, applyHeadlessPodfile, applyHeadlessSettings, applyMainActivity, applyPodfileAutolinkingExclude, applyXcodeViteEnv, leaveOutOfAutoPlugins, headlessExcludedPackages, headlessPackageSource, onDemandPackageSource, resolveXcodeNodeBinary } from "../../src/expo.ts";
 
 const application = `class MainApplication {
   override val reactHost: ReactHost by lazy {
@@ -506,5 +506,81 @@ describe("built-in live direction & locales config plugin helpers", () => {
     applyAndroidAdaptiveConfig(optedOut as never, false);
     expect(optedOut.manifest.application[0].activity[0].$["android:configChanges"]).toBe("keyboard");
     expect(optedOut.manifest.application[0].activity[0].$["android:resizeableActivity"]).toBe("false");
+  });
+});
+
+describe("iOS config plugin parity & multi-Node hygiene (#186)", () => {
+  test("applyXcodeViteEnv pins NODE_BINARY and prepends its bin dir to PATH ahead of CLI_PATH, safely quoted and idempotent", () => {
+    const empty = applyXcodeViteEnv("", true, "/opt/homebrew/bin/node");
+    expect(empty).toContain('export NODE_BINARY="/opt/homebrew/bin/node"');
+    expect(empty).toContain('export PATH="/opt/homebrew/bin:$PATH"');
+    expect(empty.indexOf('export NODE_BINARY=')).toBeLessThan(empty.indexOf('export PATH='));
+    expect(empty.indexOf('export PATH=')).toBeLessThan(empty.indexOf('export CLI_PATH='));
+    expect(applyXcodeViteEnv(empty, true, "/opt/homebrew/bin/node")).toBe(empty);
+    expect(applyXcodeViteEnv(empty, false)).toBe("");
+
+    // Safely double-quotes paths containing spaces or shell metacharacters.
+    const spaced = applyXcodeViteEnv("export FOO=1\n", true, "/Users/Jane Doe/fnm/$node/bin/node");
+    expect(spaced).toContain('export NODE_BINARY="/Users/Jane Doe/fnm/\\$node/bin/node"');
+    expect(spaced).toContain('export PATH="/Users/Jane Doe/fnm/\\$node/bin:$PATH"');
+    expect(applyXcodeViteEnv(spaced, true, "/Users/Jane Doe/fnm/$node/bin/node")).toBe(spaced);
+    expect(applyXcodeViteEnv(spaced, false)).toBe("export FOO=1\n");
+
+    // Default call with no explicit nodeBinary still exports NODE_BINARY and PATH.
+    const auto = applyXcodeViteEnv("", true);
+    expect(auto).toMatch(/^export NODE_BINARY=".+"$/m);
+    expect(auto).toMatch(/^export PATH=".+:\$PATH"$/m);
+    expect(applyXcodeViteEnv(auto, true)).toBe(auto);
+  });
+
+  test("resolveXcodeNodeBinary prefers active Node >= 22 and skips legacy Node 20 ahead of Homebrew/NVM Node", () => {
+    // Active process is already Node >= 22 -> uses execPath directly.
+    expect(resolveXcodeNodeBinary({ execPath: "/opt/homebrew/bin/node", nodeVersion: "24.1.0" })).toBe("/opt/homebrew/bin/node");
+
+    // Multi-Node Mac where /usr/local/bin/node (v20) precedes /opt/homebrew/bin/node (v24) in PATH.
+    const versions: Record<string, number> = { "/usr/local/bin/node": 20, "/opt/homebrew/bin/node": 24 };
+    expect(resolveXcodeNodeBinary({
+      execPath: "/usr/local/bin/node",
+      nodeVersion: "20.18.0",
+      pathEnv: "/usr/local/bin:/opt/homebrew/bin",
+      exists: (p) => p in versions,
+      probeVersion: (p) => versions[p] ?? null,
+    })).toBe("/opt/homebrew/bin/node");
+
+    // Non-node runtime (e.g. bun) falls back to searching PATH / Homebrew for Node >= 22.
+    expect(resolveXcodeNodeBinary({
+      execPath: "/home/pc/.bun/bin/bun",
+      nodeVersion: "24.0.0",
+      pathEnv: "/usr/local/bin",
+      fallbackPaths: ["/opt/homebrew/bin/node"],
+      exists: (p) => p in versions,
+      probeVersion: (p) => versions[p] ?? null,
+    })).toBe("/opt/homebrew/bin/node");
+  });
+
+  test("applyHeadlessPodfile and withExpoSvelte mirror headlessExcludedPackages into iOS Podfile with Android parity", async () => {
+    const once = applyHeadlessPodfile(podfile);
+    for (const pkg of headlessExcludedPackages) expect(once).toContain(`"${pkg}"`);
+    expect(once).toContain("@expo/dom-webview");
+    expect(once).toContain("@expo/log-box");
+    expect(once).toContain("use_expo_modules!(exclude: expo_svelte_exclude)");
+    expect(once).toContain("config_command += expo_svelte_exclude.flat_map { |name| ['--exclude', name] }");
+    expect(applyHeadlessPodfile(once)).toBe(once);
+
+    // Extra packages merge cleanly without duplicates (same semantics as applyHeadlessSettings).
+    const withExtra = applyHeadlessPodfile(podfile, ["react-native-mmkv", "expo-updates"]);
+    expect(withExtra.match(/"expo-updates"/g)).toHaveLength(1);
+    expect(withExtra).toContain('"react-native-mmkv"');
+    expect(applyHeadlessPodfile(withExtra, ["react-native-mmkv", "expo-updates"])).toBe(withExtra);
+
+    // End-to-end withExpoSvelte iOS Podfile mod applies headless exclusions even when autolinkingExclude is omitted.
+    const cfg = withExpoSvelte({ name: "Test", slug: "test", android: { package: "com.test.app" }, ios: { bundleIdentifier: "com.test.app" } }, undefined) as {
+      mods?: { ios?: { podfile?: (c: object) => Promise<{ modResults: { contents: string } }> } };
+    };
+    const mod = cfg.mods?.ios?.podfile;
+    expect(mod).toBeDefined();
+    const res = await mod!({ modRequest: {}, modResults: { contents: podfile } });
+    for (const pkg of headlessExcludedPackages) expect(res.modResults.contents).toContain(`"${pkg}"`);
+    expect(res.modResults.contents).toBe(once);
   });
 });

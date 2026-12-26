@@ -410,7 +410,8 @@ const holdBlock = new RegExp(`\\n${escapeText(holdBegin)}\\n[\\s\\S]*?${escapeTe
 const oldHoldHead = new RegExp(`\\n${escapeText(oldHoldBegin)}\\n[\\s\\S]*?${escapeText(oldHoldOpen)}(?=\\n)`);
 const oldHoldTail = new RegExp(`\\n${escapeText(oldHoldClose)}\\n${escapeText(oldHoldEnd)}(?=\\n)`);
 // The import of an earlier version of the capability named the module of the separate package (`SveltePush`): an AppDelegate it wrote is cleaned the same way, or it would stop the build.
-const holdImportLine = new RegExp(`^internal import (?:SvelteCore|SveltePush) (?:${escapeText(holdImportComment)}|${escapeText(oldHoldImportComment)})\\n`, "m");
+const holdImportLine = new RegExp(`^internal import (?:SvelteCore|SveltePush) (?:${escapeText(holdImportComment)}|${escapeText(oldHoldImportComment)})\\n`, "gm");
+const anySvelteCoreImport = /^[ \t]*(?:(?:internal|public|package|private|fileprivate) |@_exported |@preconcurrency )*import SvelteCore\b/m;
 
 /**
  * `AppDelegate.swift` without what `applyPushAppDelegate` wrote (the block in `didFinishLaunching`, and the import of the module that holds it): the template's own text again. A file that has
@@ -460,6 +461,9 @@ export function applyPushAppDelegate(contents: string): string {
     "",
     "",
   ].join("\n");
+  if (anySvelteCoreImport.test(stripped)) {
+    return `${stripped.slice(0, last.index)}${block}${stripped.slice(last.index)}`;
+  }
   const importEnd = lastImport.index + lastImport[0].length;
   return `${stripped.slice(0, importEnd)}\n${holdImport}${stripped.slice(importEnd, last.index)}${block}${stripped.slice(last.index)}`;
 }
