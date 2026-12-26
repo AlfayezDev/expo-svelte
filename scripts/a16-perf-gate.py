@@ -445,13 +445,15 @@ def main() -> int:
     if idle_plan["sample_static"]:
         static_url = idle_plan["static_url"]
         if static_url and static_url != args.url:
+            adb(args.device, ["shell", "am", "force-stop", args.package], timeout=15)
+            time.sleep(0.5)
             adb(
                 args.device,
                 ["shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", static_url, args.package],
                 timeout=25,
                 check=True,
             )
-            time.sleep(1.5)
+            time.sleep(2.0)
             pid = get_pid(args.device, args.package) or pid
         static_idle = sample_window(args.device, args.package, pid, args.idle_sec)
         static_idle["url"] = static_url or args.url
