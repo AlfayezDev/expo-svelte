@@ -155,6 +155,8 @@ interface PanDriveMirror {
   readonly rubberLinearEnd: number;
   readonly rubberFactor: number;
   startVal: number;
+  /** The translation at activation: `addStart` counts from there. */
+  startDelta: number;
 }
 
 interface GestureCallbacks {
@@ -170,16 +172,18 @@ interface GestureCallbacks {
   readonly driveFocalX?: MotionValue;
   readonly driveFocalY?: MotionValue;
   readonly isRotation?: boolean;
+  /** From ACTIVE to END or CANCEL: native writes the driven values. */
+  active?: boolean;
 }
 
+/** Mirrors `RulesJniPack.h::evalGesturePanDrivePacked` and `GestureArenaCore.h::mapPanDrive`. */
 function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
   const scale = m.drive.scale ?? 1;
   const scaled = delta * scale;
   let val: number;
   if (m.drive.mode === "addStart") {
-    val = m.startVal + scaled;
+    val = m.startVal + (delta - m.startDelta) * scale;
   } else if (m.drive.mode === "rubber") {
-    // Exact mirror of C++ `GestureArenaCore.h::mapPanDrive` (`kDriveRubber`).
     const lin = m.rubberLinearEnd > 1 ? m.rubberLinearEnd : 1;
     const fac = m.rubberFactor < 0.05 ? 0.05 : m.rubberFactor > 1 ? 1 : m.rubberFactor;
     if (scaled <= 0) {
@@ -195,6 +199,21 @@ function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
   if (typeof m.drive.min === "number" && Number.isFinite(m.drive.min) && val < m.drive.min) val = m.drive.min;
   if (typeof m.drive.max === "number" && Number.isFinite(m.drive.max) && val > m.drive.max) val = m.drive.max;
   return val;
+}
+
+function startDrive(m: PanDriveMirror | undefined, delta: number): void {
+  if (!m) return;
+  m.startVal = m.drive.value.value;
+  m.startDelta = delta;
+}
+
+function syncDrives(cbs: GestureCallbacks, ev: NativeGestureEvent): void {
+  if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
+  if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
+  if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+  if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
+  if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
+  if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
 }
 
 let nextGestureId = 1;
@@ -270,38 +289,28 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
   };
   switch (ev.phase) {
     case GESTURE_PHASE_BEGIN:
+      cbs.active = false;
       cbs.onBegin?.(ev);
       return true;
     case GESTURE_PHASE_ACTIVE:
-      if (cbs.driveX) cbs.driveX.startVal = cbs.driveX.drive.value.value;
-      if (cbs.driveY) cbs.driveY.startVal = cbs.driveY.drive.value.value;
+      cbs.active = true;
+      startDrive(cbs.driveX, ev.translationX);
+      startDrive(cbs.driveY, ev.translationY);
       cbs.onActive?.(ev);
       return true;
     case GESTURE_PHASE_UPDATE:
-      if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
-      if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
-      if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
-      if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
-      if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
-      if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
+      syncDrives(cbs, ev);
       cbs.onUpdate?.(ev);
       return true;
     case GESTURE_PHASE_END:
-      if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
-      if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
-      if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
-      if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
-      if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
-      if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
+      syncDrives(cbs, ev);
+      cbs.active = false;
       cbs.onEnd?.(ev);
       return true;
     case GESTURE_PHASE_CANCEL:
-      if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
-      if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
-      if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
-      if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
-      if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
-      if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
+      // A touch that never became the gesture ends here too: native wrote no value for it, and its event holds placeholders.
+      if (cbs.active) syncDrives(cbs, ev);
+      cbs.active = false;
       cbs.onCancel?.(ev);
       return true;
     default:
@@ -391,8 +400,8 @@ export function attachPanGesture(target: MotionTargetRef, config: PanGestureConf
       onUpdate: config.onUpdate,
       onEnd: config.onEnd,
       onCancel: config.onCancel,
-      driveX: dx ? { drive: dx, rubberLinearEnd, rubberFactor, startVal: dx.value.value } : undefined,
-      driveY: dy ? { drive: dy, rubberLinearEnd, rubberFactor, startVal: dy.value.value } : undefined,
+      driveX: dx ? { drive: dx, rubberLinearEnd, rubberFactor, startVal: dx.value.value, startDelta: 0 } : undefined,
+      driveY: dy ? { drive: dy, rubberLinearEnd, rubberFactor, startVal: dy.value.value, startDelta: 0 } : undefined,
     },
     (gid, tag, enabled) => {
       let flags = 0;

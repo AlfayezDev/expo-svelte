@@ -407,8 +407,8 @@ class EngineGestureHost(
             GestureArenaCoreJni.PAN_ACTIVATE -> {
               cancelLongPress()
               activeCandIndex = i
-              candStartTxVal[i] = if (candDriveTxId[i] > 0) motion.readValue(candDriveTxId[i]) else 0f
-              candStartTyVal[i] = if (candDriveTyId[i] > 0) motion.readValue(candDriveTyId[i]) else 0f
+              candStartTxVal[i] = catchValue(candDriveTxId[i])
+              candStartTyVal[i] = catchValue(candDriveTyId[i])
               candStartDxDp[i] = dxDp
               candStartDyDp[i] = dyDp
               candArmed[i] = 0
@@ -628,6 +628,14 @@ class EngineGestureHost(
     rotAccumDeg = 0f
     rotActiveOffsetDeg = 0f
     return wasActive
+  }
+
+  /** The value a drag takes over. What animates it stops here, so its finish reaches JavaScript before ACTIVE does. */
+  private fun catchValue(id: Int): Float {
+    if (id <= 0) return 0f
+    val value = motion.readValue(id)
+    motion.setFromGesture(id, value)
+    return value
   }
 
   private fun applyPanDrive(h: Long, candIdx: Int, dxDp: Float, dyDp: Float, view: View?) {

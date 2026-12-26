@@ -14,7 +14,7 @@ import {
   GESTURE_PHASE_UPDATE,
   resetGestureJsStateForTest,
 } from "../../src/direct/gestures.ts";
-import { createMotionValue, flushMotion, resetMotionJsStateForTest } from "../../src/direct/motion.ts";
+import { createMotionValue, dispatchMotionFinishEvent, flushMotion, resetMotionJsStateForTest } from "../../src/direct/motion.ts";
 import type { GlobalDirectEngineJsi } from "../../src/direct/jsi-transport.ts";
 
 describe("Direct Engine gestures (#176 parity)", () => {
@@ -66,6 +66,45 @@ describe("Direct Engine gestures (#176 parity)", () => {
     expect(dispatchNativeGestureEvent({ target: 0x40020100, gestureId: pan.gestureId, phase: GESTURE_PHASE_CANCEL })).toBe(true);
     expect(events).toEqual(["begin", "cancel"]);
     pan.dispose();
+  });
+
+  test("a cancel before activation leaves the driven values alone, one after it brings them up to date", () => {
+    installMockEngine();
+    const x = createMotionValue(120);
+    const scale = createMotionValue(2.5);
+    const rotate = createMotionValue(30);
+    const target = { tag: 0x40020100 };
+    const pan = attachPanGesture(target, { driveX: { value: x, mode: "addStart" } });
+    const pinch = attachPinchGesture(target, { scaleValue: scale });
+    const rotation = attachRotationGesture(target, { rotationValue: rotate });
+    const send = (gesture: { gestureId: number }, phase: number, payload = {}) => dispatchNativeGestureEvent({ gestureId: gesture.gestureId, phase, ...payload });
+    const values = () => [x.value, scale.value, rotate.value];
+
+    for (const gesture of [pan, pinch, rotation]) {
+      send(gesture, GESTURE_PHASE_BEGIN);
+      send(gesture, GESTURE_PHASE_CANCEL, { translationX: 0, scale: 1 });
+    }
+    expect(values()).toEqual([120, 2.5, 30]);
+
+    for (const gesture of [pan, pinch, rotation]) send(gesture, GESTURE_PHASE_BEGIN);
+    send(pan, GESTURE_PHASE_ACTIVE, { translationX: 10 });
+    send(pinch, GESTURE_PHASE_ACTIVE, { scale: 2.5 });
+    send(rotation, GESTURE_PHASE_ACTIVE, { translationX: 30 });
+    send(pan, GESTURE_PHASE_CANCEL, { translationX: 60 });
+    send(pinch, GESTURE_PHASE_CANCEL, { scale: 3 });
+    send(rotation, GESTURE_PHASE_CANCEL, { translationX: 45 });
+    expect(values()).toEqual([170, 3, 45]);
+  });
+
+  test("a drag that catches a running animation goes on from the value its finish reports", () => {
+    installMockEngine();
+    const x = createMotionValue(0);
+    const pan = attachPanGesture({ tag: 0x40020100 }, { driveX: { value: x, mode: "addStart" } });
+    x.spring(300);
+    dispatchMotionFinishEvent(x.id, 1, false, 140);
+    dispatchNativeGestureEvent({ gestureId: pan.gestureId, phase: GESTURE_PHASE_ACTIVE, translationX: 10 });
+    dispatchNativeGestureEvent({ gestureId: pan.gestureId, phase: GESTURE_PHASE_END, translationX: 60 });
+    expect(x.value).toBe(190);
   });
 
   test("Tap onCancel + LongPress onCancel fire cleanly on drift or early lift", () => {

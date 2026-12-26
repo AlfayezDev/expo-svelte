@@ -906,8 +906,8 @@ public final class DirectGestureHost {
           activePans[i].active = true
           activePans[i].startDxPt = dx
           activePans[i].startDyPt = dy
-          activePans[i].startTxVal = spec.driveTxId > 0 ? motion.value(forNodeId: spec.driveTxId) : 0
-          activePans[i].startTyVal = spec.driveTyId > 0 ? motion.value(forNodeId: spec.driveTyId) : 0
+          activePans[i].startTxVal = catchValue(spec.driveTxId)
+          activePans[i].startTyVal = catchValue(spec.driveTyId)
           emitGesture(spec: spec, phase: 1, stateFlags: 0, tx: dx, ty: dy, vx: activePans[i].velX, vy: activePans[i].velY, winPt: winPt)
         }
       }
@@ -1068,6 +1068,14 @@ public final class DirectGestureHost {
     activePinches.removeAll()
     activeRotations.removeAll()
     trackedTouches.removeAll()
+  }
+
+  /// The value a drag takes over. What animates it stops here, so its finish reaches JavaScript before ACTIVE does.
+  private func catchValue(_ id: Int32) -> Float {
+    guard id > 0 else { return 0 }
+    let value = motion.value(forNodeId: id)
+    _ = motion.setValue(value, forNodeId: id)
+    return value
   }
 
   private func drivePanMotion(pan: inout ActivePan, dx: Float, dy: Float) {
