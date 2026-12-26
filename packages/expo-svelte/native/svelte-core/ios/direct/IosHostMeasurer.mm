@@ -164,41 +164,22 @@ UIFont *buildFont(float sizePt, int32_t weight, bool italic, const std::string &
     }
   }
 
-  // OpenType / AAT fontVariant bits (bit 0: small-caps, bit 1: oldstyle-nums, bit 2: lining-nums,
-  // bit 3: tabular-nums, bit 4: proportional-nums).
+  // Bits of React Native's `FontVariant`, as in `TextLayouts.kt`; 6 to 25 are the stylistic sets.
   if (fontVariant != 0) {
-    NSMutableArray<NSDictionary<UIFontDescriptorFeatureKey, NSNumber *> *> *features =
-        [NSMutableArray arrayWithCapacity:4];
-    if ((fontVariant & (1 << 0)) != 0) {
+    NSMutableArray<NSDictionary<UIFontDescriptorFeatureKey, NSNumber *> *> *features = [NSMutableArray array];
+    const auto add = [&](int bit, int type, int selector) {
+      if ((fontVariant & (1 << bit)) == 0) return;
       [features addObject:@{
-        UIFontFeatureTypeIdentifierKey : @(kLowerCaseType),
-        UIFontFeatureSelectorIdentifierKey : @(kLowerCaseSmallCapsSelector),
+        UIFontFeatureTypeIdentifierKey : @(type),
+        UIFontFeatureSelectorIdentifierKey : @(selector),
       }];
-    }
-    if ((fontVariant & (1 << 1)) != 0) {
-      [features addObject:@{
-        UIFontFeatureTypeIdentifierKey : @(kNumberCaseType),
-        UIFontFeatureSelectorIdentifierKey : @(kLowerCaseNumbersSelector),
-      }];
-    }
-    if ((fontVariant & (1 << 2)) != 0) {
-      [features addObject:@{
-        UIFontFeatureTypeIdentifierKey : @(kNumberCaseType),
-        UIFontFeatureSelectorIdentifierKey : @(kUpperCaseNumbersSelector),
-      }];
-    }
-    if ((fontVariant & (1 << 3)) != 0) {
-      [features addObject:@{
-        UIFontFeatureTypeIdentifierKey : @(kNumberSpacingType),
-        UIFontFeatureSelectorIdentifierKey : @(kMonospacedNumbersSelector),
-      }];
-    }
-    if ((fontVariant & (1 << 4)) != 0) {
-      [features addObject:@{
-        UIFontFeatureTypeIdentifierKey : @(kNumberSpacingType),
-        UIFontFeatureSelectorIdentifierKey : @(kProportionalNumbersSelector),
-      }];
-    }
+    };
+    add(1, kLowerCaseType, kLowerCaseSmallCapsSelector);
+    add(2, kNumberCaseType, kLowerCaseNumbersSelector);
+    add(3, kNumberCaseType, kUpperCaseNumbersSelector);
+    add(4, kNumberSpacingType, kMonospacedNumbersSelector);
+    add(5, kNumberSpacingType, kProportionalNumbersSelector);
+    for (int set = 1; set <= 20; ++set) add(5 + set, kStylisticAlternativesType, kStylisticAltOneOnSelector * set);
     if (features.count > 0) {
       desc = [desc fontDescriptorByAddingAttributes:@{
         UIFontDescriptorFeatureSettingsAttribute : features,

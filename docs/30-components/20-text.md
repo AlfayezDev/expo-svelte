@@ -32,7 +32,7 @@ A `Text` without a `color` has the system's text colour, in the app's light or d
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `children` | `Snippet` | | The text, and nested `Text`s. |
-| `style` | `TextStyle` | | `color`, `fontSize`, `fontWeight`, `fontFamily`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `textDecorationLine`, `textTransform`, and the layout keys of a `View`. |
+| `style` | `TextStyle` | | `color`, `fontSize`, `fontWeight`, `fontFamily`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `textDecorationLine`, `textTransform`, `fontVariant`, `textShadowColor`, `textShadowOffset`, `textShadowRadius`, and the layout keys of a `View`. |
 | `class` | `ClassValue` | | A list of classes: a string, an array or an object, as on a DOM element in Svelte. Their style goes under `style`, which wins. Needs the `css` option ([Classes](styling#classes)). |
 | `numberOfLines` | `number` | | Cuts the text to this many lines. |
 | `ellipsizeMode` | `'head' \| 'middle' \| 'tail' \| 'clip'` | `'tail'` | Where the ellipsis goes when the text is cut. |
@@ -49,7 +49,7 @@ It also takes the other props of React Native's [`Text`](https://reactnative.dev
 
 ## Nested text
 
-A nested `Text` inherits the style of the one around it and overrides what it sets. Only the outer `Text` is a box: nested ones flow inside its lines, and their layout keys (padding, margin, width) don't apply.
+A nested `Text` inherits the style of the one around it and overrides what it sets. Only the outer `Text` is a box: nested ones flow inside its lines, and their layout keys (padding, margin, width) don't apply. The `backgroundColor` of a nested `Text` is drawn behind its words, and its `opacity` applies to them.
 
 A nested `Text` with `onPress` is a link inside a sentence:
 

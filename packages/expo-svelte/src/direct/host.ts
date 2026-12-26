@@ -22,6 +22,7 @@ import type { DirectHostContext, DirectRect } from "./host-context.ts";
 import {
   argbToCssHex,
   collectPlainText,
+  deriveTextExtras,
   ELLIPSIZE_CODE,
   EMPTY_ATTRS,
   EMPTY_CLAMP,
@@ -47,6 +48,7 @@ import {
   SCROLL_DEFAULT_HORIZ_STYLE,
   SCROLL_DEFAULT_VERT_STYLE,
   TEXT_ALIGN_CODE,
+  TEXT_HAS_BACKGROUND,
   TEXT_TRANSFORM_CODE,
   type DirectHostHandle,
   type DirectResizeListener,
@@ -136,12 +138,7 @@ function resolveParagraphEllipsize(
   return raw ? (ELLIPSIZE_CODE[raw] ?? 0) : 0;
 }
 
-function makeTextFragment(
-  text: string,
-  inherited: TextInheritedStyle,
-  targetTag: number,
-  backgroundColor?: number,
-): EncodedTextFragment {
+function makeTextFragment(text: string, inherited: TextInheritedStyle, targetTag: number): EncodedTextFragment {
   return {
     text,
     fontSizeDp: inherited.fontSizeDp,
@@ -153,11 +150,11 @@ function makeTextFragment(
     lineHeightDp: inherited.lineHeightDp,
     allowFontScaling: inherited.allowFontScaling,
     maxFontSizeMultiplier: inherited.maxFontSizeMultiplier,
-    flags: inherited.textFlags,
+    flags: inherited.textFlags | (inherited.extras?.backgroundColor ? TEXT_HAS_BACKGROUND : 0),
     transform: inherited.textTransform,
     targetTag,
     isLink: false,
-    ...(backgroundColor !== undefined ? { backgroundColor } : {}),
+    ...inherited.extras,
   };
 }
 
@@ -953,8 +950,10 @@ export class DirectHost {
         letterSpacingEm: undefined,
         allowFontScaling: true,
         maxFontSizeMultiplier: 0,
+        textAlign: 0,
         textTransform: 0,
         textFlags: 0,
+        extras: undefined,
         dir: undefined,
       };
 
@@ -1968,7 +1967,7 @@ export class DirectHost {
               const ellipsize = maxLines > 0 ? (ELLIPSIZE_CODE[parentRec.clampMode ?? "tail"] ?? 0) : 0;
 
               this.writer.setTextFragments(run.tag, {
-                alignment: 0,
+                alignment: inherited.textAlign,
                 maxLines,
                 ellipsize,
                 breakStrategy: 1,
@@ -2017,6 +2016,7 @@ export class DirectHost {
   }
 
   private deriveTextStyle(base: TextInheritedStyle, style: StyleObject, attrs: Readonly<Record<string, unknown>>): TextInheritedStyle {
+    const extras = deriveTextExtras(base.extras, style);
     // Zero-allocation fast path for plain layout containers (`<native-view>`) that carry no inheritable text props.
     if (
       style.color === undefined &&
@@ -2028,12 +2028,14 @@ export class DirectHost {
       style.fontFamily === undefined &&
       style.letterSpacing === undefined &&
       style.lineHeight === undefined &&
+      style.textAlign === undefined &&
       style.textTransform === undefined &&
       style.textDecorationLine === undefined &&
       style.writingDirection === undefined &&
       attrs.allowFontScaling === undefined &&
       attrs.maxFontSizeMultiplier === undefined &&
-      attrs.dir === undefined
+      attrs.dir === undefined &&
+      extras === base.extras
     ) {
       return base;
     }
@@ -2077,6 +2079,7 @@ export class DirectHost {
     const allowFontScaling = typeof attrs.allowFontScaling === "boolean" ? attrs.allowFontScaling : base.allowFontScaling;
     const maxFontSizeMultiplier =
       typeof attrs.maxFontSizeMultiplier === "number" ? attrs.maxFontSizeMultiplier : base.maxFontSizeMultiplier;
+    const textAlign = typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : base.textAlign;
     const textTransform =
       typeof style.textTransform === "string" && Object.hasOwn(TEXT_TRANSFORM_CODE, style.textTransform)
         ? TEXT_TRANSFORM_CODE[style.textTransform]!
@@ -2106,8 +2109,10 @@ export class DirectHost {
       letterSpacingEm,
       allowFontScaling,
       maxFontSizeMultiplier,
+      textAlign,
       textTransform,
       textFlags,
+      extras,
       dir,
     };
   }
@@ -2126,7 +2131,7 @@ export class DirectHost {
     rec.inlineSpanTags = null;
     rec.inlineSpanNodes = null;
     const first = node.firstChild;
-    if (first && first.kind === "text" && first.nextSibling === null) {
+    if (first && first.kind === "text" && first.nextSibling === null && inherited.extras === undefined) {
       this.releaseRemovedSpans(rec, prevSpanNodes, null);
       const rawText = first.textValue;
       if (rawText.length > 0) {
@@ -2135,11 +2140,10 @@ export class DirectHost {
         const ellipsize = resolveParagraphEllipsize(attrs, rec, aboveClamp, maxLines);
         const prefix = resolveTextBidiPrefix(attrs, style, inherited, rawText);
         const textOut = prefix ? `${prefix}${rawText}` : rawText;
-        const align = typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0;
         const fam = inherited.fontFamily ? resolveFontFamilyForText(inherited.fontFamily, textOut) : undefined;
         this.writer.setTextSingleFragment(
           rec.tag,
-          align,
+          inherited.textAlign,
           maxLines,
           ellipsize,
           style.includeFontPadding !== false,
@@ -2197,9 +2201,8 @@ export class DirectHost {
       }
     }
 
-    const align = typeof style.textAlign === "string" ? (TEXT_ALIGN_CODE[style.textAlign] ?? 0) : 0;
     return {
-      alignment: align,
+      alignment: inherited.textAlign,
       maxLines,
       ellipsize,
       breakStrategy: 1,
@@ -2225,11 +2228,15 @@ export class DirectHost {
   ): void {
     const attrs = resolveNodeAttrs(ch.peekProps(), density);
     const spanStyle = flattenStyle([attrs.style, ch.dom?.inline]);
-    const spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
-    const spanBg =
-      typeof spanStyle.backgroundColor === "string" || typeof spanStyle.backgroundColor === "number"
-        ? parseColorArgb(spanStyle.backgroundColor)
-        : undefined;
+    let spanInherited = this.deriveTextStyle(inherited, spanStyle, attrs);
+    const hasBackground = typeof spanStyle.backgroundColor === "string" || typeof spanStyle.backgroundColor === "number";
+    const hasOpacity = typeof spanStyle.opacity === "number";
+    if (hasBackground || hasOpacity) {
+      const above = spanInherited.extras;
+      const backgroundColor = hasBackground ? parseColorArgb(spanStyle.backgroundColor as string | number) : above?.backgroundColor;
+      const opacity = hasOpacity ? (above?.opacity ?? 1) * Math.min(1, Math.max(0, spanStyle.opacity as number)) : above?.opacity;
+      spanInherited = { ...spanInherited, extras: { ...above, backgroundColor, opacity } };
+    }
     const isLink = typeof attrs.href === "string" || typeof attrs.onPress === "function" || ch.listeners.has("press") || ch.listeners.has("Press");
     let spanTag = this.virtualSpanTagByNode.get(ch);
     const isNewSpan = spanTag === undefined;
@@ -2263,7 +2270,7 @@ export class DirectHost {
     else owner.inlineSpanNodes.push(ch);
     this.syncSpanRef(ch, attrs.ref ?? null);
     const startLen = out.length;
-    this.collectTextFragments(ch, owner, spanTag, spanInherited, true, density, newlyCommittedSpans, out, spanBg);
+    this.collectTextFragments(ch, owner, spanTag, spanInherited, true, density, newlyCommittedSpans, out);
     if (isLink) {
       for (let k = startLen; k < out.length; k++) {
         out[k] = { ...out[k]!, isLink: true };
@@ -2280,15 +2287,14 @@ export class DirectHost {
     density: number,
     newlyCommittedSpans: NativeNode[],
     out: EncodedTextFragment[],
-    backgroundColor?: number,
   ): void {
     for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
       if (ch.kind === "text") {
         if (ch.textValue.length === 0) continue;
         const txt = nestedSpan && inherited.dir ? wrapInlineBidi(ch.textValue, inherited.dir) : ch.textValue;
-        out.push(makeTextFragment(txt, inherited, paragraphTag, backgroundColor));
+        out.push(makeTextFragment(txt, inherited, paragraphTag));
       } else if (isTransparentNode(ch)) {
-        this.collectTextFragments(ch, owner, paragraphTag, inherited, nestedSpan, density, newlyCommittedSpans, out, backgroundColor);
+        this.collectTextFragments(ch, owner, paragraphTag, inherited, nestedSpan, density, newlyCommittedSpans, out);
       } else if (ch.kind === "element" && ch.name === "native-text") {
         this.collectInlineSpan(ch, owner, inherited, density, newlyCommittedSpans, out);
       }

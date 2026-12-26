@@ -2,7 +2,9 @@
 
 import type { NativeNode } from "../renderer.ts";
 import type { HtmlDir } from "../runtime/bidi.ts";
+import { parseColorArgb } from "../runtime/color-parse.ts";
 import { resolveFontForText } from "../runtime/font-stack.ts";
+import type { EncodedTextFragment } from "./command-wire.ts";
 import type { DirectRect } from "./host-context.ts";
 import type { StyleObject } from "./style-atoms.ts";
 import { Kind, type KindValue } from "./wire-constants.ts";
@@ -44,6 +46,12 @@ export interface DirectSurfaceConfig {
   rtl: boolean;
 }
 
+/** What a fragment can have besides its font and colour. A background and an opacity are only ever a nested text's: any other text's are its view's. */
+export type TextExtras = Pick<
+  EncodedTextFragment,
+  "backgroundColor" | "opacity" | "shadowColor" | "shadowDxDp" | "shadowDyDp" | "shadowRadiusDp" | "fontVariant"
+>;
+
 export interface TextInheritedStyle {
   color: number;
   hasExplicitColor: boolean;
@@ -57,8 +65,10 @@ export interface TextInheritedStyle {
   letterSpacingEm: number | undefined;
   allowFontScaling: boolean;
   maxFontSizeMultiplier: number;
+  textAlign: number;
   textTransform: number;
   textFlags: number;
+  extras: TextExtras | undefined;
   dir: HtmlDir | undefined;
 }
 
@@ -262,6 +272,50 @@ export function parseFontWeight(raw: unknown): number {
   return 0;
 }
 
+/** The bit of a fragment's `flags` that says it has a background; 1 is an underline, 2 a line through. */
+export const TEXT_HAS_BACKGROUND = 4;
+
+const FONT_VARIANTS: readonly string[] = [
+  "small-caps", "oldstyle-nums", "lining-nums", "tabular-nums", "proportional-nums",
+  ...["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen",
+    "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"].map((n) => `stylistic-${n}`),
+];
+
+/** React Native's `FontVariant` bits (the first name is bit 1) of a list of names, or of a string of them. */
+function parseFontVariant(raw: unknown): number {
+  const names: unknown[] = typeof raw === "string" ? raw.split(" ") : Array.isArray(raw) ? raw : [];
+  let bits = 0;
+  for (const name of names) {
+    const index = FONT_VARIANTS.indexOf(name as string);
+    if (index >= 0) bits |= 2 << index;
+  }
+  return bits;
+}
+
+/** The colour of a text shadow without one, on Android and iOS. */
+const TEXT_SHADOW_COLOR = 0x55000000;
+
+/** The text shadow and the font variant of a style over the ones it inherits; `base` when it has neither. */
+export function deriveTextExtras(base: TextExtras | undefined, style: StyleObject): TextExtras | undefined {
+  const { fontVariant, textShadowColor: color, textShadowOffset, textShadowRadius: radius } = style;
+  const hasShadow = color !== undefined || textShadowOffset !== undefined || radius !== undefined;
+  if (fontVariant === undefined && !hasShadow) return base;
+  const offset = textShadowOffset as { width?: unknown; height?: unknown } | null | undefined;
+  const dp = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+  return {
+    ...base,
+    ...(fontVariant !== undefined ? { fontVariant: parseFontVariant(fontVariant) } : {}),
+    ...(hasShadow
+      ? {
+          shadowColor: typeof color === "string" || typeof color === "number" ? parseColorArgb(color) : (base?.shadowColor ?? TEXT_SHADOW_COLOR),
+          shadowDxDp: offset === undefined ? base?.shadowDxDp : dp(offset?.width),
+          shadowDyDp: offset === undefined ? base?.shadowDyDp : dp(offset?.height),
+          shadowRadiusDp: radius === undefined ? base?.shadowRadiusDp : dp(radius),
+        }
+      : {}),
+  };
+}
+
 /** Resolves CSS multi-font fallback stack (`"Inter, ReadexPro, sans-serif"`) for a fragment's text script. */
 export function resolveFontFamilyForText(fontFamily: string | undefined, text: string): string | undefined {
   if (!fontFamily) return undefined;
@@ -345,9 +399,24 @@ export function sameTextInherited(a: TextInheritedStyle | null, b: TextInherited
     a.letterSpacingEm === b.letterSpacingEm &&
     a.allowFontScaling === b.allowFontScaling &&
     a.maxFontSizeMultiplier === b.maxFontSizeMultiplier &&
+    a.textAlign === b.textAlign &&
     a.textTransform === b.textTransform &&
     a.textFlags === b.textFlags &&
-    a.dir === b.dir
+    a.dir === b.dir &&
+    sameTextExtras(a.extras, b.extras)
+  );
+}
+
+function sameTextExtras(a: TextExtras | undefined, b: TextExtras | undefined): boolean {
+  return (
+    a === b ||
+    (a?.backgroundColor === b?.backgroundColor &&
+      a?.opacity === b?.opacity &&
+      a?.shadowColor === b?.shadowColor &&
+      a?.shadowDxDp === b?.shadowDxDp &&
+      a?.shadowDyDp === b?.shadowDyDp &&
+      a?.shadowRadiusDp === b?.shadowRadiusDp &&
+      a?.fontVariant === b?.fontVariant)
   );
 }
 

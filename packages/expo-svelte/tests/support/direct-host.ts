@@ -59,6 +59,12 @@ export type DecodedTextFragment = {
   targetTag: number;
   isLink: boolean;
   backgroundColor?: number;
+  opacity?: number;
+  shadowColor?: number;
+  shadowDxDp?: number;
+  shadowDyDp?: number;
+  shadowRadiusDp?: number;
+  fontVariant?: number;
 };
 
 export type CommitRecord = {
@@ -1071,11 +1077,17 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
               const transform = cmds[cursorRef.i++]!;
               const targetTag = cmds[cursorRef.i++]!;
               const isLink = cmds[cursorRef.i++]! !== 0;
-              let backgroundColor: number | undefined;
+              const extra: Partial<DecodedTextFragment> = {};
               if ((rawFlags & FRAG_HAS_EXTRA) !== 0) {
                 const bg = cmds[cursorRef.i++]!;
-                if (bg !== 0) backgroundColor = bg;
-                cursorRef.i += 6;
+                if (bg !== 0) extra.backgroundColor = bg;
+                const opacity = bitsToFloat(cmds[cursorRef.i++]!);
+                if (!Number.isNaN(opacity)) extra.opacity = opacity;
+                extra.shadowDxDp = bitsToFloat(cmds[cursorRef.i++]!);
+                extra.shadowDyDp = bitsToFloat(cmds[cursorRef.i++]!);
+                extra.shadowRadiusDp = bitsToFloat(cmds[cursorRef.i++]!);
+                extra.shadowColor = cmds[cursorRef.i++]!;
+                extra.fontVariant = cmds[cursorRef.i++]!;
               }
               frags.push({
                 text,
@@ -1092,7 +1104,7 @@ export function createDirectTestHost(options: DirectTestHostOptions = {}): Direc
                 transform,
                 targetTag,
                 isLink,
-                ...(backgroundColor !== undefined ? { backgroundColor } : {}),
+                ...extra,
               });
             }
             const node = nodesByTag.get(tag);

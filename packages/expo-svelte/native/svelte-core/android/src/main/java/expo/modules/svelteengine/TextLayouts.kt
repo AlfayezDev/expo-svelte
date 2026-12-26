@@ -534,6 +534,7 @@ object TextLayouts {
     lineHeightsPx: FloatArray,
     flags: IntArray,
     transforms: IntArray,
+    variants: IntArray,
     align: Int,
     maxLines: Int,
     ellipsize: Int,
@@ -580,6 +581,7 @@ object TextLayouts {
       )
       f.flags = flags[i]
       f.transform = transforms[i]
+      f.variant = variants[i]
       frags.add(f)
     }
     spec.fragments = frags
@@ -641,6 +643,7 @@ object TextLayouts {
     lineHeightPx: Float,
     flags: Int,
     transform: Int,
+    variant: Int,
     align: Int,
     maxLines: Int,
     ellipsize: Int,
@@ -683,6 +686,7 @@ object TextLayouts {
     )
     f.flags = flags
     f.transform = transform
+    f.variant = variant
     val frags = ArrayList<Fragment>(1)
     frags.add(f)
     spec.fragments = frags

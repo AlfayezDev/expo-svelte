@@ -148,6 +148,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
             jint,
             jint,
             jint,
+            jint,
             jboolean,
             jint,
             jboolean,
@@ -161,10 +162,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
             jfloat,
             jint)>("measureDirectSingle");
 
-        const int32_t batchHandle = (spec.textAlignVertical == 0 && !spec.adjustsFontSizeToFit)
-            ? nextPreparedHandle_++
-            : -1;
-        if (batchHandle >= 0) hasPrepared_ = true;
+        const int32_t batchHandle = nextBatchHandle(spec);
 
         auto jText = jni::make_jstring(f.text);
         auto jFam = f.fontFamily.empty() ? jni::local_ref<jni::JString>{} : jni::make_jstring(f.fontFamily);
@@ -180,6 +178,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
             linePx,
             f.flags,
             f.transform,
+            f.fontVariant,
             spec.alignment,
             spec.maxLines,
             spec.ellipsize,
@@ -246,6 +245,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
           jni::alias_ref<jfloatArray>,
           jni::alias_ref<jintArray>,
           jni::alias_ref<jintArray>,
+          jni::alias_ref<jintArray>,
           jint,
           jint,
           jint,
@@ -263,16 +263,13 @@ class AndroidHostMeasurer final : public HostMeasurer {
           jfloat,
           jint)>("measureDirect");
 
-      const int32_t batchHandle = (spec.textAlignVertical == 0 && !spec.adjustsFontSizeToFit)
-          ? nextPreparedHandle_++
-          : -1;
-      if (batchHandle >= 0) hasPrepared_ = true;
+      const int32_t batchHandle = nextBatchHandle(spec);
 
       const size_t n = spec.fragments.size();
       auto jTexts = jni::JArrayClass<jni::JString>::newArray(n);
       auto jFamilies = jni::JArrayClass<jni::JString>::newArray(n);
       std::vector<jfloat> sizesPx(n), letterSpacingsPx(n), lineHeightsPx(n);
-      std::vector<jint> colors(n), weights(n), flags(n), transforms(n);
+      std::vector<jint> colors(n), weights(n), flags(n), transforms(n), variants(n);
       std::vector<jboolean> italics(n);
 
       for (size_t i = 0; i < n; ++i) {
@@ -291,6 +288,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
         lineHeightsPx[i] = f.lineHeightDp * mult * safeDensity;
         flags[i] = f.flags;
         transforms[i] = f.transform;
+        variants[i] = f.fontVariant;
       }
 
       auto jSizes = jni::JArrayFloat::newArray(n);
@@ -309,6 +307,8 @@ class AndroidHostMeasurer final : public HostMeasurer {
       jFlags->setRegion(0, n, flags.data());
       auto jTransforms = jni::JArrayInt::newArray(n);
       jTransforms->setRegion(0, n, transforms.data());
+      auto jVariants = jni::JArrayInt::newArray(n);
+      jVariants->setRegion(0, n, variants.data());
 
       auto resArr = fn(
           cls,
@@ -322,6 +322,7 @@ class AndroidHostMeasurer final : public HostMeasurer {
           jLineHeights,
           jFlags,
           jTransforms,
+          jVariants,
           spec.alignment,
           spec.maxLines,
           spec.ellipsize,
@@ -419,6 +420,19 @@ class AndroidHostMeasurer final : public HostMeasurer {
   }
 
  private:
+  // The handle the text view draws the measured layout by, or -1 when it has to build its own: Kotlin measures without backgrounds, opacities and shadows.
+  int32_t nextBatchHandle(const ParagraphSpec &spec) noexcept {
+    if (spec.textAlignVertical != 0 || spec.adjustsFontSizeToFit) return -1;
+    for (const auto &f : spec.fragments) {
+      if (f.backgroundColor != 0 || !std::isnan(f.opacity) || f.shadowDxDp != 0.f || f.shadowDyDp != 0.f ||
+          f.shadowRadiusDp != 0.f) {
+        return -1;
+      }
+    }
+    hasPrepared_ = true;
+    return nextPreparedHandle_++;
+  }
+
   TextMeasureCache<int32_t> singleCache_{};
   int32_t nextPreparedHandle_ = 0;
   bool hasPrepared_ = false;

@@ -112,7 +112,7 @@ In a browser, `class="text-lg text-white"` on a `div` or a `button` styles the t
 </div>
 ```
 
-The keys that inherit are the ones CSS inherits for text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `textTransform`, the `textDecoration` keys and `fontVariant`. They go from the classes and the `style` of an HTML element to the text and the inputs below it, through the elements between them. A text's own style wins, and when a parent's class changes, the text below it follows.
+The keys that inherit are the ones CSS inherits for text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `fontStyle`, `lineHeight`, `letterSpacing`, `textAlign`, `textTransform`, the `textDecoration` keys and `fontVariant`. They go from the classes and the `style` of an HTML element to the text and the inputs below it, through the elements between them. An input keeps its own `textAlign`, as in a browser. A text's own style wins, and when a parent's class changes, the text below it follows.
 
 Only elements that came from HTML take part. A `View` or a `Text` you import has React Native's rules: a `View` gives no text style and doesn't stop one, and a `Text` takes none from the elements above it.
 
