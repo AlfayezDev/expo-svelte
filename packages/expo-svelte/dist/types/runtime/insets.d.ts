@@ -33,11 +33,13 @@ export { flattenStyle };
 export declare function keyboardTransform(own: unknown, translateY: number): unknown;
 /** `[style, padding]` for a SafeAreaView: each selected edge's padding is the style's own padding for that side plus the inset, like safe-area-context's padding mode. */
 export declare function safeAreaStyle(style: StyleValue, insets: Pick<InsetsEvent, Edge>, edges?: readonly Edge[]): StyleValue[];
-export type AvoidBehavior = "padding" | "height" | "position" | undefined;
+/** What a KeyboardAvoidingView does about the keyboard. `"resize"` is an Android view without a `behavior`: an edge-to-edge window (Android 15 on) is not resized for the keyboard, so the view makes the room the window would have. */
+export type AvoidBehavior = "padding" | "height" | "position" | "resize" | undefined;
 /**
  * How far the keyboard overlaps the view, React Native's `_relativeKeyboardHeight`. `viewY` and `viewHeight` are the view's
  * window frame, `rootHeight` the overlay's height and `keyboardHeight` what the keyboard covers of it, so the keyboard's
  * top edge is `rootHeight - keyboardHeight`. For "height" the view has already shrunk by `previous` (what is applied to it now: 0 while it is disabled, whatever the overlap was), which is added back.
+ * For "resize" it is the keyboard's height at most, as a window would have lost: a view as tall as its content ends lower by its own padding, and would ask for more after every layout.
  */
 export declare function keyboardOverlap(args: {
     viewY: number;
@@ -48,9 +50,5 @@ export declare function keyboardOverlap(args: {
     behavior?: AvoidBehavior;
     previous?: number;
 }): number;
-/**
- * The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding", "height", and
- * `undefined` when positive overlap remains — e.g. Android 15/16 edge-to-edge where `adjustResize` does not shrink the root window;
- * legacy resized Android windows measure `bottom === 0`, so returning `style` avoids double-padding; the inner container of "position" uses `{ bottom }`).
- */
+/** The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding", "height" and "resize"; the inner container of "position" uses `{ bottom }`). */
 export declare function avoidingStyle(behavior: AvoidBehavior, style: StyleValue, bottom: number, initialHeight: number): StyleValue;

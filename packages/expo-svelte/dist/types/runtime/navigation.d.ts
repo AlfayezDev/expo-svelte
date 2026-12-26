@@ -20,7 +20,7 @@ export declare const PANE_CONTEXT: unique symbol;
  * none of its own takes it, so a tab's screens look as the screen of the tab bar does, and only a screen inside no screen has the system's (`system-colors.ts`).
  */
 export declare const BACKGROUND_CONTEXT: unique symbol;
-/** The header geometry of the screen around the caller, in dp: `height` includes the status bar `inset`. Read it to pad content under a `large` or `translucent` header. */
+/** The header geometry of the screen around the caller, in dp: `height` includes the status bar `inset`. Read it to pad content under a `large` or `translucent` header. The screen's first vertical `ScrollView` needs none: it starts below the header by itself. */
 export declare function useHeader(): {
     readonly height: number;
     readonly inset: number;

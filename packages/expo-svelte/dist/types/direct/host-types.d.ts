@@ -1,6 +1,7 @@
 /** Shared types, wire enum tables, and pure style/text/grid helpers for `DirectHost`. */
 import type { NativeNode } from "../renderer.js";
 import type { HtmlDir } from "../runtime/bidi.js";
+import type { EncodedTextFragment } from "./command-wire.js";
 import type { DirectRect } from "./host-context.js";
 import type { StyleObject } from "./style-atoms.js";
 import { type KindValue } from "./wire-constants.js";
@@ -40,6 +41,8 @@ export interface DirectSurfaceConfig {
     fontScale: number;
     rtl: boolean;
 }
+/** What a fragment can have besides its font and colour. A background and an opacity are only ever a nested text's: any other text's are its view's. */
+export type TextExtras = Pick<EncodedTextFragment, "backgroundColor" | "opacity" | "shadowColor" | "shadowDxDp" | "shadowDyDp" | "shadowRadiusDp" | "fontVariant">;
 export interface TextInheritedStyle {
     color: number;
     hasExplicitColor: boolean;
@@ -53,8 +56,10 @@ export interface TextInheritedStyle {
     letterSpacingEm: number | undefined;
     allowFontScaling: boolean;
     maxFontSizeMultiplier: number;
+    textAlign: number;
     textTransform: number;
     textFlags: number;
+    extras: TextExtras | undefined;
     dir: HtmlDir | undefined;
 }
 export interface NodeRecord {
@@ -161,6 +166,10 @@ export declare const LIVE_REGION_CODE: Readonly<Record<string, number>>;
 export declare const IMPORTANT_A11Y_CODE: Readonly<Record<string, number>>;
 export declare const ARIA_ROLES_MAP: Readonly<Record<string, number>>;
 export declare function parseFontWeight(raw: unknown): number;
+/** The bit of a fragment's `flags` that says it has a background; 1 is an underline, 2 a line through. */
+export declare const TEXT_HAS_BACKGROUND = 4;
+/** The text shadow and the font variant of a style over the ones it inherits; `base` when it has neither. */
+export declare function deriveTextExtras(base: TextExtras | undefined, style: StyleObject): TextExtras | undefined;
 /** Resolves CSS multi-font fallback stack (`"Inter, ReadexPro, sans-serif"`) for a fragment's text script. */
 export declare function resolveFontFamilyForText(fontFamily: string | undefined, text: string): string | undefined;
 export declare function isTransparentNode(node: NativeNode): boolean;
