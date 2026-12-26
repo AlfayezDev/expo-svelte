@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { NativeNode } from "../../src/renderer.ts";
-import { load, src } from "../support/bundle.ts";
+import { baseStubs, load, src } from "../support/bundle.ts";
 
 /**
  * The components that follow the keyboard against a stand-in for the engine module: what each registers, with the view's tag and the right numbers, when the props change, what it
@@ -37,7 +37,7 @@ const loadModule = () => load<Loaded>({
     import { mount, unmount, tick } from 'svelte';
     export { state as engine } from 'expo-modules-core';
     export { Fixture, renderer, NativeNode, mergeHostProps, store, applyInsets, resetInsets, keyboardDriven, mount, unmount, tick };`,
-  stubs: { "expo-modules-core": engineModule },
+  stubs: { ...baseStubs(), "expo-modules-core": engineModule },
   converters: false,
 });
 
@@ -108,7 +108,7 @@ const loadPayload = (platform: "android" | "ios") => load<Loaded & { resolveStyl
     }
     export { state as engine } from 'expo-modules-core';
     export { Fixture, renderer, NativeNode, mergeHostProps, store, applyInsets, resetInsets, keyboardDriven, mount, unmount, tick };`,
-  stubs: { "expo-modules-core": engineModule },
+  stubs: { ...baseStubs(), "expo-modules-core": engineModule },
   platform,
   define: { __DEV__: "false" },
 });

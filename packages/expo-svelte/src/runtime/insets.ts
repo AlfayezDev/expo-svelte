@@ -63,28 +63,27 @@ export function safeAreaStyle(style: StyleValue, insets: Pick<InsetsEvent, Edge>
   return [style, padding];
 }
 
-export type AvoidBehavior = "padding" | "height" | "position" | undefined;
+/** What a KeyboardAvoidingView does about the keyboard. `"resize"` is an Android view without a `behavior`: an edge-to-edge window (Android 15 on) is not resized for the keyboard, so the view makes the room the window would have. */
+export type AvoidBehavior = "padding" | "height" | "position" | "resize" | undefined;
 
 /**
  * How far the keyboard overlaps the view, React Native's `_relativeKeyboardHeight`. `viewY` and `viewHeight` are the view's
  * window frame, `rootHeight` the overlay's height and `keyboardHeight` what the keyboard covers of it, so the keyboard's
  * top edge is `rootHeight - keyboardHeight`. For "height" the view has already shrunk by `previous` (what is applied to it now: 0 while it is disabled, whatever the overlap was), which is added back.
+ * For "resize" it is the keyboard's height at most, as a window would have lost: a view as tall as its content ends lower by its own padding, and would ask for more after every layout.
  */
 export function keyboardOverlap(args: { viewY: number; viewHeight: number; rootHeight: number; keyboardHeight: number; offset?: number; behavior?: AvoidBehavior; previous?: number }): number {
   if (args.keyboardHeight <= 0) return 0;
-  const keyboardY = args.rootHeight - args.keyboardHeight - (args.offset ?? 0);
+  const covered = args.keyboardHeight + (args.offset ?? 0);
   const shrunk = args.behavior === "height" ? args.previous ?? 0 : 0;
-  return Math.max(shrunk + args.viewY + args.viewHeight - keyboardY, 0);
+  const overlap = shrunk + args.viewY + args.viewHeight - (args.rootHeight - covered);
+  return Math.max(args.behavior === "resize" ? Math.min(overlap, covered) : overlap, 0);
 }
 
-/**
- * The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding", "height", and
- * `undefined` when positive overlap remains — e.g. Android 15/16 edge-to-edge where `adjustResize` does not shrink the root window;
- * legacy resized Android windows measure `bottom === 0`, so returning `style` avoids double-padding; the inner container of "position" uses `{ bottom }`).
- */
+/** The style a KeyboardAvoidingView wraps its content in for `bottom` px of overlap (the outer view of "padding", "height" and "resize"; the inner container of "position" uses `{ bottom }`). */
 export function avoidingStyle(behavior: AvoidBehavior, style: StyleValue, bottom: number, initialHeight: number): StyleValue {
   if (behavior === "padding") return [style, { paddingBottom: bottom }];
-  if (behavior === undefined && bottom > 0) return [style, { paddingBottom: bottom }];
+  if (behavior === "resize" && bottom > 0) return [style, { paddingBottom: bottom }];
   if (behavior === "height" && bottom > 0) return [style, { height: Math.max(0, initialHeight - bottom), flex: 0 }];
   return style;
 }

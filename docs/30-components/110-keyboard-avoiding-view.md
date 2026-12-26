@@ -32,7 +32,7 @@ video: text-input
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `behavior` | `'padding' \| 'height' \| 'position'` | | How it makes room. Without it, nothing moves. See [behaviours](#behaviours). |
+| `behavior` | `'padding' \| 'height' \| 'position'` | | How it makes room. Without it, nothing moves on iOS, and Android pads. See [behaviours](#behaviours). |
 | `enabled` | `boolean` | `true` | `false` turns the avoiding off. |
 | `keyboardVerticalOffset` | `number` | `0` | Extra room, in points, to keep between the keyboard and the content. |
 | `contentContainerStyle` | `ViewStyle` | | With `behavior="position"`: the style of the inner container that's lifted. |
@@ -49,6 +49,7 @@ It also takes the props of [`View`](view#props).
 | `'padding'` | Adds bottom padding as tall as the part of the view the keyboard covers. The usual choice, on both platforms, around a `ScrollView`. |
 | `'height'` | Shrinks the view by that much. |
 | `'position'` | Lifts an inner container by that much, leaving the view's own size alone. |
+| none | On iOS, nothing. On Android, adds bottom padding, never more than the keyboard's height, because an edge-to-edge window isn't resized for the keyboard. So `behavior={Platform.OS === 'ios' ? 'padding' : undefined}`, as React Native apps write it, works on both. |
 
 It measures where the view is on screen, so it works below a header without an offset.
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
+  import Platform from "react-native/Libraries/Utilities/Platform";
   import type {} from "../elements.d.ts";
   import type { ClassProps } from "../classes.ts";
   import { createNativeProps } from "../native-props.ts";
@@ -10,8 +11,8 @@
   import type { KeyboardAvoidingViewProps } from "react-native";
   /**
    * React Native's KeyboardAvoidingView on the insets store: "padding" adds bottom padding, "height" shrinks the view,
-   * "position" lifts an inner container, and `undefined` falls back to bottom padding whenever positive overlap remains
-   * (such as Android 15/16 edge-to-edge where `adjustResize` is ignored, while legacy resized windows report 0 overlap and avoid double-padding).
+   * "position" lifts an inner container, each by how far the keyboard overlaps the view (measured in window coordinates). Without a behaviour iOS leaves the view alone; Android, where
+   * React Native apps leave it out and count on `adjustResize`, pads it when the window was not resized (edge-to-edge, Android 15 on). A resized window reports no keyboard.
    * "position" moves with every frame of the keyboard's animation on Android (the engine moves the container, `KeyboardDrive`); the others change once, when it starts.
    */
   let { children, behavior, contentContainerStyle, enabled = true, keyboardVerticalOffset = 0, style, onLayout, ...attributes }: Omit<KeyboardAvoidingViewProps, "children"> & { children?: Snippet } & ClassProps = $props();
@@ -19,6 +20,7 @@
   const resolveProps = createNativeProps();
   const resolveInner = createNativeProps();
   let handle: HostHandle | null = null;
+  const avoid = $derived<AvoidBehavior>(behavior ?? (Platform.OS === "android" ? "resize" : undefined));
   const engine = keyboardDriven("avoid");
   const driven = $derived(engine && behavior === "position");
   let inner = $state<HostHandle | null>(null);
@@ -77,13 +79,13 @@
       bottom = keyboardOverlap({ viewY: frame.y, viewHeight: grown, rootHeight: root, keyboardHeight: keyboard, offset: keyboardVerticalOffset, behavior: "height", previous: 0 });
       return;
     }
-    bottom = keyboardOverlap({ viewY: frame.y, viewHeight: frame.height, rootHeight: root, keyboardHeight: keyboard, offset: keyboardVerticalOffset, behavior: behavior as AvoidBehavior, previous: untrack(() => applied) });
+    bottom = keyboardOverlap({ viewY: frame.y, viewHeight: frame.height, rootHeight: root, keyboardHeight: keyboard, offset: keyboardVerticalOffset, behavior: avoid, previous: untrack(() => applied) });
   });
   // One function for the life of the component: a new `ref` each time the props are built would be called with null and then the handle again.
   const keep = (value: HostHandle | null) => { handle = value; outer = value; };
   const keepInner = (value: HostHandle | null) => { inner = value; };
   const applied = $derived(enabled ? bottom : 0);
-  const outerProps = $derived(resolveProps({ ...attributes, style: avoidingStyle(behavior as AvoidBehavior, style, applied, initialHeight), onLayout: layout, ref: keep }));
+  const outerProps = $derived(resolveProps({ ...attributes, style: avoidingStyle(avoid, style, applied, initialHeight), onLayout: layout, ref: keep }));
   // A container the engine moves keeps its own view and its children (`collapsable: false`: Fabric flattens a view that forms no stacking context, and its children out of it).
   const content = $derived(resolveInner({ style: driven ? contentContainerStyle : [contentContainerStyle, { bottom: applied }], ...(driven ? { collapsable: false } : {}), ref: keepInner }));
 </script>
