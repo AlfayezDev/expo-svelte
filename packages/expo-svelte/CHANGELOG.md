@@ -4,6 +4,26 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.31 - 2026-12-27
+
+Four changes in behaviour that came with 0.4.0-rc.30 and were not in this file are now listed under 0.4.0-rc.29: the first `ScrollView` under a large title, `onCancel`, the start of a pinch, and the packages that `expo prebuild` leaves out on iOS.
+
+### Fixed
+
+- **The `.value` of a `MotionValue` stays right after a tap on a view that was dragged.** 0.4.0-rc.30 made it 0 in JavaScript while the view stayed where it was.
+- **`.value` is right during and after a drag with `mode: 'addStart'`.** It included the distance the finger had moved before the drag began, and a drag that caught a running animation counted from where the animation was going. The view now also stops where the finger lifts, not at its last move before that.
+- **A drag no longer jumps on iOS when its first finger lifts and another stays down.** It goes on with the other finger from where it is, as on Android.
+- **The scroll offset is 0 at rest under a large or translucent header on iOS.** 0.4.0-rc.30 reported a negative one, `scrollTo({ y: 0 })` put the content behind the header, and `onlyWhenScrollTop`, snapping and values bound to the scroll position were off by the height of the header.
+- **Large titles are visible on iOS 26 and later, and expanded at first.** The background of the bar covered the title on a screen with a `ScrollView` or a `List`. Since 0.4.0-rc.30 the title of the first screen, and of a modal, also started collapsed, on every version of iOS.
+- **A large title over a `List` comes back on iOS when you scroll to the top.** It collapsed with the first scroll and left an empty band above the rows from then on. The list also keeps its place when you come back to it: `useHeader().height` became the height of the collapsed title there, and the padding with it. A back swipe that is let go no longer leaves the title collapsed.
+- **The content of a modal or a sheet starts right below its header on iOS.** The header never told JavaScript its real height there, so a sheet had an empty gap below the header, and on iOS 26 and later the first 10 points of a modal were behind it. A pushed screen no longer moves down by those 10 points at the end of its transition. If you made up for the gap in a sheet with a negative margin, remove it.
+- **`useHeader().height` follows the header on iOS when the device is turned.** It kept the height from before, which left a gap below the lower header in landscape.
+- **A screen with a `toolbar` shows its content on iOS 26 and later.** The toolbar took the height of the whole screen. On earlier versions a toolbar inside a tab was drawn too high, over the content.
+- **A header inside a tab stays below the status bar on iOS when a link starts the app there.**
+- **Text styles that did nothing since 0.4.0-rc.24 work again:** the `backgroundColor` and the `opacity` of a nested `Text` (and so `<mark>`), `textShadowColor`, `textShadowOffset` and `textShadowRadius`, `fontVariant`, and `text-align` on an HTML element for the text below it.
+- **`KeyboardAvoidingView` without a `behavior` leaves its content alone on iOS,** as in React Native. On Android it adds the height of the keyboard at most, also around content that sizes itself.
+- **Controls in the centre of an Android toolbar respect `pointerEvents`.** The larger touch targets of 0.4.0-rc.30 also reached controls that `pointerEvents` turns off.
+
 ## 0.4.0-rc.30 - 2026-12-26
 
 ### Fixed
@@ -14,9 +34,18 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## 0.4.0-rc.29 - 2026-12-26
 
+Not on npm by itself: 0.4.0-rc.30 contains it.
+
 ### Added
 
 - **Two-finger rotation gestures and simultaneous pan support.** Added `attachRotationGesture`, `TapGestureConfig.onCancel`, and `PanGestureConfig.simultaneousWithNative` across Android and iOS.
+
+### Changed
+
+- **The first `ScrollView` under a large or translucent header starts below it on iOS, as on Android.** Remove `paddingTop: useHeader().height` from that `ScrollView`, or the gap is there twice. A `List` and content that doesn't scroll still need the padding.
+- **`onCancel` also runs for a touch that never became the gesture,** such as a tap on a view with a pan. It used to run only when the system took an active gesture away.
+- **A pinch starts once the fingers have moved about 24 points closer together or further apart,** and its scale counts from there. It used to start as soon as the second finger touched the view.
+- **`expo prebuild` leaves the packages that the engine replaces out of the iOS app, as it does on Android:** `react-native-screens`, `react-native-safe-area-context`, `expo-updates`, `expo-dev-client` with its parts, `@expo/log-box` and `@expo/dom-webview`. It edits the lines of the `Podfile` with `use_expo_modules!` and `use_native_modules!`, and stops with an error when a `Podfile` of your own has them in another form.
 
 ### Fixed
 
