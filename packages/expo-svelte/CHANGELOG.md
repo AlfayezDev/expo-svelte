@@ -4,6 +4,14 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.30 - 2026-12-26
+
+### Fixed
+
+- **Faster Android `<List>` jumps and live Dark/Light, font-scale, and RTL switches.** Uses viewport-aware `<List>` windowing with shrink hysteresis, an O(1) `NodeArena` free list, isolated `<List>` row relayout boundaries, color-agnostic `EngineText` `StaticLayout` sharing, width-tolerant horizontal offset reuse, and lockstep locale-only text cache invalidation instead of wiping text layouts on theme, font-scale, or direction changes.
+- **SVG and Expo native view refs keep live native tags in `@expo-svelte/foreign`.** Preserves live `tag` getters on `svgRootHandle` and `expoViewHandle` instead of freezing `-1` during early ref delivery, fixing `react-native-svg` mounting and imperative commands (`getTotalLength`, `getBBox`, `toDataURL`) on iOS and Android.
+- **Live Android RTL layout direction updates without resetting app state.** Keeps `I18nManager` and native layout direction synchronized when switching locales on physical Samsung One UI and Android 16 devices.
+
 ## 0.4.0-rc.29 - 2026-12-26
 
 ### Added
