@@ -31,8 +31,10 @@
       activeOffsetX: [-10, 10],
       failOffsetY: [-10, 10],
       driveX: { value: x, mode: "addStart" },
-      onActive() {
+      onBegin() {
         session.count("pager", "begin", true);
+      },
+      onActive() {
         session.count("pager", "start", true);
       },
       onEnd(event) {

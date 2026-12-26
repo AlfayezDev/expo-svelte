@@ -12,7 +12,7 @@
 
 <View style={{ gap: 12, padding: 16 }}>
   <Text style={{ color: theme.foreground, fontSize: 15 }}>Drag the list: the Pan and the scroll run together</Text>
-  <PanBox name="pan" {session} {probe} activeY={[-10, 10]} height={420}>
+  <PanBox name="pan" {session} {probe} activeY={[-10, 10]} simultaneousWithNative height={420}>
     <ScrollView {...probe("scroll")} scrollEventThrottle={16}
       onScrollBeginDrag={() => { session.count("native", "begin", true); session.count("native", "start", true); }}
       onScrollEndDrag={() => { session.count("native", "end", true); session.count("native", "finalize", true); }}

@@ -12,8 +12,12 @@ enum SvelteQAViews {
     view.responds(to: NSSelectorFromString("mountChildComponentView:index:"))
   }
 
+  private static func isDirectComponent(_ view: UIView) -> Bool {
+    NSStringFromClass(type(of: view)).hasPrefix("SvelteCore.Direct")
+  }
+
   private static func find(tag: Int, in view: UIView) -> UIView? {
-    if view.tag == tag, isReactComponent(view) { return view }
+    if view.tag == tag, isReactComponent(view) || isDirectComponent(view) { return view }
     for subview in view.subviews {
       if let found = find(tag: tag, in: subview) { return found }
     }
@@ -68,7 +72,7 @@ enum SvelteQAViews {
     collect(view, depth: 0, scale: scale, views: &views, texts: &texts)
     let shown = view.window != nil && !view.isHidden && view.alpha > 0.01
     return [
-      "owner": "react",
+      "owner": isDirectComponent(view) ? "engine" : "react",
       "class": NSStringFromClass(type(of: view)),
       "width": Int((Double(view.bounds.width) * scale).rounded()),
       "height": Int((Double(view.bounds.height) * scale).rounded()),

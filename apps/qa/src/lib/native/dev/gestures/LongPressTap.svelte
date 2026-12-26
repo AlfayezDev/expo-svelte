@@ -20,16 +20,21 @@
   function attachPair(target: MotionTargetLike, box: "exclusive" | "race") {
     const lp = attachLongPressGesture(target, {
       minDurationMs: 500,
-      onActive() { session.count(`${box}.long`, "begin", true); session.count(`${box}.long`, "start", true); },
+      onBegin() { session.count(`${box}.long`, "begin", true); },
+      onActive() { session.count(`${box}.long`, "start", true); },
       onEnd() { session.count(`${box}.long`, "end", true); session.count(`${box}.long`, "finalize", true); },
       onCancel() { session.count(`${box}.long`, "end", false); session.count(`${box}.long`, "finalize", false); },
     });
     const tp = attachTapGesture(target, {
+      onBegin() { session.count(`${box}.tap`, "begin", true); },
       onEnd() {
-        session.count(`${box}.tap`, "begin", true);
         session.count(`${box}.tap`, "start", true);
         session.count(`${box}.tap`, "end", true);
         session.count(`${box}.tap`, "finalize", true);
+      },
+      onCancel() {
+        session.count(`${box}.tap`, "end", false);
+        session.count(`${box}.tap`, "finalize", false);
       },
     });
     return () => { lp.dispose(); tp.dispose(); };

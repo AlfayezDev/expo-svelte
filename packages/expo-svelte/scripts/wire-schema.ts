@@ -314,6 +314,7 @@ export const WIRE_GESTURE_CMDS: readonly WireEntry[] = [
   { name: "GCMD_UPSERT_PINCH", value: 4, cppName: "kCmdUpsertPinch" },
   { name: "GCMD_SET_ENABLED", value: 5, cppName: "kCmdSetEnabled" },
   { name: "GCMD_DETACH", value: 6, cppName: "kCmdDetach" },
+  { name: "GCMD_UPSERT_ROTATION", value: 7, cppName: "kCmdUpsertRotation" },
 ];
 
 export const WIRE_GESTURE_TYPES: readonly WireEntry[] = [
@@ -321,6 +322,7 @@ export const WIRE_GESTURE_TYPES: readonly WireEntry[] = [
   { name: "Tap", value: 2, cppName: "kTypeTap", ktName: "TYPE_TAP" },
   { name: "LongPress", value: 3, cppName: "kTypeLongPress", ktName: "TYPE_LONG_PRESS" },
   { name: "Pinch", value: 4, cppName: "kTypePinch", ktName: "TYPE_PINCH" },
+  { name: "Rotation", value: 5, cppName: "kTypeRotation", ktName: "TYPE_ROTATION" },
 ];
 
 export const WIRE_GESTURE_PHASES: readonly WireEntry[] = [
@@ -328,6 +330,7 @@ export const WIRE_GESTURE_PHASES: readonly WireEntry[] = [
   { name: "GESTURE_PHASE_UPDATE", value: 2, cppName: "kPhaseUpdate", ktName: "PHASE_UPDATE" },
   { name: "GESTURE_PHASE_END", value: 3, cppName: "kPhaseEnd", ktName: "PHASE_END" },
   { name: "GESTURE_PHASE_CANCEL", value: 4, cppName: "kPhaseCancel", ktName: "PHASE_CANCEL" },
+  { name: "GESTURE_PHASE_BEGIN", value: 5, cppName: "kPhaseBegin", ktName: "PHASE_BEGIN" },
 ];
 
 export const WIRE_GESTURE_FLAGS: readonly WireEntry[] = [
@@ -336,6 +339,7 @@ export const WIRE_GESTURE_FLAGS: readonly WireEntry[] = [
   { name: "FLAG_EMIT_UPDATES", value: 1 << 2, cppName: "kFlagEmitUpdates", ktName: "FLAG_EMIT_UPDATES" },
   { name: "FLAG_EDGE_LEFT", value: 1 << 3, cppName: "kFlagEdgeLeft", ktName: "FLAG_EDGE_LEFT" },
   { name: "FLAG_EDGE_RIGHT", value: 1 << 4, cppName: "kFlagEdgeRight", ktName: "FLAG_EDGE_RIGHT" },
+  { name: "FLAG_SIMULTANEOUS_WITH_NATIVE", value: 1 << 5, cppName: "kFlagSimultaneousWithNative", ktName: "FLAG_SIMULTANEOUS_WITH_NATIVE" },
 ];
 
 export const WIRE_GESTURE_DRIVE_MODES: readonly WireEntry[] = [

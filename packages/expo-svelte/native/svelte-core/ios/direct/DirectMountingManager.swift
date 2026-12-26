@@ -204,6 +204,7 @@ public final class DirectMountingManager {
             pluginHost.onDestroy()
           }
           v.directWillUnmount()
+          v.tag = 0
           v.removeFromSuperview()
           self.directViews[idx] = nil
           self.directTags[idx] = 0
@@ -862,6 +863,7 @@ public final class DirectMountingManager {
     if directViews[slot] == nil { directCount += 1 }
     directViews[slot] = view
     directTags[slot] = tag
+    view.tag = Int(tag)
   }
 
   private func removeViewByTag(tag: Int32) -> DirectNodeView? {
@@ -869,6 +871,7 @@ public final class DirectMountingManager {
     let slot = DirectHandle.slotOf(tag)
     guard slot < directViews.count, directTags[slot] == tag else { return nil }
     let v = directViews[slot]
+    v?.tag = 0
     directViews[slot] = nil
     directTags[slot] = 0
     if v != nil { directCount = max(0, directCount - 1) }

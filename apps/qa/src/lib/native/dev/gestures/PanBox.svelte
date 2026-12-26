@@ -7,10 +7,10 @@
   /**
    * A View with a Direct Engine Pan on it that counts what it reports under `name`; `rect` names its rectangle when that is not `name`.
    */
-  let { name, rect, session, probe, activeX, activeY, failX, failY, label, height = 64, children }: {
+  let { name, rect, session, probe, activeX, activeY, failX, failY, simultaneousWithNative = false, label, height = 64, children }: {
     name: string; rect?: string; session: Session; probe: Probe;
     activeX?: [number, number]; activeY?: [number, number]; failX?: [number, number]; failY?: [number, number];
-    label?: string; height?: number; children?: Snippet;
+    simultaneousWithNative?: boolean; label?: string; height?: number; children?: Snippet;
   } = $props();
   // svelte-ignore state_referenced_locally
   const handler = name;
@@ -29,9 +29,12 @@
       activeOffsetY: activeY,
       failOffsetX: failX,
       failOffsetY: failY,
+      simultaneousWithNative,
+      onBegin() {
+        session.count(handler, "begin", true);
+      },
       onActive() {
         updates = 0;
-        session.count(handler, "begin", true);
         session.count(handler, "start", true);
       },
       onUpdate() { updates += 1; },

@@ -25,9 +25,11 @@
       failOffsetY: [-10, 10],
       emitUpdates: true,
       driveX: { value: tx },
+      onBegin() {
+        session.count(name, "begin", true);
+      },
       onActive() {
         updates = 0;
-        session.count(name, "begin", true);
         session.count(name, "start", true);
       },
       onUpdate() { updates += 1; },
