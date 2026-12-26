@@ -35,7 +35,10 @@ class EngineText(context: Context) : View(context), EngineNode {
     }
   private var motionTextOverride: String? = null
   private var motionSpec: TextSpec? = null
+  private var builtText: BuiltText? = null
   var layout: Layout? = null
+  /** Horizontal draw shift in px when reusing a prepared layout at a narrower/wider box width. */
+  var horizontalOffset = 0f
   /** `textAlignVertical` offset in px, added below the top padding (prepared layouts bring their own). */
   var verticalOffset = 0f
   /** Width the current layout was built for, -1 when it must be rebuilt. */
@@ -59,9 +62,11 @@ class EngineText(context: Context) : View(context), EngineNode {
     val s = motionSpec ?: spec
     val width = (node.w - node.padL - node.padR).toInt()
     val height = (node.h - node.padT - node.padB).toInt()
-    val built = if (s == null) null else TextLayouts.build(s, width, height)
+    val built = if (s == null) null else TextLayouts.build(s, width, height, colorAgnostic = true)
+    builtText = built
     layout = built?.layout
     linked = null
+    horizontalOffset = built?.horizontalOffset ?: 0f
     verticalOffset = built?.verticalOffset ?: 0f
     builtWidth = width
     builtHeight = height
@@ -120,8 +125,10 @@ class EngineText(context: Context) : View(context), EngineNode {
   /** Drops the content so the view can serve another tag ([ViewPool]). */
   fun clearForReuse() {
     spec = null
+    builtText = null
     layout = null
     linked = null
+    horizontalOffset = 0f
     verticalOffset = 0f
     builtWidth = -1
     builtHeight = -1
@@ -175,7 +182,7 @@ class EngineText(context: Context) : View(context), EngineNode {
     val l = layout ?: return own
     val r = runs() ?: return own
     if (!TextHitRules.nested(r, own)) return own
-    return TextHitRules.tagForTouch(LayoutLines(l), x, y, node.padL, node.padT, verticalOffset, r, own)
+    return TextHitRules.tagForTouch(LayoutLines(l), x, y, node.padL, node.padT, verticalOffset, r, own, horizontalOffset)
   }
 
   /** The text a service was given with its links, and the string it was made of: a service asks again for the node it activates a link of, which has to find the same spans. */
@@ -222,14 +229,38 @@ class EngineText(context: Context) : View(context), EngineNode {
 
   override fun onDraw(canvas: Canvas) {
     val l = layout ?: return
+    val built = builtText
+    val frags = (motionSpec ?: spec)?.fragments
+    val paint = l.paint
+    val prevPaintColor = paint.color
+    val spans = built?.spans
+    // Color-agnostic StaticLayout reuse (#182): glyph shaping & line breaks never depend on foreground color,
+    // so apply this view's live fragment colors on the single-threaded UI draw and restore immediately after.
+    if (frags != null && frags.isNotEmpty()) {
+      paint.color = frags[0].color
+      if (spans != null) {
+        for (idx in spans.indices) {
+          val sp = spans[idx]
+          val fi = sp.fragIndex
+          if (fi < frags.size) sp.drawColor = frags[fi].color
+        }
+      }
+    }
     canvas.save()
-    // `overflow: hidden` clips the text to the padding box, round corners included, when the box is the engine's drawable or React Native's (`ReactTextView.onDraw`): the
-    // background, and the shadow it draws around the view, are drawn before this and are not clipped.
-    if (node.overflow != 0) BoxStyle.clipToPaddingBox(this, node, canvas)
-    // The text is drawn at the padding React Native's view has: its content insets floored to a pixel (`FabricMountingManager::writeUpdatePaddingMountItem`), where Yoga's are fractions.
-    canvas.translate(kotlin.math.floor(node.padL), kotlin.math.floor(node.padT) + verticalOffset)
-    l.draw(canvas)
-    canvas.restore()
+    try {
+      // `overflow: hidden` clips the text to the padding box, round corners included, when the box is the engine's drawable or React Native's (`ReactTextView.onDraw`): the
+      // background, and the shadow it draws around the view, are drawn before this and are not clipped.
+      if (node.overflow != 0) BoxStyle.clipToPaddingBox(this, node, canvas)
+      // The text is drawn at the padding React Native's view has: its content insets floored to a pixel (`FabricMountingManager::writeUpdatePaddingMountItem`), where Yoga's are fractions.
+      canvas.translate(kotlin.math.floor(node.padL) + horizontalOffset, kotlin.math.floor(node.padT) + verticalOffset)
+      l.draw(canvas)
+    } finally {
+      canvas.restore()
+      paint.color = prevPaintColor
+      if (spans != null) {
+        for (idx in spans.indices) spans[idx].drawColor = spans[idx].frag.color
+      }
+    }
   }
 
   override fun onRtlPropertiesChanged(layoutDirection: Int) {

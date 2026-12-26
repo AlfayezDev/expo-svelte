@@ -168,11 +168,53 @@ private fun checkSources(androidDir: File) {
   // #185 source pins
   expect("EngineView expands toolbar center a11y bounds via ChromeRules.expandToolbarTarget", engineView.contains("ChromeRules.expandToolbarTarget("), true)
   expect("HitTest resolves expanded toolbar center touch targets", hitTest.contains("parent.findExpandedCenterTarget(px, py)"), true)
+
+  // #182 Pass 2: color-agnostic StaticLayout reuse, RTL/center horizontal-offset reuse, and scoped config cache clear
+  val mounting = File(androidDir, "src/main/java/expo/modules/svelteengine/MountingManager.kt").readText()
+  val textLayouts = File(androidDir, "src/main/java/expo/modules/svelteengine/TextLayouts.kt").readText()
+  val engineText = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineText.kt").readText()
+  val nativeKt = File(androidDir, "src/main/java/expo/modules/svelteengine/SvelteEngineNative.kt").readText()
+  expect("MountingManager gates TextLayouts.clearCache on TEXT_CACHE_INVALIDATING_CONFIG (not UI_MODE/FONT_SCALE)", mounting.contains("if (changes and TEXT_CACHE_INVALIDATING_CONFIG != 0)"), true)
+  expect("MountingManager clears C++ TextMeasureCache in lockstep with TextLayouts.clearCache", mounting.contains("native?.clearTextMeasureCache()"), true)
+  expect("SvelteEngineNative exposes clearTextMeasureCache JNI hook", nativeKt.contains("external fun clearTextMeasureCache()"), true)
+  expect("TextLayouts keys colorAgnostic mode in LayoutKey", textLayouts.contains("if (!colorAgnostic) h = h * 31 + f.color") && textLayouts.contains("(ignoreColor || a.color == b.color)"), true)
+  expect("TextLayouts computes exact RTL/center reuse offsets with uniform paragraph direction guard", textLayouts.contains("private fun layoutVisualSide(layout: Layout): Int") && textLayouts.contains("internal fun computeReuseOffsetPx(layoutWidth: Int, boxWidth: Int, visualSide: Int): Float"), true)
+  expect("EngineText builds colorAgnostic layouts and applies/restores live colors + horizontalOffset in onDraw", engineText.contains("TextLayouts.build(s, width, height, colorAgnostic = true)") && engineText.contains("sp.drawColor = frags[fi].color") && engineText.contains("kotlin.math.floor(node.padL) + horizontalOffset"), true)
+}
+
+private fun checkTextCacheReuseModel() {
+  // Pure model of TextLayouts.computeReuseOffsetPx + MountingManager config-mask gating (#182 Pass 2).
+  fun reuseOffsetPx(layoutW: Int, boxW: Int, visualSide: Int): Float = when (visualSide) {
+    1 -> ((boxW - layoutW) / 2).toFloat()
+    2 -> (boxW - layoutW).toFloat()
+    else -> 0f
+  }
+  // Visual left (LTR or RTL align-end): 0 shift regardless of box shrink
+  expect("LTR left reuse offset at shrunk box is 0", reuseOffsetPx(855, 198, 0), 0f)
+  // Visual right (RTL start-aligned): shifts right edge from 855 to 198 (-657 px)
+  expect("RTL right reuse offset at shrunk box aligns right edge exactly", reuseOffsetPx(855, 198, 2), -657f)
+  // Visual right 1px Yoga rounding (813 -> 812): shifts by -1 px
+  expect("RTL 1px rounded box shifts by -1px", reuseOffsetPx(813, 812, 2), -1f)
+  // Visual center: shifts center by (boxW - layoutW) / 2
+  expect("Center reuse offset aligns midpoint", reuseOffsetPx(800, 200, 1), -300f)
+
+  // Config-change invalidation gate: UI_MODE (0x200), FONT_SCALE (0x40000000), LAYOUT_DIRECTION (0x2000) must NOT wipe cache;
+  // LOCALE (0x0004) and FONT_WEIGHT_ADJUSTMENT (0x10000000) MUST wipe both Kotlin + C++ caches.
+  val textCacheMask = 0x0004 or 0x10000000
+  expect("CONFIG_UI_MODE (Dark<->Light) does not wipe StaticLayout cache", (0x0200 and textCacheMask) != 0, false)
+  expect("CONFIG_FONT_SCALE does not wipe StaticLayout cache", (0x40000000 and textCacheMask) != 0, false)
+  expect("CONFIG_LAYOUT_DIRECTION does not wipe StaticLayout cache", (0x2000 and textCacheMask) != 0, false)
+  expect("CONFIG_LOCALE invalidates StaticLayout + C++ TextMeasureCache", (0x0004 and textCacheMask) != 0, true)
+  expect("CONFIG_FONT_WEIGHT_ADJUSTMENT invalidates StaticLayout + C++ TextMeasureCache", (0x10000000 and textCacheMask) != 0, true)
+  // Anti-theatre mutation: unconditional clear on UI_MODE fails the gate.
+  val buggyUnconditionalMask = 0x7FFFFFFF
+  expect("mutation: unconditional cache wipe triggers on CONFIG_UI_MODE", (0x0200 and buggyUnconditionalMask) != 0, true)
 }
 
 fun main(args: Array<String>) {
   checkStackOcclusionModel()
   checkInspectTypeSafetyModel()
+  checkTextCacheReuseModel()
   if (args.isNotEmpty()) checkSources(File(args[0]))
   if (failures > 0) {
     System.err.println("$failures of $checks checks failed")

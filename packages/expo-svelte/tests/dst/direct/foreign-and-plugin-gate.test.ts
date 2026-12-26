@@ -529,6 +529,60 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		host.stopSurface(1);
 		expect(driver.liveSurfaces.size).toBe(0);
 	});
+	test('svgRootHandle and expoViewHandle preserve live `tag` getter across deliverEarlyRef -> mountSlot (#187)', async () => {
+		const builtHandles = await bundle({
+			entry: `export { svgHandle, svgRootHandle } from ${JSON.stringify(join(import.meta.dir, '../../../../expo-svelte-foreign/src/foreign/foreign-svg.ts'))};
+export { expoViewHandle } from ${JSON.stringify(join(import.meta.dir, '../../../../expo-svelte-foreign/src/foreign/foreign-expo-view.ts'))};`,
+			stubs: {
+				'expo-svelte/bridge':
+					'export const turboModule = () => null; export const parseColorArgb = () => 0; export const parseColorRgba = () => 0; export const mergeClass = (...a) => a; export const parseStyleStrings = (s) => s; export const Platform = { OS: "ios" }; export const resolveAssetSource = () => null;',
+				'./svg-library.js':
+					'const noop = () => ({}); export const alignEnum = {}; export const extract = noop; export const extractBrush = noop; export const extractLengthList = noop; export const extractOpacity = noop; export const extractPolyPoints = noop; export const extractProps = noop; export const extractResponder = noop; export const extractTransform = noop; export const extractTransformSvgView = noop; export const extractViewBox = noop; export const idPattern = /a^/; export const maskType = {}; export const meetOrSliceTypes = {}; export const pickNotNil = noop; export const propsAndStyles = noop; export const units = {}; export const withoutXY = noop;',
+			},
+			cacheKey: 'direct-test-svg-root-and-expo-view-handles-187',
+		});
+		const { svgHandle, svgRootHandle, expoViewHandle } = await evaluate<{
+			svgHandle: (h: unknown) => { tag: number };
+			svgRootHandle: (h: unknown) => { tag: number };
+			expoViewHandle: (h: HostHandle, viewProto: object | null) => { tag: number; nativeTag: number };
+		}>(builtHandles.code);
+
+		let liveTag = -1;
+		const earlyHost = {
+			get tag() {
+				return liveTag;
+			},
+			dispatchCommand() {},
+			measure() {},
+			measureInWindow() {},
+			setNativeProps() {},
+		};
+		const svgRoot = svgRootHandle(earlyHost);
+		const expoView = expoViewHandle(earlyHost as unknown as HostHandle, null);
+
+		// Before mountSlot assigns a foreign tag, handles report -1.
+		expect(svgRoot.tag).toBe(-1);
+		expect(expoView.tag).toBe(-1);
+		expect(expoView.nativeTag).toBe(-1);
+		expect(typeof Object.getOwnPropertyDescriptor(svgRoot, 'tag')?.get).toBe('function');
+		expect(typeof Object.getOwnPropertyDescriptor(expoView, 'tag')?.get).toBe('function');
+
+		// Anti-theatre proof: object-spreading `svgHandle(earlyHost)` freezes `tag` at `-1` forever.
+		const frozenSpread = { ...svgHandle(earlyHost) };
+		expect(Object.getOwnPropertyDescriptor(frozenSpread, 'tag')?.get).toBeUndefined();
+
+		// Transition -1 -> Direct slot tag -> Fabric foreign root tag.
+		liveTag = 0x40020002;
+		expect(svgRoot.tag).toBe(0x40020002);
+		expect(expoView.tag).toBe(0x40020002);
+		expect(expoView.nativeTag).toBe(0x40020002);
+
+		liveTag = 0x20000002;
+		expect(svgRoot.tag).toBe(0x20000002);
+		expect(expoView.tag).toBe(0x20000002);
+		expect(expoView.nativeTag).toBe(0x20000002);
+		expect(frozenSpread.tag).toBe(-1);
+	});
 });
 
 describe('Direct-Only Core Plugin Gate (zero Fabric / Reanimated / Worklets in core)', () => {

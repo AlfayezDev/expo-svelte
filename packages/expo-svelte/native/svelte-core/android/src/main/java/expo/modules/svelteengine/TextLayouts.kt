@@ -25,8 +25,16 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** A layout ready to draw and the vertical offset (px) `textAlignVertical` adds below the top padding. */
-class BuiltText(val layout: Layout, val verticalOffset: Float)
+/**
+ * A layout ready to draw, with vertical (`textAlignVertical`) and horizontal (width-reused RTL/centered)
+ * offsets in px plus optional spanned fragment hooks for zero-rebuild color-agnostic Dark/Light drawing.
+ */
+class BuiltText(
+  val layout: Layout,
+  val verticalOffset: Float,
+  val horizontalOffset: Float = 0f,
+  internal val spans: Array<TextLayouts.FragmentSpan>? = null,
+)
 
 /**
  * Builds `android.text.Layout` objects the way React Native's `TextLayoutManager` does (SPEC.md, "Text parity"): the same
@@ -211,12 +219,13 @@ object TextLayouts {
    * `ReactOpacitySpan`, `CustomLetterSpacingSpan`, `ReactAbsoluteSizeSpan`, `CustomStyleSpan`, underline, strike-through
    * and `ShadowStyleSpan`; they only write paint fields, so one span applying them in the same order is equivalent.
    */
-  private class FragmentSpan(val frag: Fragment) : MetricAffectingSpan() {
+  internal class FragmentSpan(val frag: Fragment, val fragIndex: Int) : MetricAffectingSpan() {
     var size = pixelSize(frag.size)
+    @JvmField var drawColor: Int = frag.color
     private val features = features(frag.variant)
 
     override fun updateDrawState(ds: TextPaint) {
-      ds.color = frag.color
+      ds.color = drawColor
       if (frag.flags and 4 != 0) ds.bgColor = frag.background
       if (!frag.opacity.isNaN()) {
         ds.alpha = (Color.alpha(ds.color) * frag.opacity).roundToInt()
@@ -262,6 +271,33 @@ object TextLayouts {
   /** `TextTransform.apply`. */
   internal fun transformed(text: String, mode: Int): String = TextTransform.apply(text, mode)
 
+  /** Visual side of an un-ellipsized non-justified layout (0=left, 1=center, 2=right), or -1 if mixed paragraph directions. */
+  private fun layoutVisualSide(layout: Layout): Int {
+    val lines = layout.lineCount
+    if (lines <= 0) return -1
+    val dir0 = layout.getParagraphDirection(0)
+    for (ln in 1 until lines) {
+      if (layout.getParagraphDirection(ln) != dir0) return -1
+    }
+    return when (layout.alignment) {
+      Layout.Alignment.ALIGN_CENTER -> 1
+      Layout.Alignment.ALIGN_NORMAL -> if (dir0 < 0) 2 else 0
+      Layout.Alignment.ALIGN_OPPOSITE -> if (dir0 < 0) 0 else 2
+    }
+  }
+
+  /** Horizontal canvas translation (px) to render a layout built at [layoutWidth] identically inside [boxWidth]. */
+  internal fun computeReuseOffsetPx(layoutWidth: Int, boxWidth: Int, visualSide: Int): Float = when (visualSide) {
+    1 -> ((boxWidth - layoutWidth) / 2).toFloat()
+    2 -> (boxWidth - layoutWidth).toFloat()
+    else -> 0f
+  }
+
+  private fun reusedBuilt(built: BuiltText, boxWidth: Int, visualSide: Int): BuiltText {
+    val dx = computeReuseOffsetPx(built.layout.width, boxWidth, visualSide)
+    return if (dx == 0f) built else BuiltText(built.layout, built.verticalOffset, dx, built.spans)
+  }
+
   /**
    * Pre-built Direct Engine text layout transferred directly from JS-thread Yoga measurement to UI-thread
    * `EngineText.rebuild()` via Record 22 (`objects[]`), eliminating duplicate `StaticLayout` builds and
@@ -271,12 +307,15 @@ object TextLayouts {
     val built: BuiltText,
     val expectedWidth: Int,
     val minWidth: Int,
-    val singleLineLeftLtr: Boolean,
+    val singleLine: Boolean,
+    val reusableVisualSide: Int,
   ) {
-    fun matches(width: Int, spec: TextSpec): Boolean {
-      if (spec.vAlign != 0 || spec.fit) return false
-      if (width == expectedWidth) return true
-      return singleLineLeftLtr && width >= minWidth
+    fun resolve(width: Int, spec: TextSpec): BuiltText? {
+      if (spec.vAlign != 0 || spec.fit) return null
+      if (width == expectedWidth) return built
+      if (reusableVisualSide < 0 || width < minWidth) return null
+      if (!singleLine && width > expectedWidth) return null
+      return reusedBuilt(built, width, reusableVisualSide)
     }
   }
 
@@ -305,10 +344,10 @@ object TextLayouts {
     }
   }
 
-  /** The prepared layout of the spec when Direct Engine built one; drawn as is with its own vertical offset. */
+  /** The prepared layout of the spec when Direct Engine built one; drawn as is with its own vertical/horizontal offset. */
   private fun prepared(spec: TextSpec, width: Int): BuiltText? {
     val o = spec.prepared as? DirectPrepared ?: return null
-    return if (o.matches(width, spec)) o.built else null
+    return o.resolve(width, spec)
   }
 
   /** `getTextAlignment` (paragraph versus script direction swap) and `getTextJustificationMode`. */
@@ -435,11 +474,17 @@ object TextLayouts {
    * matters), so a row that mounts again with the same text, style and width draws the layout it had before. A layout
    * is immutable once built and drawn from the main thread only, so views share cached ones.
    */
-  fun build(spec: TextSpec, width: Int, height: Int, density: Float = Resources.getSystem().displayMetrics.density): BuiltText? {
+  fun build(
+    spec: TextSpec,
+    width: Int,
+    height: Int,
+    density: Float = Resources.getSystem().displayMetrics.density,
+    colorAgnostic: Boolean = false,
+  ): BuiltText? {
     prepared(spec, width)?.let { return it }
     val frags = spec.fragments ?: return null
     if (frags.isEmpty() || width <= 0) return null
-    val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, width, height, density) }
+    val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, width, height, density, colorAgnostic) }
     synchronized(cacheLock) {
       cache[probe]?.let { return it }
     }
@@ -542,31 +587,32 @@ object TextLayouts {
     val availWidthPx = if (constrainedWidth) max(1, ceil(widthPx.toDouble()).toInt()) else 100_000
     val availHeightPx = if (heightMode != 0 && heightPx.isFinite() && heightPx > 0f) ceil(heightPx.toDouble()).toInt() else 0
 
-    val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return floatArrayOf(0f, 0f)
+    val built = build(spec, availWidthPx, availHeightPx, safeDensity, colorAgnostic = true) ?: return floatArrayOf(0f, 0f)
     val layout = built.layout
     val maxLineW = maxLineWidth(layout)
     val measuredW = clampMeasure(ceil(maxLineW), widthPx, widthMode)
     val measuredH = clampMeasure(layout.height.toFloat(), heightPx, heightMode)
     val minW = ceil(maxLineW).toInt()
     val ellipsized = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
-    val singleLineLeftLtr = layout.lineCount == 1 && !ellipsized && align == 0 && !rtl && vAlign == 0 && !fit
-    if (constrainedWidth) {
+    val singleLine = layout.lineCount == 1
+    val reusableSide = if (!ellipsized && align != 3 && vAlign == 0 && !fit) layoutVisualSide(layout) else -1
+    if (constrainedWidth && reusableSide >= 0) {
       val roundedW = widthPx.roundToInt()
-      if (roundedW > 0 && roundedW != availWidthPx && !ellipsized && roundedW >= minW && align == 0 && !rtl) {
-        val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity) }
+      if (roundedW > 0 && roundedW != availWidthPx && roundedW >= minW && (singleLine || roundedW <= availWidthPx)) {
+        val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity, colorAgnostic = true) }
         val present = synchronized(cacheLock) { cache.containsKey(probe) }
-        if (!present) store(probe.snapshot(), built)
+        if (!present) store(probe.snapshot(), reusedBuilt(built, roundedW, reusableSide))
       }
     }
-    if (singleLineLeftLtr && minW > 0 && minW != availWidthPx) {
-      // Yoga shrinks `AtMost` single-line labels to `minW`: alias `built` under `minW` so UI-thread
-      // `EngineText.rebuild()` hits `TextLayouts.cache` even when C++ `TextMeasureCache` skips `batchHandle`.
-      val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, minW, availHeightPx, safeDensity) }
+    if (reusableSide >= 0 && minW > 0 && minW != availWidthPx && (singleLine || minW <= availWidthPx)) {
+      // Yoga shrinks `AtMost` boxes to `minW`: alias `built` (with exact RTL/center horizontal offset)
+      // under `minW` so UI-thread `EngineText.rebuild()` hits `TextLayouts.cache` even on C++ cache hits.
+      val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, minW, availHeightPx, safeDensity, colorAgnostic = true) }
       val present = synchronized(cacheLock) { cache.containsKey(probe) }
-      if (!present) store(probe.snapshot(), built)
+      if (!present) store(probe.snapshot(), reusedBuilt(built, minW, reusableSide))
     }
     if (batchHandle >= 0 && vAlign == 0 && !fit) {
-      val entry = DirectPrepared(built, availWidthPx, minW, singleLineLeftLtr)
+      val entry = DirectPrepared(built, availWidthPx, minW, singleLine, reusableSide)
       synchronized(directPreparedLock) {
         while (directBatchPrepared.size <= batchHandle) directBatchPrepared.add(null)
         directBatchPrepared[batchHandle] = entry
@@ -643,33 +689,34 @@ object TextLayouts {
     val availWidthPx = if (constrainedWidth) max(1, ceil(widthPx.toDouble()).toInt()) else 100_000
     val availHeightPx = if (heightMode != 0 && heightPx.isFinite() && heightPx > 0f) ceil(heightPx.toDouble()).toInt() else 0
 
-    val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return 0L
+    val built = build(spec, availWidthPx, availHeightPx, safeDensity, colorAgnostic = true) ?: return 0L
     val layout = built.layout
     val maxLineW = maxLineWidth(layout)
     val measuredW = clampMeasure(ceil(maxLineW), widthPx, widthMode)
     val measuredH = clampMeasure(layout.height.toFloat(), heightPx, heightMode)
     val minW = ceil(maxLineW).toInt()
     val ellipsized = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
-    // Un-ellipsized single-line left-aligned LTR layouts (including with maxLines > 0) are invariant
-    // across wider widths >= minW; RTL, centered, and ellipsized layouts still transfer via exact width match.
-    val singleLineLeftLtr = layout.lineCount == 1 && !ellipsized && align == 0 && !rtl && vAlign == 0 && !fit
-    if (constrainedWidth) {
+    val singleLine = layout.lineCount == 1
+    // Un-ellipsized non-justified layouts with uniform paragraph direction are shape-invariant across
+    // widths in [minW, availWidthPx] (or >= minW for single line) with an exact horizontal draw shift.
+    val reusableSide = if (!ellipsized && align != 3 && vAlign == 0 && !fit) layoutVisualSide(layout) else -1
+    if (constrainedWidth && reusableSide >= 0) {
       // Yoga pixel-rounds frames (`round(x+w) - round(x)`), which can be 1px narrower than `ceil(widthPx)`.
       // Cache under the rounded width too so C++ `singleCache_` hits still hit `TextLayouts.cache` on draw.
       val roundedW = widthPx.roundToInt()
-      if (roundedW > 0 && roundedW != availWidthPx && !ellipsized && roundedW >= minW && align == 0 && !rtl) {
-        val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity) }
+      if (roundedW > 0 && roundedW != availWidthPx && roundedW >= minW && (singleLine || roundedW <= availWidthPx)) {
+        val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity, colorAgnostic = true) }
         val present = synchronized(cacheLock) { cache.containsKey(probe) }
-        if (!present) store(probe.snapshot(), built)
+        if (!present) store(probe.snapshot(), reusedBuilt(built, roundedW, reusableSide))
       }
     }
-    if (singleLineLeftLtr && minW > 0 && minW != availWidthPx) {
-      val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, minW, availHeightPx, safeDensity) }
+    if (reusableSide >= 0 && minW > 0 && minW != availWidthPx && (singleLine || minW <= availWidthPx)) {
+      val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, minW, availHeightPx, safeDensity, colorAgnostic = true) }
       val present = synchronized(cacheLock) { cache.containsKey(probe) }
-      if (!present) store(probe.snapshot(), built)
+      if (!present) store(probe.snapshot(), reusedBuilt(built, minW, reusableSide))
     }
     if (batchHandle >= 0 && vAlign == 0 && !fit) {
-      val entry = DirectPrepared(built, availWidthPx, minW, singleLineLeftLtr)
+      val entry = DirectPrepared(built, availWidthPx, minW, singleLine, reusableSide)
       synchronized(directPreparedLock) {
         while (directBatchPrepared.size <= batchHandle) directBatchPrepared.add(null)
         directBatchPrepared[batchHandle] = entry
@@ -781,13 +828,14 @@ object TextLayouts {
     var minFontSize = 0
     var vAlign = 0
     var rtl = false
+    var colorAgnostic = false
     var width = 0
     var height = 0
     var densityBits = 0
     var hash = 0
     var chars = 0
 
-    fun fill(spec: TextSpec, fragments: List<Fragment>, width: Int, height: Int, density: Float) {
+    fun fill(spec: TextSpec, fragments: List<Fragment>, width: Int, height: Int, density: Float, colorAgnostic: Boolean = false) {
       frags = fragments
       align = spec.align
       maxLines = spec.maxLines
@@ -799,6 +847,7 @@ object TextLayouts {
       minFontSize = spec.minFontSize.toRawBits()
       vAlign = spec.vAlign
       rtl = spec.rtl
+      this.colorAgnostic = colorAgnostic
       this.width = width
       // The box height only shapes the layout for vertical alignment and shrink-to-fit.
       this.height = if (spec.vAlign != 0 || spec.fit) height else 0
@@ -813,13 +862,13 @@ object TextLayouts {
       h = h * 31 + hyphenation
       h = h * 31 + vAlign
       h = h * 31 + minFontSize
-      h = h * 31 + ((if (includeFontPadding) 1 else 0) or (if (fit) 2 else 0) or (if (rtl) 4 else 0))
+      h = h * 31 + ((if (includeFontPadding) 1 else 0) or (if (fit) 2 else 0) or (if (rtl) 4 else 0) or (if (colorAgnostic) 8 else 0))
       var n = 0
       for (i in fragments.indices) {
         val f = fragments[i]
         h = h * 31 + f.text.hashCode()
         h = h * 31 + f.size.toRawBits()
-        h = h * 31 + f.color
+        if (!colorAgnostic) h = h * 31 + f.color
         h = h * 31 + f.weight
         h = h * 31 + (if (f.italic) 1 else 0)
         h = h * 31 + (f.family?.hashCode() ?: 0)
@@ -845,7 +894,8 @@ object TextLayouts {
       k.frags = ArrayList(frags)
       k.align = align; k.maxLines = maxLines; k.ellipsize = ellipsize; k.breakStrategy = breakStrategy
       k.includeFontPadding = includeFontPadding; k.hyphenation = hyphenation; k.fit = fit; k.minFontSize = minFontSize
-      k.vAlign = vAlign; k.rtl = rtl; k.width = width; k.height = height; k.densityBits = densityBits; k.hash = hash; k.chars = chars
+      k.vAlign = vAlign; k.rtl = rtl; k.colorAgnostic = colorAgnostic
+      k.width = width; k.height = height; k.densityBits = densityBits; k.hash = hash; k.chars = chars
       return k
     }
 
@@ -856,14 +906,14 @@ object TextLayouts {
       if (hash != other.hash || width != other.width || height != other.height || densityBits != other.densityBits || frags.size != other.frags.size) return false
       if (align != other.align || maxLines != other.maxLines || ellipsize != other.ellipsize || breakStrategy != other.breakStrategy ||
         includeFontPadding != other.includeFontPadding || hyphenation != other.hyphenation || fit != other.fit ||
-        minFontSize != other.minFontSize || vAlign != other.vAlign || rtl != other.rtl
+        minFontSize != other.minFontSize || vAlign != other.vAlign || rtl != other.rtl || colorAgnostic != other.colorAgnostic
       ) return false
-      for (i in frags.indices) if (!same(frags[i], other.frags[i])) return false
+      for (i in frags.indices) if (!same(frags[i], other.frags[i], colorAgnostic)) return false
       return true
     }
 
-    private fun same(a: Fragment, b: Fragment) =
-      a.text == b.text && a.size.toRawBits() == b.size.toRawBits() && a.color == b.color && a.weight == b.weight &&
+    private fun same(a: Fragment, b: Fragment, ignoreColor: Boolean) =
+      a.text == b.text && a.size.toRawBits() == b.size.toRawBits() && (ignoreColor || a.color == b.color) && a.weight == b.weight &&
         a.italic == b.italic && a.family == b.family && a.letterSpacing.toRawBits() == b.letterSpacing.toRawBits() &&
         a.lineHeight.toRawBits() == b.lineHeight.toRawBits() && a.flags == b.flags && a.transform == b.transform &&
         a.background == b.background && a.opacity.toRawBits() == b.opacity.toRawBits() &&
@@ -892,7 +942,8 @@ object TextLayouts {
     } else {
       val sb = SpannableStringBuilder()
       spans = ArrayList(frags.size)
-      for (fr in frags) {
+      for (fragIndex in frags.indices) {
+        val fr = frags[fragIndex]
         val start = sb.length
         sb.append(transformed(fr.text, fr.transform))
         val end = sb.length
@@ -900,7 +951,7 @@ object TextLayouts {
         // Exclusive-exclusive prevents subsequent `sb.append()` fragments from stretching earlier spans
         // (e.g. a link's underline/color span) across the remainder of the paragraph.
         val flags = Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-        val span = FragmentSpan(fr)
+        val span = FragmentSpan(fr, fragIndex)
         spans.add(span)
         sb.setSpan(span, start, end, flags)
         if (fr.lineHeight > 0f) sb.setSpan(LineHeight(fr.lineHeight), start, end, flags)
@@ -910,6 +961,6 @@ object TextLayouts {
 
     if (spec.fit && spans != null && text is Spannable) adjustToFit(text, spans, paint, width, height, spec, density)
     val layout = staticLayout(text, paint, width, spec, true)
-    return BuiltText(layout, verticalOffset(layout, spec, height))
+    return BuiltText(layout, verticalOffset(layout, spec, height), 0f, spans?.toTypedArray())
   }
 }

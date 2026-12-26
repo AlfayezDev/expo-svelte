@@ -233,3 +233,28 @@ test("stale pre-prepend onListRange with old totalCount is ignored", async () =>
   await result.tick();
   expect(h.ids()).not.toContain("r-10");
 });
+
+test("scrollToIndex uses viewport-aware window sizing without expanding recycle pool and ignores inner-subset shrink bounce (#182)", async () => {
+  const result = await load();
+  const app = result.start({ count: 1000, rowHeight: null, estimatedRowHeight: 184, height: 660, overscan: 5, recycle: true });
+  await result.tick();
+  const h = listHelpers(result.root);
+
+  // Establish live viewport (660dp / 184dp = 4 visible rows + 1 = 5).
+  h.emitRange(0, 12, 0, 3, { viewport: 660, totalCount: 1000 });
+  await result.tick();
+  const poolBefore = h.list().getSnapshot().children.length;
+
+  // Jump to index 220 with viewPosition=0.1 (near top): should mount a tight ~16-row window, NOT 27 rows.
+  (app.jump as (idx: number, vp?: number) => void)(220, 0.1);
+  await result.tick();
+  const poolAfterJump = h.list().getSnapshot().children.length;
+  expect(poolAfterJump).toBeLessThanOrEqual(Math.max(poolBefore, 17));
+  expect(h.ids()).toContain("r220");
+
+  // Native pre-commit inner-subset onListRange ([216..225]) is strictly covered within slack: must NOT shrink/churn mounted slots.
+  const idsBeforeSubset = h.ids();
+  h.emitRange(216, 225, 220, 222, { viewport: 660, totalCount: 1000 });
+  await result.tick();
+  expect(h.ids()).toEqual(idsBeforeSubset);
+});

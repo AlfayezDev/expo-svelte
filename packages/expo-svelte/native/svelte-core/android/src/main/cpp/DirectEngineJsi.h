@@ -50,4 +50,7 @@ inline void androidWakeNoop() noexcept {}
 // Leaf-locked UI-thread MotionTelemetry snapshot published for JS `getTelemetry().motion`.
 void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept;
 
+// Invalidates C++ `AndroidHostMeasurer::singleCache_` in lockstep with `TextLayouts.clearCache()`.
+void clearDirectTextMeasureCache() noexcept;
+
 }  // namespace expo::svelteengine

@@ -129,6 +129,10 @@ void SvelteEngineNative::dispatchGestureEvent(
       tx, ty, vx, vy, localX, localY, scale, absY);
 }
 
+void SvelteEngineNative::clearTextMeasureCache() {
+  clearDirectTextMeasureCache();
+}
+
 void SvelteEngineNative::registerNatives() {
   registerHybrid({
       makeNativeMethod("initHybrid", SvelteEngineNative::initHybrid),
@@ -143,6 +147,7 @@ void SvelteEngineNative::registerNatives() {
       makeNativeMethod("dispatchClick", SvelteEngineNative::dispatchClick),
       makeNativeMethod("dispatchSurfaceConfig", SvelteEngineNative::dispatchSurfaceConfig),
       makeNativeMethod("updateScrollState", SvelteEngineNative::updateScrollState),
+      makeNativeMethod("clearTextMeasureCache", SvelteEngineNative::clearTextMeasureCache),
   });
   registerViewEventNatives();
   registerNavEventNatives();

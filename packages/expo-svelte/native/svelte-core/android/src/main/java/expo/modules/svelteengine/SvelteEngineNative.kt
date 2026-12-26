@@ -104,6 +104,9 @@ class SvelteEngineNative(mountingManager: MountingManager) {
     absY: Float,
   )
 
+  /** Clears C++ `AndroidHostMeasurer::singleCache_` in lockstep with `TextLayouts.clearCache()` on locale/font-weight changes. */
+  external fun clearTextMeasureCache()
+
   companion object {
     init {
       System.loadLibrary("svelteengine")

@@ -90,6 +90,9 @@ private const val RECLAIM_RING_CAP = 512
 /** The changes of the configuration that a view built ahead of time would carry (an input's text size, colours, cursor and direction); rotation and a resize are not among them. */
 private const val SPARE_CONFIGURATION = ActivityInfo.CONFIG_FONT_SCALE or ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_LAYOUT_DIRECTION
 
+/** Configuration changes that alter shaping outside `TextLayouts.LayoutKey` (locale font/break rules and API 31+ `CONFIG_FONT_WEIGHT_ADJUSTMENT = 0x10000000`). */
+private const val TEXT_CACHE_INVALIDATING_CONFIG = ActivityInfo.CONFIG_LOCALE or 0x10000000
+
 /** Applies C++ mounting batches to the engine view tree. Main thread only. C++ calls into it by name (`onTransaction`), so R8 keeps the class and its name too. */
 @DoNotStrip
 class MountingManager(private val reactContext: ReactApplicationContext, private val lab: LabSwitches = LabSwitches(engineEnabled = true)) {
@@ -229,7 +232,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         handler.post { themed?.let { InputWarmup.stock(it, 0L) } }
       }
       handler.post {
-        TextLayouts.clearCache()
+        // LayoutKey already keys on physical pixel fontSize (fontScale * density), rtl, width, height,
+        // and density (and EngineText draws colors color-agnostically), so only locale or global bold-text
+        // weight-adjustment changes invalidate cached StaticLayouts. Clearing unconditionally on UI_MODE
+        // or FONT_SCALE wipes Kotlin's cache while C++ TextMeasureCache still hits, forcing synchronous
+        // Minikin/HarfBuzz rebuilds onto the UI thread (#182).
+        if (changes and TEXT_CACHE_INVALIDATING_CONFIG != 0) {
+          TextLayouts.clearCache()
+          native?.clearTextMeasureCache()
+        }
         if (root.surfaceId > 0 && root.width > 0 && root.height > 0) {
           val dm = reactContext.resources.displayMetrics
           val d = if (dm.density > 0f) dm.density else 1f

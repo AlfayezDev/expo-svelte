@@ -344,11 +344,16 @@ class NodeArena {
       childCount_[s] = 0u;
       surfacePrev_[s] = kNoSlot;
       surfaceNext_[s] = kNoSlot;
-      freeRing_[s] = static_cast<uint16_t>(s);
+      freePrev_[s] = kNoSlot;
+      freeNext_[s] = kNoSlot;
+      inFreeList_[s] = 0u;
     }
-    freeHead_ = 0u;
-    freeTail_ = 0u;
-    freeCount_ = capacity_;
+    freeHead_ = kNoSlot;
+    freeTail_ = kNoSlot;
+    freeCount_ = 0u;
+    for (uint32_t s = 0; s < capacity_; ++s) {
+      pushFree(static_cast<uint16_t>(s));
+    }
     assertInvariants();
   }
 
@@ -426,15 +431,28 @@ class NodeArena {
     for (uint32_t i = 0; i < kMaxSurfaces; ++i) {
       if (surfaces_[i].active) assert(surfaces_[i].nodeCount == surfCounts[i]);
     }
-    // Verify FIFO freeList contains exactly `freeCount_` unique `Free` slots.
+    // Verify O(1) intrusive FIFO free list contains exactly `freeCount_` unique `Free` slots.
     std::vector<uint8_t> seenFree(capacity_, 0);
-    for (uint32_t k = 0; k < freeCount_; ++k) {
-      const uint16_t slot = freeRing_[(freeHead_ + k) % freeRing_.size()];
-      assert(slot < capacity_);
-      assert(state_[slot] == SlotState::Free);
-      assert(seenFree[slot] == 0);
-      seenFree[slot] = 1;
+    uint32_t walkedFree = 0;
+    uint32_t prevFree = kNoSlot;
+    for (uint32_t cur = freeHead_; cur != kNoSlot; cur = freeNext_[cur]) {
+      assert(cur < capacity_);
+      assert(state_[cur] == SlotState::Free);
+      assert(inFreeList_[cur] == 1u);
+      assert(freePrev_[cur] == prevFree);
+      assert(seenFree[cur] == 0);
+      seenFree[cur] = 1;
+      prevFree = cur;
+      ++walkedFree;
+      assert(walkedFree <= capacity_);
     }
+    assert(walkedFree == freeCount_);
+    assert(prevFree == freeTail_);
+    for (uint32_t s = 0; s < capacity_; ++s) {
+      assert(inFreeList_[s] == (state_[s] == SlotState::Free ? 1u : 0u));
+    }
+    (void)walkedFree;
+    (void)prevFree;
   }
 
  private:
@@ -493,15 +511,10 @@ class NodeArena {
     childCount_.resize(nextCap, 0u);
     surfacePrev_.resize(nextCap, kNoSlot);
     surfaceNext_.resize(nextCap, kNoSlot);
+    freePrev_.resize(nextCap, kNoSlot);
+    freeNext_.resize(nextCap, kNoSlot);
+    inFreeList_.resize(nextCap, 0u);
 
-    // Rebuild FIFO ring linearly with new capacity before pushing fresh slots.
-    std::vector<uint16_t> newRing(nextCap, 0u);
-    for (uint32_t i = 0; i < freeCount_; ++i) {
-      newRing[i] = freeRing_[(freeHead_ + i) % freeRing_.size()];
-    }
-    freeRing_.swap(newRing);
-    freeHead_ = 0;
-    freeTail_ = freeCount_;
     capacity_ = nextCap;
     for (uint32_t s = oldCap; s < nextCap; ++s) {
       pushFree(static_cast<uint16_t>(s));
@@ -509,35 +522,45 @@ class NodeArena {
   }
 
   void pushFree(uint16_t slot) noexcept {
-    assert(freeCount_ < freeRing_.size());
-    freeRing_[freeTail_] = slot;
-    freeTail_ = (freeTail_ + 1u) % static_cast<uint32_t>(freeRing_.size());
+    assert(slot < capacity_);
+    assert(inFreeList_[slot] == 0u);
+    freePrev_[slot] = freeTail_;
+    freeNext_[slot] = kNoSlot;
+    if (freeTail_ != kNoSlot) freeNext_[freeTail_] = slot;
+    else freeHead_ = slot;
+    freeTail_ = slot;
+    inFreeList_[slot] = 1u;
     ++freeCount_;
   }
 
   uint16_t popFree() noexcept {
-    assert(freeCount_ > 0);
-    const uint16_t slot = freeRing_[freeHead_];
-    freeHead_ = (freeHead_ + 1u) % static_cast<uint32_t>(freeRing_.size());
+    assert(freeCount_ > 0 && freeHead_ != kNoSlot);
+    const uint16_t slot = static_cast<uint16_t>(freeHead_);
+    const uint32_t next = freeNext_[slot];
+    freeHead_ = next;
+    if (next != kNoSlot) freePrev_[next] = kNoSlot;
+    else freeTail_ = kNoSlot;
+    freePrev_[slot] = kNoSlot;
+    freeNext_[slot] = kNoSlot;
+    inFreeList_[slot] = 0u;
     --freeCount_;
     return slot;
   }
 
+  // O(1) arbitrary-slot unlink from the intrusive FIFO free list (hot on `kCmdCreateAt` list jumps).
   bool removeFromFreeList(uint16_t target) noexcept {
-    const uint32_t ringSize = static_cast<uint32_t>(freeRing_.size());
-    for (uint32_t k = 0; k < freeCount_; ++k) {
-      const uint32_t idx = (freeHead_ + k) % ringSize;
-      if (freeRing_[idx] == target) {
-        // Shift trailing elements left by 1 to preserve FIFO order.
-        for (uint32_t m = k; m + 1u < freeCount_; ++m) {
-          freeRing_[(freeHead_ + m) % ringSize] = freeRing_[(freeHead_ + m + 1u) % ringSize];
-        }
-        freeTail_ = (freeTail_ + ringSize - 1u) % ringSize;
-        --freeCount_;
-        return true;
-      }
-    }
-    return false;
+    if (target >= capacity_ || inFreeList_[target] == 0u) return false;
+    const uint32_t prev = freePrev_[target];
+    const uint32_t next = freeNext_[target];
+    if (prev != kNoSlot) freeNext_[prev] = next;
+    else freeHead_ = next;
+    if (next != kNoSlot) freePrev_[next] = prev;
+    else freeTail_ = prev;
+    freePrev_[target] = kNoSlot;
+    freeNext_[target] = kNoSlot;
+    inFreeList_[target] = 0u;
+    --freeCount_;
+    return true;
   }
 
   uint32_t capacity_ = 0;
@@ -545,11 +568,13 @@ class NodeArena {
   uint32_t liveCount_ = 0;
   uint32_t pendingReclaimCount_ = 0;
   uint32_t freeCount_ = 0;
-  uint32_t freeHead_ = 0;
-  uint32_t freeTail_ = 0;
+  uint32_t freeHead_ = kNoSlot;
+  uint32_t freeTail_ = kNoSlot;
 
   SurfaceSlot surfaces_[kMaxSurfaces]{};
-  std::vector<uint16_t> freeRing_;
+  std::vector<uint32_t> freePrev_;
+  std::vector<uint32_t> freeNext_;
+  std::vector<uint8_t> inFreeList_;
 
   std::vector<uint32_t> gen_;
   std::vector<SlotState> state_;

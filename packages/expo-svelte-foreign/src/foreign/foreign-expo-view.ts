@@ -41,9 +41,20 @@ export function expoViewPrototype(moduleName: string, viewName?: string): object
  */
 export function expoViewHandle(host: HostHandle, prototype: object | null): UntypedExpoViewHandle {
   const handle = Object.create(prototype ?? Object.prototype) as Record<string, unknown>;
-  for (const [name, member] of Object.entries(host)) {
+  // Preserve accessor descriptors (e.g. live `get tag()`) instead of invoking them via `Object.entries(host)`,
+  // which would freeze `tag = -1` when `deliverEarlyRef` runs before `mountSlot` assigns the foreign tag.
+  for (const [name, desc] of Object.entries(Object.getOwnPropertyDescriptors(host))) {
     if (name in handle) continue;
-    handle[name] = typeof member === "function" ? (member as (...args: unknown[]) => unknown).bind(host) : member;
+    if (desc.get || desc.set) {
+      Object.defineProperty(handle, name, {
+        get: desc.get ? () => desc.get!.call(host) : undefined,
+        set: desc.set ? (value: unknown) => desc.set!.call(host, value) : undefined,
+        enumerable: desc.enumerable,
+        configurable: true,
+      });
+    } else {
+      handle[name] = typeof desc.value === "function" ? (desc.value as (...args: unknown[]) => unknown).bind(host) : desc.value;
+    }
   }
   Object.defineProperty(handle, "nativeTag", { get: () => host.tag, enumerable: true, configurable: true });
   return handle as UntypedExpoViewHandle;

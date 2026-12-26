@@ -304,7 +304,18 @@
       const s = Math.max(0, Math.min(count - 1, ev.reqStart));
       const e = Math.max(s, Math.min(count - 1, ev.reqEnd));
       if (!nativeRange || nativeRange.start !== s || nativeRange.end !== e) {
-        nativeRange = { start: s, end: e };
+        // Hysteresis against tight shrink-bounce thrashing right after `scrollToIndex` or heterogeneous
+        // height re-measures: when `[s, e]` is already strictly covered by `nativeRange` with <= 8
+        // extra rows of slack and in-bounds, keep the mounted slots stable instead of churning them.
+        const coveredWithinSlack =
+          nativeRange !== null &&
+          nativeRange.end < count &&
+          s >= nativeRange.start &&
+          e <= nativeRange.end &&
+          (nativeRange.end - nativeRange.start) <= (e - s) + 8;
+        if (!coveredWithinSlack) {
+          nativeRange = { start: s, end: e };
+        }
       }
     }
     if (onContentSizeChange && ev.contentExtent > 0) {
@@ -385,11 +396,18 @@
     prevLength = n;
   });
 
+  function visibleWindowCount(): number {
+    const est = Math.max(1, nativeEstimatedDp);
+    const effViewport = viewport || styleSize || 0;
+    return effViewport > 0 ? Math.max(1, Math.ceil(effViewport / est) + 1) : firstWindow;
+  }
+
   export function scrollToOffset(offset: number, animated = true) {
     untrack(() => {
       const clamped = Math.max(0, offset);
       if (clamped <= 0 && count > 0) {
-        nativeRange = { start: 0, end: Math.min(count - 1, Math.max(firstWindow, 16) + overscan) };
+        const effOverscan = Math.max(4, overscan);
+        nativeRange = { start: 0, end: Math.min(count - 1, visibleWindowCount() + effOverscan - 1) };
         nativeAtEnd = false;
       }
       const send = () => scroller?.dispatchCommand("scrollTo", [horizontal ? clamped : 0, horizontal ? 0 : clamped, animated]);
@@ -400,7 +418,8 @@
   export function scrollToEnd(animated = true) {
     untrack(() => {
       if (count > 0) {
-        nativeRange = { start: Math.max(0, count - Math.max(firstWindow, 16) - overscan), end: count - 1 };
+        const effOverscan = Math.max(4, overscan);
+        nativeRange = { start: Math.max(0, count - (visibleWindowCount() + effOverscan)), end: count - 1 };
         nativeAtEnd = true;
       }
       const send = () => scroller?.dispatchCommand("scrollToEnd", [animated]);
@@ -412,10 +431,14 @@
     untrack(() => {
       if (count === 0) return;
       const clamped = Math.max(0, Math.min(count - 1, index));
-      const win = Math.max(firstWindow, 16);
+      const align = Math.max(0, Math.min(1, viewPosition));
+      const vis = visibleWindowCount();
+      const effOverscan = Math.max(4, overscan);
+      const above = Math.ceil((vis - 1) * align) + effOverscan;
+      const below = Math.ceil((vis - 1) * (1 - align)) + effOverscan;
       nativeRange = {
-        start: Math.max(0, clamped - Math.floor(win / 2) - overscan),
-        end: Math.min(count - 1, clamped + Math.ceil(win / 2) + overscan),
+        start: Math.max(0, clamped - above),
+        end: Math.min(count - 1, clamped + below),
       };
       nativeAtEnd = alignToEnd && clamped === count - 1 && viewPosition >= 0.9;
       const send = () => scroller?.dispatchCommand("scrollToIndex", [clamped, viewPosition, animated]);

@@ -289,10 +289,13 @@ private fun runs() {
   // The padding and `textAlignVertical`'s offset are taken off the touch before the layout is asked: the text is drawn inside them.
   val sentence = runsFrom(listOf(Frag("See "), Frag("this link", tag = 2), Frag(" here")), own)
   val line = Grid(18, 18, width = 200)
-  fun touch(x: Float, y: Float, padL: Float = 0f, padT: Float = 0f, offset: Float = 0f) = TextHitRules.tagForTouch(line, x, y, padL, padT, offset, sentence, own)
+  fun touch(x: Float, y: Float, padL: Float = 0f, padT: Float = 0f, offset: Float = 0f, hOffset: Float = 0f) =
+    TextHitRules.tagForTouch(line, x, y, padL, padT, offset, sentence, own, hOffset)
   expect("no padding is the layout's own position", touch(100f, 10f), 2)
   expect("the left padding shifts the touch: on the link at 100 with 60 of padding it is at 160", touch(160f, 10f, padL = 60f), 2)
   expect("and what is at 15 (the words before the link) is at 75", touch(75f, 10f, padL = 60f), 1)
+  expect("the horizontal reuse offset shifts the touch identically to draw translate", touch(70f, 10f, hOffset = -30f), 2)
+  expect("and a touch outside the shifted link lands on the paragraph", touch(160f, 10f, hOffset = -30f), 1)
   expect("the top padding too: the first line is at 30 to 50 with 30 of padding", touch(100f, 40f, padT = 30f), 2)
   expect("a touch above the text, in the padding, is the paragraph's", touch(100f, 10f, padT = 30f), 1)
   expect("the vertical offset of `textAlignVertical` is added below the padding", touch(100f, 65f, padT = 30f, offset = 25f), 2)
@@ -339,7 +342,7 @@ private fun tripwires(main: String, coreDir: String) {
 
   expect("DirectEngineCore writes the fragment target record through CoreA11yWire", encoder.contains("a11y::encodeFragmentTarget(r, f.targetTag != 0 ? f.targetTag : slotTag, f.isLink)"), true)
   expect("the decoder reads it through the wire decoder", props.contains("FragmentWire.TARGET ->") && props.contains("FragmentWire.tag(ops, i)") && props.contains("FragmentWire.isLink(ops, i)"), true)
-  expect("the view asks the rules, with its padding and offset", engineText.contains("TextHitRules.tagForTouch(LayoutLines(l), x, y, node.padL, node.padT, verticalOffset, r, own)"), true)
+  expect("the view asks the rules, with its padding and horizontal/vertical offsets", engineText.contains("TextHitRules.tagForTouch(LayoutLines(l), x, y, node.padL, node.padT, verticalOffset, r, own, horizontalOffset)"), true)
   expect("the view builds the runs and the links with the rules", engineText.contains("TextHitRules.runs(") && engineText.contains("TextHitRules.linkRanges(r, string.length)"), true)
   expect("the view makes the link spans once", engineText.contains("linked = out") && engineText.split("linked = null").size == 3, true)
   expect("the root asks for a touch that starts and for one that joins", root.contains("val tag = tagAt(target, ev.x, ev.y)") && root.contains("tagAt(target, ev.getX(ev.actionIndex), ev.getY(ev.actionIndex))"), true)

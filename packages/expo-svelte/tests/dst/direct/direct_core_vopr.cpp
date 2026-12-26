@@ -4858,7 +4858,46 @@ void testIssue182DeepTailPerfAndMutantM34() {
     assert(core.yogaAllocatedCount() == 0);
   }
 
-  std::printf("PASS  direct:issue-182-deep-tail-perf-m34 (2048 4-way LRU + M34 zero-double-JNI + paint-only color M31 + structural kList boundary 0.000px parity + cumulative totalLayoutBoundariesHit + multi-row Yoga child sync)\n");
+  // 6. O(1) NodeArena intrusive FIFO free-list stress (`createAtHandle` arbitrary-slot unlink + FIFO reclaim order).
+  {
+    NodeArena arena;
+    uint32_t sIdx = 0;
+    assert(arena.createSurface(93, 360.f, 740.f, 3.f, 1.f, false, sIdx) == CoreStatus::Ok);
+    const uint8_t surf = static_cast<uint8_t>(sIdx);
+    // Allocate 2048 slots in scrambled non-FIFO order via `createAtHandle` (exercises O(1) `removeFromFreeList` + growth).
+    constexpr uint16_t kCount = 2048u;
+    std::vector<uint16_t> order(kCount);
+    for (uint16_t i = 0; i < kCount; ++i) order[i] = static_cast<uint16_t>((i * 797u) % kCount);
+    for (uint16_t s : order) {
+      const int32_t tag = packDirectTag(s, 1u);
+      assert(arena.createAtHandle(surf, tag, 1u, kView) == CoreStatus::Ok);
+    }
+    arena.assertInvariants();
+    // Double createAtHandle on already-allocated slot must fail closed.
+    assert(arena.createAtHandle(surf, packDirectTag(order[0], 2u), 2u, kView) == CoreStatus::InvalidStateTransition);
+    // Reclaim a known subset in specific order and verify `allocateSlot` pops them in exact FIFO order.
+    const uint16_t freedOrder[5] = {1500u, 3u, 1024u, 77u, 2047u};
+    for (uint16_t s : freedOrder) {
+      assert(arena.transitionToPendingReclaim(s) == CoreStatus::Ok);
+      assert(arena.reclaimSlot(s) == CoreStatus::Ok);
+    }
+    arena.assertInvariants();
+    // Remove middle element (1024) via `createAtHandle`, then verify remaining 4 pop in exact FIFO order.
+    assert(arena.createAtHandle(surf, packDirectTag(1024u, 2u), 2u, kView) == CoreStatus::Ok);
+    arena.assertInvariants();
+    const uint16_t expectedFifo[4] = {1500u, 3u, 77u, 2047u};
+    for (uint16_t want : expectedFifo) {
+      const AllocResult ar = arena.allocateSlot(surf, kView);
+      assert(ar.status == CoreStatus::Ok);
+      assert(ar.handle.slot == want);
+      assert(ar.handle.gen == 2u);
+    }
+    arena.assertInvariants();
+    arena.resetAll();
+    arena.assertInvariants();
+  }
+
+  std::printf("PASS  direct:issue-182-deep-tail-perf-m34 (2048 4-way LRU + M34 zero-double-JNI + paint-only color M31 + structural kList boundary 0.000px parity + cumulative totalLayoutBoundariesHit + multi-row Yoga child sync + O(1) NodeArena free-list)\n");
 }
 
 }  // namespace

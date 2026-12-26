@@ -75,11 +75,22 @@ object TextHitRules {
   }
 
   /**
-   * The tag a touch at ([x], [y]) is for, [x] and [y] in the view's own pixels: the text is laid out inside the padding, and `textAlignVertical`'s offset
+   * The tag a touch at ([x], [y]) is for, [x] and [y] in the view's own pixels: the text is laid out inside the padding,
+   * [horizontalOffset] shifts aligned reused layouts to the box edge, and `textAlignVertical`'s offset
    * ([verticalOffset]) is added below the top padding when it is drawn, so they are taken off the touch. See [tagAt].
    */
-  fun tagForTouch(lines: Lines, x: Float, y: Float, padL: Float, padT: Float, verticalOffset: Float, runs: Runs, own: Int): Int =
-    tagAt(lines, x - padL, y - padT - verticalOffset, runs.starts, runs.ends, runs.tags, runs.count, own)
+  fun tagForTouch(
+    lines: Lines,
+    x: Float,
+    y: Float,
+    padL: Float,
+    padT: Float,
+    verticalOffset: Float,
+    runs: Runs,
+    own: Int,
+    horizontalOffset: Float = 0f,
+  ): Int =
+    tagAt(lines, x - padL - horizontalOffset, y - padT - verticalOffset, runs.starts, runs.ends, runs.tags, runs.count, own)
 
   /**
    * The tag a touch at ([x], [y]), in the text box's own pixels, is for, or [fallback] (the paragraph's own) when it lands on no fragment of another node. Fragment `i`

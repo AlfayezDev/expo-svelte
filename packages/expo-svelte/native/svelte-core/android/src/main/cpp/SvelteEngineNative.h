@@ -82,6 +82,7 @@ class SvelteEngineNative : public facebook::jni::HybridClass<SvelteEngineNative>
       jfloat localY,
       jfloat scale,
       jfloat absY);
+  void clearTextMeasureCache();
 
  private:
   friend HybridBase;

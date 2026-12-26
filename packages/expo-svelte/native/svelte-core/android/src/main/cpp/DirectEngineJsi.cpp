@@ -57,6 +57,10 @@ class AndroidHostMeasurer final : public HostMeasurer {
     hasPrepared_ = false;
   }
 
+  void clearCache() noexcept {
+    singleCache_.invalidateAll();
+  }
+
   bool hasPrepared() const noexcept { return hasPrepared_; }
 
   void clearPreparedOnKotlin() noexcept {
@@ -548,6 +552,10 @@ void pushDirectEvent(const DirectEventRecord &ev, const std::string *strPayload)
 
 void publishDirectMotionTelemetry(const expo::sveltecore::motion::MotionTelemetry &mt) noexcept {
   sessionSingleton().core.publishMotionTelemetry(mt);
+}
+
+void clearDirectTextMeasureCache() noexcept {
+  sessionSingleton().measurer.clearCache();
 }
 
 void installDirectEngineJsi(

@@ -509,11 +509,12 @@ export function svgHandle(host: HostHandle, options: { matrix?: boolean } = {}):
 
 export function svgRootHandle(host: HostHandle): SvgRootHandle {
   const module = (): ViewModule => (viewModule ??= turboModule<ViewModule>("RNSVGSvgViewModule"));
-  return {
-    ...svgHandle(host),
-    toDataURL: (callback, options) => {
+  // Mutate the object returned by `svgHandle(host)` instead of spreading `{ ...svgHandle(host) }`:
+  // object spread eagerly invokes `get tag()` during `deliverEarlyRef` and permanently freezes `tag = -1`.
+  return Object.assign(svgHandle(host), {
+    toDataURL(callback: (base64: string) => void, options?: object) {
       if (!callback) return;
       module().toDataURL(host.tag, options, callback);
     },
-  };
+  });
 }
