@@ -76,6 +76,8 @@ class EngineTab(context: Context) : EngineView(context) {
   }
 
   fun apply(p: NavProps) {
+    // Common props reset `importantForAccessibility` on every OP_UPDATE_PROPS; keep unselected panes hidden even without record 124.
+    if (tabs != null) setPaneHidden(!isSelectedPane())
     if (!p.tabSeen) return
     key = p.tabKey ?: ""
     title = p.tabTitle ?: ""

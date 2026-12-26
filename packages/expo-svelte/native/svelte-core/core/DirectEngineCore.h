@@ -900,8 +900,21 @@ class DirectEngineCore {
   bool isSlotOrAncestorDisplayNone(uint16_t slot) const noexcept;
   bool isFixedBoxText(uint16_t slot) const noexcept;
   bool isDisplayNone(uint16_t slot) const noexcept;
+  bool resolveRelayoutBoundary(
+      uint16_t slot,
+      uint16_t rootSlot,
+      float scale,
+      float &outAvailW,
+      float &outAvailH,
+      bool &outIsListItem) const noexcept;
   bool isRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
-  uint32_t findRelayoutBoundary(uint16_t slot, uint16_t rootSlot, float scale) const noexcept;
+  uint32_t findRelayoutBoundary(
+      uint16_t slot,
+      uint16_t rootSlot,
+      float scale,
+      float &outAvailW,
+      float &outAvailH,
+      bool &outIsListItem) const noexcept;
   void encodePropsForSlot(OutBatch &out, uint16_t slot, float scale, bool rtl, bool includeTextFragments = false, float fontScale = 1.f);
   void encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const;
   void ensurePreparedTextForSlot(uint16_t slot);

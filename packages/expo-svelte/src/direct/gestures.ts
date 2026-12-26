@@ -14,12 +14,14 @@ export const GESTURE_PHASE_ACTIVE = 1;
 export const GESTURE_PHASE_UPDATE = 2;
 export const GESTURE_PHASE_END = 3;
 export const GESTURE_PHASE_CANCEL = 4;
+export const GESTURE_PHASE_BEGIN = 5;
 
 const FLAG_ENABLED = 1 << 0;
 const FLAG_ONLY_WHEN_SCROLL_TOP = 1 << 1;
 const FLAG_EMIT_UPDATES = 1 << 2;
 const FLAG_EDGE_LEFT = 1 << 3;
 const FLAG_EDGE_RIGHT = 1 << 4;
+const FLAG_SIMULTANEOUS_WITH_NATIVE = 1 << 5;
 
 const DRIVE_ABSOLUTE = 0;
 const DRIVE_ADD_START = 1;
@@ -31,6 +33,7 @@ const GCMD_UPSERT_LONG_PRESS = 3;
 const GCMD_UPSERT_PINCH = 4;
 const GCMD_SET_ENABLED = 5;
 const GCMD_DETACH = 6;
+const GCMD_UPSERT_ROTATION = 7;
 
 export type PanDriveMode = "absolute" | "addStart" | "rubber";
 
@@ -46,6 +49,8 @@ export interface NativeGestureEvent {
   readonly x: number;
   readonly y: number;
   readonly scale: number;
+  readonly rotation: number;
+  readonly rotationDeg: number;
   readonly absoluteY: number;
 }
 
@@ -70,6 +75,8 @@ export interface PanGestureConfig {
   readonly failOffsetY?: readonly [number, number];
   readonly edge?: { readonly side: "left" | "right"; readonly zoneDp: number };
   readonly onlyWhenScrollTop?: boolean;
+  /** Allow this Pan to recognize concurrently with native scrollable children (e.g. ScrollView/List) without cancelling their touch stream. */
+  readonly simultaneousWithNative?: boolean;
   readonly emitUpdates?: boolean;
   readonly driveX?: PanDriveConfig;
   readonly driveY?: PanDriveConfig;
@@ -78,6 +85,7 @@ export interface PanGestureConfig {
     readonly threshold: number;
     readonly disarmThreshold?: number;
   };
+  readonly onBegin?: (ev: NativeGestureEvent) => void;
   readonly onActive?: (ev: NativeGestureEvent) => void;
   readonly onUpdate?: (ev: NativeGestureEvent) => void;
   readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -89,7 +97,9 @@ export interface TapGestureConfig {
   readonly numberOfTaps?: number;
   readonly maxDurationMs?: number;
   readonly maxDistanceDp?: number;
+  readonly onBegin?: (ev: NativeGestureEvent) => void;
   readonly onEnd?: (ev: NativeGestureEvent) => void;
+  readonly onCancel?: (ev: NativeGestureEvent) => void;
 }
 
 export interface LongPressGestureConfig {
@@ -97,6 +107,7 @@ export interface LongPressGestureConfig {
   readonly minDurationMs?: number;
   readonly maxDistanceDp?: number;
   readonly emitUpdates?: boolean;
+  readonly onBegin?: (ev: NativeGestureEvent) => void;
   readonly onActive?: (ev: NativeGestureEvent) => void;
   readonly onUpdate?: (ev: NativeGestureEvent) => void;
   readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -111,6 +122,21 @@ export interface PinchGestureConfig {
   readonly minScale?: number;
   readonly maxScale?: number;
   readonly emitUpdates?: boolean;
+  readonly onBegin?: (ev: NativeGestureEvent) => void;
+  readonly onActive?: (ev: NativeGestureEvent) => void;
+  readonly onUpdate?: (ev: NativeGestureEvent) => void;
+  readonly onEnd?: (ev: NativeGestureEvent) => void;
+  readonly onCancel?: (ev: NativeGestureEvent) => void;
+}
+
+export interface RotationGestureConfig {
+  readonly enabled?: boolean;
+  /** MotionValue driven in degrees (matches `motionBind(target, { rotate })`). */
+  readonly rotationValue?: MotionValue;
+  readonly focalXValue?: MotionValue;
+  readonly focalYValue?: MotionValue;
+  readonly emitUpdates?: boolean;
+  readonly onBegin?: (ev: NativeGestureEvent) => void;
   readonly onActive?: (ev: NativeGestureEvent) => void;
   readonly onUpdate?: (ev: NativeGestureEvent) => void;
   readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -132,6 +158,7 @@ interface PanDriveMirror {
 }
 
 interface GestureCallbacks {
+  readonly onBegin?: (ev: NativeGestureEvent) => void;
   readonly onActive?: (ev: NativeGestureEvent) => void;
   readonly onUpdate?: (ev: NativeGestureEvent) => void;
   readonly onEnd?: (ev: NativeGestureEvent) => void;
@@ -139,8 +166,10 @@ interface GestureCallbacks {
   readonly driveX?: PanDriveMirror;
   readonly driveY?: PanDriveMirror;
   readonly driveScale?: MotionValue;
+  readonly driveRotation?: MotionValue;
   readonly driveFocalX?: MotionValue;
   readonly driveFocalY?: MotionValue;
+  readonly isRotation?: boolean;
 }
 
 function mapPanDriveMirror(m: PanDriveMirror, delta: number): number {
@@ -214,21 +243,35 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
   if (gestureId <= 0) return false;
   const cbs = callbacksById.get(gestureId);
   if (!cbs) return false;
+  const rawTx = typeof payload.translationX === "number" ? payload.translationX : 0;
+  const rotationDeg =
+    typeof payload.rotationDeg === "number"
+      ? payload.rotationDeg
+      : cbs.isRotation
+        ? rawTx
+        : 0;
+  const rotation =
+    typeof payload.rotation === "number" ? payload.rotation : (rotationDeg * Math.PI) / 180;
   const ev: NativeGestureEvent = {
     target: typeof payload.target === "number" ? payload.target : 0,
     gestureId,
     phase: typeof payload.phase === "number" ? payload.phase : 0,
     state: typeof payload.state === "number" ? payload.state : 0,
-    translationX: typeof payload.translationX === "number" ? payload.translationX : 0,
+    translationX: cbs.isRotation ? 0 : rawTx,
     translationY: typeof payload.translationY === "number" ? payload.translationY : 0,
     velocityX: typeof payload.velocityX === "number" ? payload.velocityX : 0,
     velocityY: typeof payload.velocityY === "number" ? payload.velocityY : 0,
     x: typeof payload.x === "number" ? payload.x : 0,
     y: typeof payload.y === "number" ? payload.y : 0,
     scale: typeof payload.scale === "number" ? payload.scale : 1,
+    rotation,
+    rotationDeg,
     absoluteY: typeof payload.absoluteY === "number" ? payload.absoluteY : 0,
   };
   switch (ev.phase) {
+    case GESTURE_PHASE_BEGIN:
+      cbs.onBegin?.(ev);
+      return true;
     case GESTURE_PHASE_ACTIVE:
       if (cbs.driveX) cbs.driveX.startVal = cbs.driveX.drive.value.value;
       if (cbs.driveY) cbs.driveY.startVal = cbs.driveY.drive.value.value;
@@ -238,6 +281,7 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
       if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
       if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
       if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+      if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
       if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
       if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
       cbs.onUpdate?.(ev);
@@ -246,6 +290,7 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
       if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
       if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
       if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+      if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
       if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
       if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
       cbs.onEnd?.(ev);
@@ -254,6 +299,7 @@ export function dispatchNativeGestureEvent(payload: Record<string, unknown>): bo
       if (cbs.driveX) syncMotionValueMirror(cbs.driveX.drive.value.id, mapPanDriveMirror(cbs.driveX, ev.translationX));
       if (cbs.driveY) syncMotionValueMirror(cbs.driveY.drive.value.id, mapPanDriveMirror(cbs.driveY, ev.translationY));
       if (cbs.driveScale) syncMotionValueMirror(cbs.driveScale.id, ev.scale);
+      if (cbs.driveRotation) syncMotionValueMirror(cbs.driveRotation.id, ev.rotationDeg);
       if (cbs.driveFocalX) syncMotionValueMirror(cbs.driveFocalX.id, ev.x);
       if (cbs.driveFocalY) syncMotionValueMirror(cbs.driveFocalY.id, ev.y);
       cbs.onCancel?.(ev);
@@ -340,6 +386,7 @@ export function attachPanGesture(target: MotionTargetRef, config: PanGestureConf
     target,
     config.enabled !== false,
     {
+      onBegin: config.onBegin,
       onActive: config.onActive,
       onUpdate: config.onUpdate,
       onEnd: config.onEnd,
@@ -354,6 +401,7 @@ export function attachPanGesture(target: MotionTargetRef, config: PanGestureConf
       if (config.emitUpdates ?? Boolean(config.onUpdate)) flags |= FLAG_EMIT_UPDATES;
       if (config.edge?.side === "left") flags |= FLAG_EDGE_LEFT;
       if (config.edge?.side === "right") flags |= FLAG_EDGE_RIGHT;
+      if (config.simultaneousWithNative) flags |= FLAG_SIMULTANEOUS_WITH_NATIVE;
       gInts.push(
         GCMD_UPSERT_PAN,
         gid,
@@ -396,7 +444,7 @@ export function attachTapGesture(target: MotionTargetRef, config: TapGestureConf
   return attachDeferredGesture(
     target,
     config.enabled !== false,
-    { onEnd: config.onEnd },
+    { onBegin: config.onBegin, onEnd: config.onEnd, onCancel: config.onCancel },
     (gid, tag, enabled) => {
       const flags = enabled ? FLAG_ENABLED : 0;
       gInts.push(GCMD_UPSERT_TAP, gid, tag, flags, config.numberOfTaps ?? 1, config.maxDurationMs ?? 260);
@@ -411,6 +459,7 @@ export function attachLongPressGesture(target: MotionTargetRef, config: LongPres
     target,
     config.enabled !== false,
     {
+      onBegin: config.onBegin,
       onActive: config.onActive,
       onUpdate: config.onUpdate,
       onEnd: config.onEnd,
@@ -430,6 +479,7 @@ export function attachPinchGesture(target: MotionTargetRef, config: PinchGesture
     target,
     config.enabled !== false,
     {
+      onBegin: config.onBegin,
       onActive: config.onActive,
       onUpdate: config.onUpdate,
       onEnd: config.onEnd,
@@ -451,6 +501,38 @@ export function attachPinchGesture(target: MotionTargetRef, config: PinchGesture
         config.focalYValue?.id ?? 0,
       );
       gFloats.push(config.minScale ?? 1, config.maxScale ?? 4);
+    },
+  );
+}
+
+/** Attaches a native UI-thread two-finger Rotation recognizer (simultaneous-compatible with Pinch). */
+export function attachRotationGesture(target: MotionTargetRef, config: RotationGestureConfig): NativeGestureHandle {
+  return attachDeferredGesture(
+    target,
+    config.enabled !== false,
+    {
+      onBegin: config.onBegin,
+      onActive: config.onActive,
+      onUpdate: config.onUpdate,
+      onEnd: config.onEnd,
+      onCancel: config.onCancel,
+      driveRotation: config.rotationValue,
+      driveFocalX: config.focalXValue,
+      driveFocalY: config.focalYValue,
+      isRotation: true,
+    },
+    (gid, tag, enabled) => {
+      let flags = enabled ? FLAG_ENABLED : 0;
+      if (config.emitUpdates ?? Boolean(config.onUpdate)) flags |= FLAG_EMIT_UPDATES;
+      gInts.push(
+        GCMD_UPSERT_ROTATION,
+        gid,
+        tag,
+        flags,
+        config.rotationValue?.id ?? 0,
+        config.focalXValue?.id ?? 0,
+        config.focalYValue?.id ?? 0,
+      );
     },
   );
 }

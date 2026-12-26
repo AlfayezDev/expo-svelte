@@ -3,6 +3,7 @@ package expo.modules.svelteengine.views
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.MotionEvent
@@ -15,6 +16,7 @@ import expo.modules.svelteengine.A11yRecords
 import expo.modules.svelteengine.Props
 import expo.modules.svelteengine.StyleRecords
 import expo.modules.svelteengine.BoxDrawable
+import expo.modules.svelteengine.ChromeRules
 import expo.modules.svelteengine.ClipRules
 import expo.modules.svelteengine.PaddingBoxClip
 import expo.modules.svelteengine.StackRules
@@ -492,9 +494,42 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     while (view is EngineView && view !is EngineToolbar) {
       if (view is EngineHeaderSlot && view.toolbar != null) {
         info.viewIdResourceName = "${A11y.TOOLBAR_ID}:center"
+        if (this !is EngineHeaderSlot && EngineToolbar.isInteractiveControl(this)) {
+          expandToolbarCenterA11yBounds(info, view.toolbar!!)
+        }
         return
       }
       view = view.parent as? View
+    }
+  }
+
+  private fun expandToolbarCenterA11yBounds(info: AccessibilityNodeInfo, bar: EngineToolbar) {
+    val rect = Rect()
+    @Suppress("DEPRECATION")
+    info.getBoundsInScreen(rect)
+    if (rect.width() <= 0 || rect.height() <= 0) return
+    val minPx = (48f * resources.displayMetrics.density + 0.5f).toInt()
+    if (rect.width() >= minPx && rect.height() >= minPx) return
+    val barLoc = IntArray(2)
+    bar.getLocationOnScreen(barLoc)
+    val barL = barLoc[0]
+    val barT = barLoc[1] + bar.barRowTop
+    val barR = barL + bar.width
+    val barB = barT + bar.barRowHeight
+    val siblings = EngineToolbar.siblingSides(this)
+    val expanded = IntArray(4)
+    ChromeRules.expandToolbarTarget(
+      rect.left, rect.top, rect.right, rect.bottom,
+      barL, barT, barR, barB,
+      minPx,
+      hasLeftSibling = (siblings and 1) != 0,
+      hasRightSibling = (siblings and 2) != 0,
+      out = expanded,
+    )
+    if (expanded[0] != rect.left || expanded[1] != rect.top || expanded[2] != rect.right || expanded[3] != rect.bottom) {
+      rect.set(expanded[0], expanded[1], expanded[2], expanded[3])
+      @Suppress("DEPRECATION")
+      info.setBoundsInScreen(rect)
     }
   }
 

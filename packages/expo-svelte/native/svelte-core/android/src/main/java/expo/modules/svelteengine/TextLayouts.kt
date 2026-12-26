@@ -502,6 +502,7 @@ object TextLayouts {
     heightPx: Float,
     heightMode: Int,
     density: Float,
+    batchHandle: Int,
   ): FloatArray {
     val safeDensity = if (density.isFinite() && density > 0f) density else 1f
     val count = texts.size
@@ -543,8 +544,27 @@ object TextLayouts {
 
     val built = build(spec, availWidthPx, availHeightPx, safeDensity) ?: return floatArrayOf(0f, 0f)
     val layout = built.layout
-    val measuredW = clampMeasure(ceil(maxLineWidth(layout)), widthPx, widthMode)
+    val maxLineW = maxLineWidth(layout)
+    val measuredW = clampMeasure(ceil(maxLineW), widthPx, widthMode)
     val measuredH = clampMeasure(layout.height.toFloat(), heightPx, heightMode)
+    val minW = ceil(maxLineW).toInt()
+    val ellipsized = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+    val singleLineLeftLtr = layout.lineCount == 1 && !ellipsized && align == 0 && !rtl && vAlign == 0 && !fit
+    if (constrainedWidth) {
+      val roundedW = widthPx.roundToInt()
+      if (roundedW > 0 && roundedW != availWidthPx && !ellipsized && roundedW >= minW && align == 0 && !rtl) {
+        val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, roundedW, availHeightPx, safeDensity) }
+        val present = synchronized(cacheLock) { cache.containsKey(probe) }
+        if (!present) store(probe.snapshot(), built)
+      }
+    }
+    if (batchHandle >= 0 && vAlign == 0 && !fit) {
+      val entry = DirectPrepared(built, availWidthPx, minW, singleLineLeftLtr)
+      synchronized(directPreparedLock) {
+        while (directBatchPrepared.size <= batchHandle) directBatchPrepared.add(null)
+        directBatchPrepared[batchHandle] = entry
+      }
+    }
     return floatArrayOf(measuredW / safeDensity, measuredH / safeDensity)
   }
 

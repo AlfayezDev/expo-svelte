@@ -63,6 +63,47 @@ private fun detentSettle() {
   expect("a window that grew puts the end at the detent's new place too", ChromeRules.settleAt(300f, 500f, 1f), 500f)
 }
 
+/** #185: Toolbar center 36 dp segmented controls expand to >= 48x48 dp clamped inside the 56 dp bar row without overlapping siblings. */
+private fun toolbarCenterTargets() {
+  val density = 2.625f // 420 dpi (OVH emulator / Galaxy A16 class)
+  val minPx = (48f * density + 0.5f).toInt() // 126 px
+  val barH = (56f * density + 0.5f).toInt()  // 147 px
+  val barL = 0
+  val barT = 2100
+  val barR = 1080
+  val barB = barT + barH
+  val out = IntArray(4)
+
+  // "List" segment: 46x36 dp centered vertically inside 56 dp row, right sibling "Grid" starts at x = 521
+  val listW = (46f * density + 0.5f).toInt() // 121 px
+  val pillH = (36f * density + 0.5f).toInt() // 95 px
+  val pillT = barT + (barH - pillH) / 2
+  val listL = 400
+  val listR = listL + listW
+  ChromeRules.expandToolbarTarget(listL, pillT, listR, pillT + pillH, barL, barT, barR, barB, minPx, hasLeftSibling = false, hasRightSibling = true, out = out)
+  expect("List segment expanded width >= 48 dp", out[2] - out[0] >= minPx, true)
+  expect("List segment expanded height >= 48 dp", out[3] - out[1] >= minPx, true)
+  expect("List segment grows left away from Grid (right edge unchanged)", out[2], listR)
+  expect("List segment stays inside toolbar row vertically", out[1] >= barT && out[3] <= barB, true)
+
+  // "Grid" segment: 49x36 dp right of "List"
+  val gridW = (49f * density + 0.5f).toInt() // 129 px
+  val gridL = listR
+  val gridR = gridL + gridW
+  ChromeRules.expandToolbarTarget(gridL, pillT, gridR, pillT + pillH, barL, barT, barR, barB, minPx, hasLeftSibling = true, hasRightSibling = false, out = out)
+  expect("Grid segment keeps width >= 48 dp", out[2] - out[0], gridW)
+  expect("Grid segment expanded height >= 48 dp", out[3] - out[1] >= minPx, true)
+  expect("Grid segment does not overlap List (left edge unchanged)", out[0], gridL)
+  expect("Grid segment stays inside toolbar row vertically", out[1] >= barT && out[3] <= barB, true)
+
+  // Mutation proof: unexpanded 46x36 dp fails the 48 dp minimum bar
+  expect("mutation: unexpanded 46x36 dp fails minPx bar", kotlin.math.min(listW, pillH) < minPx, true)
+
+  // Zero-sized offscreen rect must never be inflated
+  ChromeRules.expandToolbarTarget(100, 100, 100, 100, barL, barT, barR, barB, minPx, hasLeftSibling = false, hasRightSibling = false, out = out)
+  expect("zero-sized rect stays zero", out[2] - out[0] == 0 && out[3] - out[1] == 0, true)
+}
+
 private fun normalized(path: String) = java.io.File(path).readText().replace(Regex("\\s+"), " ")
 
 /** `EngineHeader` asks the window through the rule, and asks for the second layout when it attaches. */
@@ -117,6 +158,7 @@ fun main(args: Array<String>) {
   header()
   sheet()
   detentSettle()
+  toolbarCenterTargets()
   if (args.isNotEmpty()) againstHeader(args[0])
   if (args.size > 1) againstSheet(args[1])
   if (args.size > 2) againstStack(args[2])

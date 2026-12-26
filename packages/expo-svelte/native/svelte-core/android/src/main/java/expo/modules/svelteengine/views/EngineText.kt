@@ -136,7 +136,7 @@ class EngineText(context: Context) : View(context), EngineNode {
   }
 
   /** The visible text, from the built layout or (before the first layout pass) the spec's fragments. */
-  private fun plainText(): CharSequence? {
+  internal fun plainText(): CharSequence? {
     layout?.text?.let { return it }
     motionTextOverride?.let { return it }
     val frags = spec?.fragments ?: return null

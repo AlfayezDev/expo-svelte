@@ -440,7 +440,7 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
         s.rubberLinearEndDp, s.rubberFactor,
         s.armMotionId, s.armThreshold, s.disarmThreshold,
         s.numberOfTaps, s.durationMs, s.maxDistDp,
-        s.pinchScaleId, s.pinchFocalXId, s.pinchFocalYId, s.pinchMinScale, s.pinchMaxScale,
+        s.pinchScaleId, s.pinchFocalXId, s.pinchFocalYId, s.rotationValueId, s.pinchMinScale, s.pinchMaxScale,
     };
     block(snap);
   }
@@ -501,6 +501,10 @@ static_assert(offsetof(SveltePlacedListItem, end) == offsetof(expo::sveltecore::
                      minScale:(float)minScale
                      maxScale:(float)maxScale {
   return expo::sveltecore::gesture::clampPinchScale(startScale, spanRatio, minScale, maxScale);
+}
+
++ (float)wrapAngleDeltaDeg:(float)deltaDeg {
+  return expo::sveltecore::gesture::wrapAngleDeltaDeg(deltaDeg);
 }
 
 @end

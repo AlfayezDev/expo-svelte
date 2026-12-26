@@ -1160,6 +1160,109 @@ void testRulesBoundaryAndEdgeInvariants() {
   std::printf("PASS  rules:boundary-and-edge-invariants (ListAnchor consumedDelta/jump/empty/100k, SwipeRow flick-guard, MotionGraph Arabic/UTF8/3-hop/diamond/threshold/batch/kb/retarget/overshoot)\n");
 }
 
+void testGestureParityAndTwoFingerSlop() {
+  using namespace gesture;
+  using namespace jni_pack;
+
+  // 1. kFlagSimultaneousWithNative + kCmdUpsertRotation wire decode, packed JNI meta[15], and digest sensitivity.
+  {
+    SpecStore store;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const int32_t panInts[] = {
+        kCmdUpsertPan, 501, 0x40020500,
+        kFlagEnabled | kFlagEmitUpdates | kFlagSimultaneousWithNative, 1,
+        0, kDriveAbsolute, 0, kDriveAbsolute, 0,
+    };
+    const float panFloats[] = {
+        10.f, nan, nan, -10.f, 10.f, nan, nan, nan, nan, 0.f,
+        1.f, -100.f, 100.f, 1.f, -100.f, 100.f, 44.f, 0.28f, 0.f, 0.f,
+    };
+    assert(store.applyBatch(panInts, 10, panFloats, 20));
+    const GestureSpec *pan = store.findById(501);
+    assert(pan != nullptr && pan->simultaneousWithNative());
+
+    const uint64_t digestBeforeRot = store.stateDigest64();
+    const int32_t rotInts[] = {
+        kCmdUpsertRotation, 502, 0x40020500,
+        kFlagEnabled | kFlagEmitUpdates, 41, 42, 43,
+    };
+    assert(store.applyBatch(rotInts, 7, nullptr, 0));
+    const GestureSpec *rot = store.findById(502);
+    assert(rot != nullptr && rot->type == kTypeRotation);
+    assert(rot->rotationValueId == 41 && rot->pinchFocalXId == 42 && rot->pinchFocalYId == 43);
+    assert(store.stateDigest64() != digestBeforeRot);
+
+    int32_t metaI[kGestureMetaInts]{};
+    float metaF[kGestureMetaFloats]{};
+    packGestureSpecMeta(*rot, metaI, metaF);
+    assert(metaI[0] == 502 && metaI[2] == kTypeRotation && metaI[13] == 42 && metaI[14] == 43 && metaI[15] == 41);
+    assert(store.detachTag(0x40020500));
+    assert(store.specCount == 0);
+  }
+
+  // 2. Exact `gestures-lab.ts` two-finger pinch+rotate trajectory (distance 80->240 dp, angle 0->40 deg, 600ms, 90Hz).
+  //    Proves PinchSlopTracker lands within 2.21 +/- 0.15 (while 0-slop mutant produces 2.986!) and RotationSlopTracker
+  //    runs simultaneously and lands in 34..36 deg, plus handles -180/+180 deg branch-cut wrap-around.
+  {
+    const float density = 2.625f;
+    const float touchSlopPx = 8.f * density;  // 21 px (Android standard scaledTouchSlop = 8 dp)
+    const float d0 = 80.f * density;
+    const float d1 = 240.f * density;
+    const float a0 = 0.f;
+    const float a1 = 40.f;
+    const int kFrames = 51;  // ~11.1ms steps over 568ms after SECOND_POINTER_MS=32ms
+
+    PinchSlopTracker pinch{};
+    RotationSlopTracker rot{};
+    pinch.onPointerDown(d0);
+
+    int pinchBegins = 0, pinchActives = 0, rotBegins = 0, rotActives = 0;
+    int maxSimultaneousActive = 0;
+    float finalScale = 1.f;
+    float finalRotDeg = 0.f;
+
+    for (int step = 1; step <= kFrames; ++step) {
+      const float frac = static_cast<float>(step) / static_cast<float>(kFrames);
+      const float span = d0 + (d1 - d0) * frac;
+      const float ang = a0 + (a1 - a0) * frac;
+      const int32_t pEv = pinch.onMove(span, touchSlopPx);
+      const int32_t rEv = rot.onMove(ang, kRotationActivationDeg);
+      if (pEv == kPhaseBegin) ++pinchBegins;
+      if (pEv == kPhaseActive) ++pinchActives;
+      if (rEv == kPhaseBegin) ++rotBegins;
+      if (rEv == kPhaseActive) ++rotActives;
+      const int activeNow = (pinch.active ? 1 : 0) + (rot.active ? 1 : 0);
+      if (activeNow > maxSimultaneousActive) maxSimultaneousActive = activeNow;
+      if (pinch.active) finalScale = clampPinchScale(1.f, pinch.spanRatio(span), 0.5f, 4.f);
+      if (rot.active) finalRotDeg = rot.activeDeltaDeg();
+    }
+
+    assert(pinchBegins == 1 && pinchActives == 1);
+    assert(rotBegins == 1 && rotActives == 1);
+    assert(maxSimultaneousActive == 2);
+    assert(std::fabs(finalScale - 2.21f) <= 0.15f);
+    assert(finalRotDeg >= 32.f && finalRotDeg <= 37.f);
+
+    // Anti-theatre mutation proof: 0-slop pinch locks at initialSpan -> scale = 3.00 (fails 2.21 +/- 0.15).
+    PinchSlopTracker zeroSlopMutant{};
+    zeroSlopMutant.onPointerDown(d0);
+    (void)zeroSlopMutant.onMove(d0 + (d1 - d0) / static_cast<float>(kFrames), 0.f);
+    const float badScale = clampPinchScale(1.f, zeroSlopMutant.spanRatio(d1), 0.5f, 4.f);
+    assert(std::fabs(badScale - 2.21f) > 0.5f);
+
+    // Branch-cut wrap-around across +175 deg -> -165 deg = +20 deg total (+15 deg after 5 deg activation).
+    RotationSlopTracker wrapRot{};
+    assert(wrapRot.onMove(175.f) == kPhaseBegin);
+    assert(wrapRot.onMove(178.f) == 0);
+    assert(wrapRot.onMove(-179.f) == kPhaseActive);  // +6 deg crossed -> activates at +6
+    assert(wrapRot.onMove(-165.f) == kPhaseUpdate);  // +14 deg past activation
+    assert(std::fabs(wrapRot.activeDeltaDeg() - 14.f) < 1e-3f);
+    assert(std::fabs(wrapAngleDeltaDeg(std::numeric_limits<float>::quiet_NaN())) == 0.f);
+  }
+
+  std::printf("PASS  rules:gesture-parity-two-finger (#176 simulWithNative + Rotation + 2-step Pinch slop 2.21 + wrap + 0-slop mutant caught)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1173,5 +1276,6 @@ int main() {
   testTextFormatBindings();
   testOcclusionAndDemandPools();
   testRulesBoundaryAndEdgeInvariants();
+  testGestureParityAndTwoFingerSlop();
   return 0;
 }

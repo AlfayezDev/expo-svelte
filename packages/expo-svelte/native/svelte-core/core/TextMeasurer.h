@@ -309,6 +309,7 @@ struct TextMeasureKey {
   bool rtl = false;
   bool includeFontPadding = true;
   bool adjustsFontSizeToFit = false;
+  bool multiFragment = false;
 };
 
 namespace detail_text_cache {
@@ -354,6 +355,7 @@ inline uint64_t hashKey(const TextMeasureKey &k, uint32_t dstMutant) noexcept {
   h = fnvMix(h, k.italic ? 1u : 0u);
   h = fnvMix(h, k.includeFontPadding ? 1u : 0u);
   h = fnvMix(h, k.adjustsFontSizeToFit ? 1u : 0u);
+  h = fnvMix(h, k.multiFragment ? 1u : 0u);
   // Mutant M29 omits `fontScale`, `rtl`, and `categoryToken` from the cache key.
   if (dstMutant != 29u) {
     h = fnvMix(h, k.fontScaleBits);
@@ -411,6 +413,90 @@ inline TextMeasureKey makeSingleTextMeasureKey(
   k.rtl = effectiveRtl;
   k.includeFontPadding = spec.includeFontPadding;
   k.adjustsFontSizeToFit = spec.adjustsFontSizeToFit;
+  k.multiFragment = false;
+  return k;
+}
+
+// Explicit static upper bound on serialized multi-fragment cache key length (bytes) so pathological
+// mega-paragraphs bypass the bounded 512-slot cache instead of retaining large buffers per slot.
+constexpr size_t kMaxMultiTextKeyBytes = 16384u;
+
+inline TextMeasureKey makeMultiTextMeasureKey(
+    const ParagraphSpec &spec,
+    float widthVal,
+    MeasureMode widthMode,
+    float heightVal,
+    MeasureMode heightMode,
+    float density,
+    float fontScale,
+    bool effectiveRtl,
+    int32_t categoryToken,
+    bool includeColors,
+    std::string &scratchBuf,
+    bool *outCacheable = nullptr) {
+  scratchBuf.clear();
+  bool cacheable = !spec.fragments.empty();
+  auto appendU32 = [&](uint32_t v) {
+    char bytes[4];
+    std::memcpy(bytes, &v, 4);
+    scratchBuf.append(bytes, 4);
+  };
+  if (cacheable) {
+    const float safeDensity = (std::isfinite(density) && density > 0.f) ? density : 1.f;
+    const float safeFontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? fontScale : 1.f;
+    appendU32(static_cast<uint32_t>(spec.fragments.size()));
+    for (const auto &f : spec.fragments) {
+      const size_t projected = scratchBuf.size() + 44u + f.text.size() + f.fontFamily.size();
+      if (projected > kMaxMultiTextKeyBytes) {
+        cacheable = false;
+        scratchBuf.clear();
+        break;
+      }
+      const float mult = DeterministicHostMeasurer::effectiveFontScale(
+          safeFontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+      const float sizePx = f.fontSizeDp * mult * safeDensity;
+      const float letterPx = f.letterSpacingDp * mult * safeDensity;
+      const float linePx = f.lineHeightDp * mult * safeDensity;
+      appendU32(static_cast<uint32_t>(f.text.size()));
+      scratchBuf.append(f.text.data(), f.text.size());
+      appendU32(static_cast<uint32_t>(f.fontFamily.size()));
+      scratchBuf.append(f.fontFamily.data(), f.fontFamily.size());
+      appendU32(detail_text_cache::floatBits(sizePx));
+      appendU32(detail_text_cache::floatBits(letterPx));
+      appendU32(detail_text_cache::floatBits(linePx));
+      appendU32(static_cast<uint32_t>(f.fontWeight));
+      appendU32(static_cast<uint32_t>(f.flags));
+      appendU32(static_cast<uint32_t>(f.transform));
+      appendU32(static_cast<uint32_t>(includeColors ? f.color : 0));
+      appendU32(static_cast<uint32_t>(includeColors ? f.backgroundColor : 0));
+      appendU32(static_cast<uint32_t>(f.fontVariant));
+      scratchBuf.push_back(f.italic ? static_cast<char>(1) : static_cast<char>(0));
+    }
+  }
+  if (outCacheable != nullptr) *outCacheable = cacheable;
+
+  TextMeasureKey k{};
+  k.text = scratchBuf;
+  k.fontFamily = {};
+  k.widthBits = detail_text_cache::floatBits(widthVal);
+  k.heightBits = detail_text_cache::floatBits(heightVal);
+  k.minFontSizeBits = detail_text_cache::floatBits(spec.minimumFontSizePx);
+  k.densityBits = detail_text_cache::floatBits(density);
+  k.fontScaleBits = detail_text_cache::floatBits(fontScale);
+  k.widthMode = static_cast<int32_t>(widthMode);
+  k.heightMode = static_cast<int32_t>(heightMode);
+  k.alignment = spec.alignment;
+  k.maxLines = spec.maxLines;
+  k.ellipsize = spec.ellipsize;
+  k.breakStrategy = spec.breakStrategy;
+  k.hyphenation = spec.hyphenation;
+  k.textAlignVertical = spec.textAlignVertical;
+  k.categoryToken = categoryToken;
+  k.baseWritingDirection = spec.baseWritingDirection;
+  k.rtl = effectiveRtl;
+  k.includeFontPadding = spec.includeFontPadding;
+  k.adjustsFontSizeToFit = spec.adjustsFontSizeToFit;
+  k.multiFragment = true;
   return k;
 }
 
@@ -508,6 +594,7 @@ class TextMeasureCache {
     e.rtl = key.rtl;
     e.includeFontPadding = key.includeFontPadding;
     e.adjustsFontSizeToFit = key.adjustsFontSizeToFit;
+    e.multiFragment = key.multiFragment;
     e.text.assign(key.text.data(), key.text.size());
     e.fontFamily.assign(key.fontFamily.data(), key.fontFamily.size());
     e.outW = outW;
@@ -553,6 +640,7 @@ class TextMeasureCache {
     bool rtl = false;
     bool includeFontPadding = true;
     bool adjustsFontSizeToFit = false;
+    bool multiFragment = false;
     std::string text;
     std::string fontFamily;
     float outW = 0.f;
@@ -571,7 +659,8 @@ class TextMeasureCache {
         e.breakStrategy != k.breakStrategy || e.hyphenation != k.hyphenation ||
         e.textAlignVertical != k.textAlignVertical || e.italic != k.italic ||
         e.includeFontPadding != k.includeFontPadding ||
-        e.adjustsFontSizeToFit != k.adjustsFontSizeToFit) {
+        e.adjustsFontSizeToFit != k.adjustsFontSizeToFit ||
+        e.multiFragment != k.multiFragment) {
       return false;
     }
     if (dstMutant != 29u) {
@@ -588,16 +677,15 @@ class TextMeasureCache {
     if (!envInit_) {
       envInit_ = true;
       envDensityBits_ = key.densityBits;
-      envFontScaleBits_ = key.fontScaleBits;
-      envCategoryToken_ = key.categoryToken;
       return;
     }
-    if (envDensityBits_ != key.densityBits || envFontScaleBits_ != key.fontScaleBits ||
-        envCategoryToken_ != key.categoryToken) {
+    // `fontScaleBits`, `rtl`, `baseWritingDirection`, and `categoryToken` are hashed and compared
+    // directly inside every `TextMeasureKey` entry, so toggling fontScale / RTL / Dynamic Type
+    // retains warm entries across flips and evicts naturally via 2-way LRU without wiping all 512 slots.
+    // Only a physical screen density change invalidates the entire cache.
+    if (envDensityBits_ != key.densityBits) {
       invalidateAllLocked();
       envDensityBits_ = key.densityBits;
-      envFontScaleBits_ = key.fontScaleBits;
-      envCategoryToken_ = key.categoryToken;
     }
   }
 

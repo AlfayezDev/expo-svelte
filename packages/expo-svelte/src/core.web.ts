@@ -46,9 +46,11 @@ export {
   attachLongPressGesture,
   attachPanGesture,
   attachPinchGesture,
+  attachRotationGesture,
   attachTapGesture,
   flushGestures,
   GESTURE_PHASE_ACTIVE,
+  GESTURE_PHASE_BEGIN,
   GESTURE_PHASE_CANCEL,
   GESTURE_PHASE_END,
   GESTURE_PHASE_UPDATE,
@@ -59,5 +61,6 @@ export {
   type PanDriveMode,
   type PanGestureConfig,
   type PinchGestureConfig,
+  type RotationGestureConfig,
   type TapGestureConfig,
 } from "./direct/gestures.ts";

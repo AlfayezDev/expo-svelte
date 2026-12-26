@@ -21,6 +21,8 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import expo.modules.svelteappearance.isNight
 import expo.modules.svelteengine.A11y
+import expo.modules.svelteengine.A11yRules
+import expo.modules.svelteengine.ChromeRules
 import expo.modules.svelteengine.Fragment
 import expo.modules.svelteengine.InsetRules
 import expo.modules.svelteengine.NavEvents
@@ -358,12 +360,18 @@ class EngineToolbar(context: Context) : EngineView(context) {
   var displayNone = false
 
   private var cachedInset = -1
+  private var lastRowTop = 0
   private var reportedHeight = -1f
   private var reportedInset = -1f
   private var widths = IntArray(8)
   private val centerRect = IntArray(4)
+  private val expandedRect = IntArray(4)
   private var centerPlaced = false
   private val fill = Paint()
+
+  /** Top offset (px) and height (px) of the 56 dp toolbar row within this view (excluding bottom safe-area inset). */
+  internal val barRowTop: Int get() = lastRowTop
+  internal val barRowHeight: Int get() = barPx
 
   init {
     setWillNotDraw(false)
@@ -487,10 +495,56 @@ class EngineToolbar(context: Context) : EngineView(context) {
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     cachedInset = SafeArea.bottom(this) ?: -1
     val rowTop = max(0, (b - t) - inset() - barPx)
+    lastRowTop = rowTop
     layoutRow(r - l, rowTop)
     // In a sheet the band follows the sheet's visible bottom (`EngineSheet.syncToolbar`); it has a size now.
     (parent as? EngineSheet)?.syncToolbar()
     if (isAttachedToWindow) reportMetrics()
+  }
+
+  /**
+   * Resolves a touch at ([x], [y]) in toolbar coordinates against interactive controls inside the center slot
+   * expanded to Android's 48x48 dp minimum touch target (clamped to the 56 dp bar row) so compact controls
+   * such as 36 dp segmented pills remain reliably tappable without changing their visual layout.
+   */
+  internal fun findExpandedCenterTarget(x: Float, y: Float): View? {
+    if (y < lastRowTop || y >= lastRowTop + barPx) return null
+    val slot = center()?.takeIf { it.visibility == VISIBLE } ?: return null
+    val minPx = dp(ITEM_DP)
+    return findExpandedInSubtree(slot, slot.left, slot.top, x, y, minPx)
+  }
+
+  private fun findExpandedInSubtree(view: View, ox: Int, oy: Int, x: Float, y: Float, minPx: Int): View? {
+    if (view.visibility != VISIBLE) return null
+    if (view is EngineView && view !is EngineHeaderSlot && isInteractiveControl(view)) {
+      val l = ox
+      val t = oy
+      val r = l + view.width
+      val b = t + view.height
+      if (r > l && b > t) {
+        val siblings = siblingSides(view)
+        ChromeRules.expandToolbarTarget(
+          l, t, r, b,
+          0, lastRowTop, width, lastRowTop + barPx,
+          minPx,
+          hasLeftSibling = (siblings and 1) != 0,
+          hasRightSibling = (siblings and 2) != 0,
+          out = expandedRect,
+        )
+        if (x >= expandedRect[0] && y >= expandedRect[1] && x < expandedRect[2] && y < expandedRect[3]) {
+          return view
+        }
+      }
+      return null
+    }
+    if (view is ViewGroup) {
+      for (i in view.childCount - 1 downTo 0) {
+        val child = view.getChildAt(i)
+        val hit = findExpandedInSubtree(child, ox + child.left, oy + child.top, x, y, minPx)
+        if (hit != null) return hit
+      }
+    }
+    return null
   }
 
   private fun layoutRow(w: Int, rowTop: Int) {
@@ -629,8 +683,31 @@ class EngineToolbar(context: Context) : EngineView(context) {
     canvas.drawRect(0f, 0f, width.toFloat(), max(1f, density * 0.5f), fill)
   }
 
-  private companion object {
+  internal companion object {
     const val BAR_DP = 56f
     const val CENTER_SLOT = 4
+
+    /** True for clickable or button-role engine views inside a toolbar center slot. */
+    fun isInteractiveControl(view: EngineView): Boolean {
+      if (view.isClickable) return true
+      val resolved = A11yRules.resolveRole(view.node.a11y?.role ?: -1, view.node.role)
+      return resolved?.clickable == true
+    }
+
+    /** Bitmask of adjacent interactive siblings in the same horizontal container: bit 0 = left, bit 1 = right. */
+    fun siblingSides(view: View): Int {
+      val parent = view.parent as? ViewGroup ?: return 0
+      var mask = 0
+      val selfL = view.left
+      val selfR = view.right
+      for (i in 0 until parent.childCount) {
+        val sib = parent.getChildAt(i)
+        if (sib === view || sib.visibility != VISIBLE) continue
+        if (sib !is EngineView || !isInteractiveControl(sib)) continue
+        if (sib.right <= selfL + 1) mask = mask or 1
+        if (sib.left >= selfR - 1) mask = mask or 2
+      }
+      return mask
+    }
   }
 }

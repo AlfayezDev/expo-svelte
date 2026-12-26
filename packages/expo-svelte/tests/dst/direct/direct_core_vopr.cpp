@@ -235,6 +235,35 @@ bool skipPropRecords(const OutBatch &batch, size_t &i, int32_t nProps, std::stri
         }
         break;
       }
+      case 17: {
+        if (!need(1)) return false;
+        const uint32_t mask = static_cast<uint32_t>(ops[i++]);
+        if (mask & 1u) { if (!need(1)) return false; ++i; }
+        if (mask & 2u) { if (!need(1)) return false; ++i; }
+        if (mask & 4u) { if (!need(1)) return false; ++i; }
+        if (mask & 8u) { if (!need(1) || !checkStr(ops[i])) return false; ++i; }
+        break;
+      }
+      case 19: {
+        if (!need(1)) return false;
+        const int32_t ac = ops[i++];
+        if (ac < 0 || ac > 32 || !need(static_cast<size_t>(ac) * 2u)) return false;
+        for (int32_t k = 0; k < ac; ++k) {
+          if (!checkStr(ops[i++]) || !checkStr(ops[i++])) return false;
+        }
+        break;
+      }
+      case 36: {
+        if (!need(1)) return false;
+        const int32_t sc = ops[i++];
+        if (sc < 0 || !need(static_cast<size_t>(sc))) return false;
+        i += static_cast<size_t>(sc);
+        break;
+      }
+      case 91:
+        if (!need(2) || !checkStr(ops[i + 1])) return false;
+        i += 2;
+        break;
       case 92: {
         if (!need(2) || !checkStr(ops[i])) return false;
         ++i;
@@ -2941,7 +2970,7 @@ void testPropUnsetAndDensityInvariants() {
         kCmdSetProp, view.handle.tag, kPropA11yHint, 2,
         kCmdSetProp, view.handle.tag, kPropAccessible, 2,  // explicit accessible={false}
         kCmdSetProp, view.handle.tag, kPropA11yRole, 5,    // ARIA button
-        kCmdSetProp, scroll.handle.tag, kPropScrollThrottle, 16,
+        kCmdSetProp, scroll.handle.tag, kPropScrollThrottle, fbits(16.f),
         kCmdSetProp, scroll.handle.tag, kPropScrollDeceleration, fbits(0.99f),
         kCmdSetProp, scroll.handle.tag, kPropScrollKeyboardDismiss, 1,
         kCmdSetProp, scroll.handle.tag, kPropScrollOverScroll, 2,
@@ -4154,6 +4183,356 @@ void testLayoutBoundaryModalAndEventInvariants() {
   std::printf("PASS  direct:layout-boundary-modal-and-event-invariants (prepared-handle, nested-boundary, pct-pad/inDirtyList, modal-cull, multi-commit, fontVariant-cache, multitouch-barrier)\n");
 }
 
+void testScrolledListClientRect() {
+  // #178 (ENG-04): CoreLayout::getBoundingClientRect subtracts scrollOffset for kScroll only, NOT kList,
+  // so native list hosts MUST push viewport-relative item offsets into `updateListItemOffsets`.
+  DirectEngineCore core;
+  core.setEmitPixels(false);  // iOS points
+  assert(core.createSurface(81, 375.f, 667.f, 2.f, 1.f, false) == CoreStatus::Ok);
+  const auto root = core.createNode(81, kView);
+  const auto list = core.createNode(81, kList);
+  const auto item = core.createNode(81, kView);
+  const auto child = core.createNode(81, kView);
+  assert(core.setSurfaceRoot(81, root.handle.tag) == CoreStatus::Ok);
+  const int32_t rootKids[1] = {list.handle.tag};
+  const int32_t listKids[1] = {item.handle.tag};
+  const int32_t itemKids[1] = {child.handle.tag};
+  assert(core.setChildren(root.handle.tag, rootKids, 1) == CoreStatus::Ok);
+  assert(core.setChildren(list.handle.tag, listKids, 1) == CoreStatus::Ok);
+  assert(core.setChildren(item.handle.tag, itemKids, 1) == CoreStatus::Ok);
+
+  const int32_t cmds[] = {
+      kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(375.f),
+      kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(667.f),
+      kCmdSetProp, list.handle.tag, kStyleWidth, kUnitPoint, fbits(375.f),
+      kCmdSetProp, list.handle.tag, kStyleHeight, kUnitPoint, fbits(667.f),
+      kCmdSetProp, item.handle.tag, kStyleWidth, kUnitPoint, fbits(375.f),
+      kCmdSetProp, item.handle.tag, kStyleHeight, kUnitPoint, fbits(80.f),
+      kCmdSetProp, child.handle.tag, kStyleMargin, 1 /*top*/, kUnitPoint, fbits(12.f),
+      kCmdSetProp, child.handle.tag, kStyleWidth, kUnitPoint, fbits(200.f),
+      kCmdSetProp, child.handle.tag, kStyleHeight, kUnitPoint, fbits(24.f),
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), nullptr, 0) == CoreStatus::Ok);
+  OutBatch batch;
+  assert(core.commit(81, 1, batch) == CoreStatus::Ok);
+
+  const float scrollOff = 10000.f;
+  const float viewportStart = 100.f;
+  const int32_t tags[1] = {item.handle.tag};
+  const float xs[1] = {0.f};
+  const float ysViewport[1] = {viewportStart};
+  core.updateListItemOffsets(tags, xs, ysViewport, 1);
+  core.updateScrollOffset(list.handle.tag, 0.f, scrollOff);
+
+  LayoutRect itemRect{};
+  LayoutRect childRect{};
+  assert(core.getBoundingClientRect(item.handle.tag, true, itemRect));
+  assert(core.getBoundingClientRect(child.handle.tag, true, childRect));
+  assert(std::fabs(itemRect.y - viewportStart) < 0.5f);
+  assert(std::fabs(childRect.y - (viewportStart + 12.f)) < 0.5f);
+
+  // Negative/mutation proof: passing content-space `scrollOff + viewportStart` drifts off-screen by `+scrollOff`.
+  const float ysContentSpace[1] = {scrollOff + viewportStart};
+  core.updateListItemOffsets(tags, xs, ysContentSpace, 1);
+  LayoutRect badRect{};
+  assert(core.getBoundingClientRect(item.handle.tag, true, badRect));
+  assert(std::fabs(badRect.y - (scrollOff + viewportStart)) < 0.5f);
+  assert(std::fabs(badRect.y - viewportStart) > 9999.f);
+
+  assert(core.destroySurface(81) == CoreStatus::Ok);
+  std::printf("PASS  direct:scrolled-list-client-rect (#178 viewport-relative kList gBCR + child + content-space drift proof)\n");
+}
+
+void testMultiFragCacheFontFlipAndListBoundary() {
+  // #182 (ENG-08):
+  // 1. Multi-fragment TextMeasureCache hit/miss/style-sensitivity + Mutant M29.
+  // 2. fontScale 1.0 -> 1.35 -> 1.0 flip-back yields 0 redundant re-measures (no 512-slot wipe).
+  // 3. Variable-height direct kList item wrappers hit RelayoutBoundary (`layoutBoundariesHit >= 1`),
+  //    emit OP_UPDATE_LAYOUT with exact new height matching full-root Yoga bit-for-bit, while
+  //    non-kList height:auto containers still fall back to full layout (mutation proof).
+  struct MultiCachedMeasurer final : HostMeasurer {
+    DeterministicHostMeasurer base{};
+    TextMeasureCache<int32_t> cache{};
+    std::atomic<uint64_t> multiCalls{0u};
+    std::atomic<uint64_t> singleCalls{0u};
+    std::atomic<uint32_t> mutant{0u};
+
+    void setDstMutant(uint32_t m) noexcept {
+      mutant.store(m, std::memory_order_relaxed);
+      cache.setDstMutant(m);
+    }
+
+    MeasureResult measureText(
+        const ParagraphSpec &spec,
+        float widthDp,
+        MeasureMode widthMode,
+        float heightDp,
+        MeasureMode heightMode,
+        float density,
+        float fontScale,
+        bool rtl) override {
+      if (spec.fragments.empty()) return {0.f, 0.f, -1};
+      const float safeDensity = (std::isfinite(density) && density > 0.f) ? density : 1.f;
+      const float safeScale = (std::isfinite(fontScale) && fontScale > 0.f) ? fontScale : 1.f;
+      const bool effRtl = spec.baseWritingDirection >= 0 ? (spec.baseWritingDirection == 1) : rtl;
+      const uint32_t m = mutant.load(std::memory_order_relaxed);
+      if (spec.fragments.size() == 1u) {
+        const auto &f = spec.fragments[0];
+        const float mult = m == 29u ? 1.f : DeterministicHostMeasurer::effectiveFontScale(safeScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+        const TextMeasureKey k = makeSingleTextMeasureKey(
+            spec, f, f.fontSizeDp * mult * safeDensity, f.letterSpacingDp * mult * safeDensity,
+            f.lineHeightDp * mult * safeDensity, widthDp * safeDensity, widthMode,
+            heightDp * safeDensity, heightMode, safeDensity, safeScale, effRtl, 0, false);
+        float w = 0.f, h = 0.f;
+        if (cache.lookup(k, w, h)) return {w, h, -1};
+        singleCalls.fetch_add(1u, std::memory_order_relaxed);
+        const MeasureResult r = base.measureText(spec, widthDp, widthMode, heightDp, heightMode, safeDensity, safeScale, effRtl);
+        cache.insert(k, r.widthDp, r.heightDp, -1);
+        return r;
+      }
+      thread_local std::string keyBuf;
+      bool cacheable = false;
+      const TextMeasureKey k = makeMultiTextMeasureKey(
+          spec, widthDp * safeDensity, widthMode, heightDp * safeDensity, heightMode,
+          safeDensity, m == 29u ? 1.f : safeScale, effRtl, 0, false, keyBuf, &cacheable);
+      if (cacheable) {
+        float w = 0.f, h = 0.f;
+        if (cache.lookup(k, w, h)) return {w, h, -1};
+      }
+      multiCalls.fetch_add(1u, std::memory_order_relaxed);
+      const MeasureResult r = base.measureText(spec, widthDp, widthMode, heightDp, heightMode, safeDensity, safeScale, effRtl);
+      if (cacheable) cache.insert(k, r.widthDp, r.heightDp, -1);
+      return r;
+    }
+
+    MeasureResult measureInput(const InputMeasureSpec &s, float w, MeasureMode wm, float h, MeasureMode hm, float d, float fs) override {
+      return base.measureInput(s, w, wm, h, hm, d, fs);
+    }
+    MeasureResult measureIntrinsicView(Kind k, int32_t sc, float d) override {
+      return base.measureIntrinsicView(k, sc, d);
+    }
+    MeasureResult measureForeign(int32_t t, float w, MeasureMode wm, float h, MeasureMode hm) override {
+      return base.measureForeign(t, w, wm, h, hm);
+    }
+  };
+
+  auto makeRichPost = [](int idx) {
+    ParagraphSpec p{};
+    TextFragmentSpec f0{}; f0.text = "Post #" + std::to_string(idx) + " testing rich spans with "; f0.fontSizeDp = 15.f;
+    TextFragmentSpec f1{}; f1.text = "@user" + std::to_string(idx % 40); f1.fontSizeDp = 15.f; f1.fontWeight = 600;
+    TextFragmentSpec f2{}; f2.text = " #topic" + std::to_string(idx % 15); f2.fontSizeDp = 15.f;
+    p.fragments.push_back(std::move(f0));
+    p.fragments.push_back(std::move(f1));
+    p.fragments.push_back(std::move(f2));
+    return p;
+  };
+
+  // Part 1 & 2: Multi-fragment cache hits + fontScale 1.0 -> 1.35 -> 1.0 zero redundant re-measure.
+  {
+    MultiCachedMeasurer measurer;
+    std::vector<ParagraphSpec> posts;
+    posts.reserve(25u);
+    for (int i = 0; i < 25; ++i) posts.push_back(makeRichPost(i));
+
+    // Initial pass at fontScale = 1.0 (25 misses)
+    std::vector<MeasureResult> baseResults(25u);
+    for (size_t i = 0u; i < 25u; ++i) {
+      baseResults[i] = measurer.measureText(posts[i], 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+    }
+    assert(measurer.multiCalls.load() == 25u);
+
+    // Repeat pass at fontScale = 1.0 (25/25 cache hits, 0 misses)
+    for (size_t i = 0u; i < 25u; ++i) {
+      const MeasureResult r = measurer.measureText(posts[i], 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+      assert(r.widthDp == baseResults[i].widthDp && r.heightDp == baseResults[i].heightDp);
+    }
+    assert(measurer.multiCalls.load() == 25u);
+    assert(measurer.cache.hits() == 25u);
+
+    // Flip fontScale 1.0 -> 1.35 (25 misses at 1.35, taller heights, does NOT wipe 1.0 slots)
+    for (size_t i = 0u; i < 25u; ++i) {
+      const MeasureResult r135 = measurer.measureText(posts[i], 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.35f, false);
+      assert(r135.heightDp > baseResults[i].heightDp);
+    }
+    assert(measurer.multiCalls.load() == 50u);
+
+    // Flip fontScale 1.35 -> 1.0: ALL 25 posts hit warm cache with ZERO redundant re-measures!
+    for (size_t i = 0u; i < 25u; ++i) {
+      const MeasureResult rBack = measurer.measureText(posts[i], 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+      assert(rBack.widthDp == baseResults[i].widthDp && rBack.heightDp == baseResults[i].heightDp);
+    }
+    assert(measurer.multiCalls.load() == 50u);
+    assert(measurer.cache.hits() == 50u);
+
+    // Changing a fragment's weight/text must miss cleanly (no hash/key aliasing).
+    ParagraphSpec mutated = posts[0];
+    mutated.fragments[1].fontWeight = 700;
+    (void)measurer.measureText(mutated, 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+    assert(measurer.multiCalls.load() == 51u);
+
+    // Mutant M29 caught on multi-fragment specs too.
+    MultiCachedMeasurer m29;
+    m29.setDstMutant(29u);
+    const MeasureResult b0 = m29.measureText(posts[0], 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.0f, false);
+    const MeasureResult stale = m29.measureText(posts[0], 336.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined, 3.f, 1.5f, true);
+    assert(m29.multiCalls.load() == 1u);
+    assert(stale.heightDp == b0.heightDp);
+  }
+
+  // Part 3: Variable-height kList cards hit RelayoutBoundary & match full-root Yoga bit-for-bit.
+  auto runFeedScenario = [&](bool useListParent, bool useAbsoluteRows) {
+    MultiCachedMeasurer measurer;
+    DirectEngineCore core(&measurer);
+    core.setEmitPixels(true);
+    assert(core.createSurface(82, 360.f, 740.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    const auto root = core.createNode(82, kView);
+    const auto container = core.createNode(82, useListParent ? kList : kView);
+    assert(core.setSurfaceRoot(82, root.handle.tag) == CoreStatus::Ok);
+    const int32_t rootKids[1] = {container.handle.tag};
+    assert(core.setChildren(root.handle.tag, rootKids, 1) == CoreStatus::Ok);
+
+    std::vector<int32_t> cardTags;
+    std::vector<int32_t> bodyTags;
+    std::vector<int32_t> counterTags;
+    cardTags.reserve(25u);
+    bodyTags.reserve(25u);
+    counterTags.reserve(25u);
+
+    std::vector<int32_t> cmds;
+    std::vector<std::string> strs;
+    auto addStr = [&](std::string s) -> int32_t {
+      const int32_t idx = static_cast<int32_t>(strs.size());
+      strs.push_back(std::move(s));
+      return idx;
+    };
+    cmds.insert(cmds.end(), {
+        kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+        kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(740.f),
+        kCmdSetProp, container.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+    });
+    if (useListParent) {
+      cmds.insert(cmds.end(), {
+          kCmdSetProp, container.handle.tag, kStyleHeight, kUnitPoint, fbits(740.f),
+      });
+    }
+
+    for (int i = 0; i < 25; ++i) {
+      const auto card = core.createNode(82, kView);
+      const auto body = core.createNode(82, kText);
+      const auto likes = core.createNode(82, kText);
+      cardTags.push_back(card.handle.tag);
+      bodyTags.push_back(body.handle.tag);
+      counterTags.push_back(likes.handle.tag);
+      const int32_t cardKids[2] = {body.handle.tag, likes.handle.tag};
+      assert(core.setChildren(card.handle.tag, cardKids, 2) == CoreStatus::Ok);
+
+      if (useAbsoluteRows) {
+        // Matches real `List.svelte` `nativeRowStyle`: `{ position: "absolute", top: 0, left: 0, right: 0 }` (height: auto).
+        cmds.insert(cmds.end(), {
+            kCmdSetProp, card.handle.tag, kStylePositionType, 2 /*absolute*/,
+            kCmdSetProp, card.handle.tag, kStylePosition, 1 /*top*/, kUnitPoint, fbits(0.f),
+            kCmdSetProp, card.handle.tag, kStylePosition, 0 /*left*/, kUnitPoint, fbits(0.f),
+            kCmdSetProp, card.handle.tag, kStylePosition, 2 /*right*/, kUnitPoint, fbits(0.f),
+            kCmdSetProp, card.handle.tag, kStylePadding, 8 /*all*/, kUnitPoint, fbits(12.f),
+        });
+      } else {
+        // Direct fixed-width variable-height card (`width: 360`, `height: auto`).
+        cmds.insert(cmds.end(), {
+            kCmdSetProp, card.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+            kCmdSetProp, card.handle.tag, kStylePadding, 8 /*all*/, kUnitPoint, fbits(12.f),
+        });
+      }
+
+      const int32_t s0 = addStr("Post #" + std::to_string(i) + " testing rich spans with ");
+      const int32_t s1 = addStr("@user" + std::to_string(i));
+      const int32_t s2 = addStr(" #topic" + std::to_string(i % 5));
+      const int32_t sLikes = addStr(std::to_string(i) + " likes");
+      cmds.insert(cmds.end(), {
+          kCmdSetTextFragments, body.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 3,
+          s0, fbits(15.f), static_cast<int32_t>(0xFF111111u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, body.handle.tag, 0,
+          s1, fbits(15.f), static_cast<int32_t>(0xFF2563EBu), 600, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, body.handle.tag, 0,
+          s2, fbits(15.f), static_cast<int32_t>(0xFF0284C7u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, body.handle.tag, 0,
+          kCmdSetTextFragments, likes.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 1,
+          sLikes, fbits(13.f), static_cast<int32_t>(0xFF666666u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, likes.handle.tag, 0,
+      });
+    }
+    assert(core.setChildren(container.handle.tag, cardTags.data(), static_cast<uint32_t>(cardTags.size())) == CoreStatus::Ok);
+    assert(core.execCommands(cmds.data(), static_cast<uint32_t>(cmds.size()), strs.data(), static_cast<uint32_t>(strs.size())) == CoreStatus::Ok);
+    OutBatch b1;
+    assert(core.commit(82, 1, b1) == CoreStatus::Ok);
+
+    LayoutRect card7Before{};
+    assert(core.getLayoutFrame(cardTags[7], card7Before));
+    assert(card7Before.width == 360.f && card7Before.height > 24.f);
+
+    // Mutate card #7 body to a much longer multi-line rich text so card #7 MUST grow in height!
+    const std::string longStrs[3] = {
+        "Post #7 expanded into a long multi-line Bluesky thread update that wraps across multiple lines inside the variable-height card ",
+        "@maintainer_long_handle",
+        " #direct_engine_perf_2026",
+    };
+    const int32_t mutateCmds[] = {
+        kCmdSetTextFragments, bodyTags[7], 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 3,
+        0, fbits(15.f), static_cast<int32_t>(0xFF111111u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, bodyTags[7], 0,
+        1, fbits(15.f), static_cast<int32_t>(0xFF2563EBu), 600, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, bodyTags[7], 0,
+        2, fbits(15.f), static_cast<int32_t>(0xFF0284C7u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, bodyTags[7], 0,
+    };
+    assert(core.execCommands(mutateCmds, static_cast<uint32_t>(std::size(mutateCmds)), longStrs, 3) == CoreStatus::Ok);
+    OutBatch b2;
+    assert(core.commit(82, 2, b2) == CoreStatus::Ok);
+    const CommitTelemetry t = core.lastCommitTelemetry();
+
+    LayoutRect card7After{};
+    assert(core.getLayoutFrame(cardTags[7], card7After));
+    assert(card7After.width == 360.f);
+    assert(card7After.height > card7Before.height + 10.f);
+
+    // Verify OP_UPDATE_LAYOUT was emitted for card #7 itself with the exact new height.
+    bool sawCard7LayoutOp = false;
+    float emittedCard7HPx = 0.f;
+    for (size_t i = 0; i + 10 < b2.ops.size(); ++i) {
+      if (b2.ops[i] == kOpUpdateLayout && b2.ops[i + 1] == cardTags[7]) {
+        sawCard7LayoutOp = true;
+        emittedCard7HPx = bfloat(b2.ops[i + 5]);
+      }
+    }
+    assert(sawCard7LayoutOp);
+    assert(std::fabs(emittedCard7HPx - card7After.height * 3.f) < 0.01f);
+
+    // Compare against a forced full-root layout (setSurfaceConfig with same dims) to prove 0.000 px delta!
+    assert(core.setSurfaceConfig(82, 360.f, 740.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    OutBatch b3;
+    assert(core.commit(82, 3, b3) == CoreStatus::Ok);
+    LayoutRect card7Full{};
+    assert(core.getLayoutFrame(cardTags[7], card7Full));
+    assert(std::fabs(card7Full.width - card7After.width) < 1e-4f);
+    assert(std::fabs(card7Full.height - card7After.height) < 1e-4f);
+    assert(std::fabs(card7Full.x - card7After.x) < 1e-4f);
+    assert(std::fabs(card7Full.y - card7After.y) < 1e-4f);
+
+    assert(core.destroySurface(82) == CoreStatus::Ok);
+    return t;
+  };
+
+  // Both List.svelte absolute rows and explicit-width kList rows hit RelayoutBoundary (visited=3 vs 77)!
+  const CommitTelemetry tAbs = runFeedScenario(/*useListParent=*/true, /*useAbsoluteRows=*/true);
+  assert(tAbs.layoutBoundariesHit == 1u);
+  assert(tAbs.layoutRootsRun == 1u);
+  assert(tAbs.visitedSlots == 3u);  // card + body + likes only (not 77 surface nodes!)
+
+  const CommitTelemetry tFixedW = runFeedScenario(/*useListParent=*/true, /*useAbsoluteRows=*/false);
+  assert(tFixedW.layoutBoundariesHit == 1u);
+  assert(tFixedW.layoutRootsRun == 1u);
+  assert(tFixedW.visitedSlots == 3u);
+
+  // Mutation proof: non-kList parent with height:auto cards MUST NOT isolate (siblings depend on height).
+  const CommitTelemetry tNonList = runFeedScenario(/*useListParent=*/false, /*useAbsoluteRows=*/false);
+  assert(tNonList.layoutBoundariesHit == 0u);
+  assert(tNonList.visitedSlots >= 75u);
+
+  std::printf("PASS  direct:multi-frag-cache-font-flip-and-list-boundary (#182 multi-frag hits + fontScale flip-back 0 re-measures + kList boundary visited=3/77 + 0.000px parity + non-list fallback proof)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -4189,6 +4568,8 @@ int main(int argc, char **argv) {
   testDirectPluginAndCanvas();
   testBoundaryReclaimIsolationAndIosPointSwarm();
   testLayoutBoundaryModalAndEventInvariants();
+  testScrolledListClientRect();
+  testMultiFragCacheFontFlipAndListBoundary();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();
