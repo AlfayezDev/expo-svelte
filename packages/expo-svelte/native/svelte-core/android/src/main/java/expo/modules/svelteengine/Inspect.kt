@@ -4,8 +4,8 @@ import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
+import expo.modules.svelteengine.views.EngineText
 import expo.modules.svelteengine.views.EngineView
 
 /**
@@ -74,17 +74,10 @@ object Inspect {
     }
   }
 
-  /** A text view's string, or what the view tells accessibility (a prepared-layout text view keeps its layout, not a `TextView`'s text). */
-  private fun ownText(view: View): String? {
-    if (view is TextView) return view.text?.toString()
-    if (!view.javaClass.name.contains("Text")) return null
-    val info = AccessibilityNodeInfo.obtain()
-    try {
-      view.onInitializeAccessibilityNodeInfo(info)
-      return info.text?.toString()
-    } finally {
-      @Suppress("DEPRECATION")
-      info.recycle()
-    }
+  /** A text view's string, type-checked directly so R8 class minification can never break text inspection. */
+  private fun ownText(view: View): String? = when (view) {
+    is EngineText -> view.plainText()?.toString()
+    is TextView -> view.text?.toString()
+    else -> null
   }
 }

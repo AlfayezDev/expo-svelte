@@ -38,3 +38,6 @@
 -keep class expo.modules.svelteengine.ForeignViews {
   <init>();
 }
+# Preserve Direct Engine view class names (`EngineView`, `EngineText`, `EngineBlur`, etc.) under R8 minification
+# so runtime view inspection (`Inspect.of`) and native diagnostics report real class names instead of obfuscated tokens.
+-keepnames class expo.modules.svelteengine.views.**
