@@ -428,15 +428,23 @@ public final class DirectListView: DirectScrollView {
       placedMaskScratch[idx] = true
       let itemView = itemViewsScratch[idx]
       let st = itemView.directState
-      let posInContent = scrollOff + CGFloat(p.start)
-      let nextX = isHorizontal ? posInContent : st.x
-      let nextY = isHorizontal ? st.y : posInContent
+      let crossX = st.x
+      let crossY = st.y
+      let viewportPos = CGFloat(p.start)
+      let posInContent = scrollOff + viewportPos
+      let nextX = isHorizontal ? posInContent : crossX
+      let nextY = isHorizontal ? crossY : posInContent
       st.x = nextX
       st.y = nextY
       itemView.center = CGPoint(x: nextX + st.width * 0.5, y: nextY + st.height * 0.5)
+      // `CoreLayout::getBoundingClientRect` never subtracts `scrollOffset` for `kList` (matching
+      // Android `EngineList.kt`), so sync viewport-relative `p.start` while keeping UIKit's
+      // `itemView.center` in `UIScrollView` content space (`scrollOff + p.start`) (#178).
+      let viewportX = isHorizontal ? viewportPos : crossX
+      let viewportY = isHorizontal ? crossY : viewportPos
       offsetTagsScratch.append(st.tag)
-      offsetXScratch.append(Float(nextX))
-      offsetYScratch.append(Float(nextY))
+      offsetXScratch.append(Float(viewportX))
+      offsetYScratch.append(Float(viewportY))
     }
     // Move unplaced children (e.g. header scrolled past top or recycled hidden slot) cleanly offscreen,
     // matching Android `EngineList.applyPlacement` so stale frames never overlap live content.
