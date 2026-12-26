@@ -51,3 +51,28 @@ test("createNativeProps and retainStyle distinguish missing keys from explicit u
   expect(fourth).not.toBe(third);
   expect(fourth).toEqual({ a: undefined });
 });
+
+test("createNativeProps and retainStyle keep exact reference identity on unchanged nested objects/arrays and handle key add/delete/ref (#182)", () => {
+  const resolve = createNativeProps();
+  const refFn = () => {};
+  const p1 = resolve({ testID: "card", style: [{ padding: 12, gap: 6 }, { backgroundColor: "#fff" }] }, refFn);
+  const p2 = resolve({ testID: "card", style: [{ padding: 12, gap: 6 }, { backgroundColor: "#fff" }] }, refFn);
+  expect(p2).toBe(p1);
+  expect(p2.style).toBe(p1.style);
+
+  // Key mutated inside nested style array: returns new outer + array, preserves untouched inner element identity.
+  const p3 = resolve({ testID: "card", style: [{ padding: 12, gap: 6 }, { backgroundColor: "#000" }] }, refFn);
+  expect(p3).not.toBe(p1);
+  expect((p3.style as unknown[])[0]).toBe((p1.style as unknown[])[0]);
+  expect((p3.style as unknown[])[1]).toEqual({ backgroundColor: "#000" });
+
+  // Key deleted from style object: produces shrunk clone without mutating previous.
+  const p4 = resolve({ testID: "card", style: [{ padding: 12 }, { backgroundColor: "#000" }] }, refFn);
+  expect(p4).not.toBe(p3);
+  expect((p4.style as unknown[])[0]).toEqual({ padding: 12 });
+  expect((p3.style as unknown[])[0]).toEqual({ padding: 12, gap: 6 });
+
+  // Ref change invalidates identity; same ref keeps identity.
+  const p5 = resolve({ testID: "card", style: [{ padding: 12 }, { backgroundColor: "#000" }] }, () => {});
+  expect(p5).not.toBe(p4);
+});

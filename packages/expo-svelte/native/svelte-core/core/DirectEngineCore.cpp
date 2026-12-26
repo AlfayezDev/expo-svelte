@@ -145,6 +145,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.stateDirty = kindHasState(kind);
   a.childrenDirty = false;
   a.inDirtyList = false;
+  a.inLayoutDirtyList = false;
   a.layoutMutated = false;
   a.boundaryOriginValid = false;
   a.createdOnWire = false;
@@ -152,6 +153,7 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.pendingDeleteOnWire = false;
   a.visibilityDirty = false;
   a.hasCulledChildren = false;
+  a.measuredInCommit = false;
   a.visibility = kVisVisible;
   a.emittedMask = 0;
   a.committedParent = kNoSlot;
@@ -161,7 +163,11 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.boundaryTopDp = 0.f;
   a.modalLayoutDirty = false;
   a.lastPreparedHandle = -1;
-  markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
+  if (kind == kModal) {
+    markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
+  } else {
+    markSurfaceStructureMutated(arena_.surfaceIdxOf(slot));
+  }
   {
     std::lock_guard<std::mutex> lock(scrollMutex_);
     scrollOffsetTag_[slot] = 0;
@@ -239,8 +245,10 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   aux_[slot].pendingDeleteOnWire = false;
   aux_[slot].visibilityDirty = false;
   aux_[slot].hasCulledChildren = false;
+  aux_[slot].measuredInCommit = false;
   aux_[slot].visibility = kVisVisible;
   aux_[slot].inDirtyList = false;
+  aux_[slot].inLayoutDirtyList = false;
   aux_[slot].layoutMutated = false;
   aux_[slot].boundaryOriginValid = false;
   aux_[slot].lastPreparedHandle = -1;
@@ -264,14 +272,37 @@ void DirectEngineCore::markSurfaceStructuralDirty(uint8_t surfIdx) noexcept {
   sd.fullLayoutDirty = true;
 }
 
+void DirectEngineCore::markSurfaceStructureMutated(uint8_t surfIdx) noexcept {
+  if (surfIdx >= kMaxSurfaces) return;
+  surfaceDirty_[surfIdx].structuralDirty = true;
+}
+
 void DirectEngineCore::markSlotLayoutDirty(uint16_t slot) {
   const uint8_t sIdx = arena_.surfaceIdxOf(slot);
   if (sIdx >= kMaxSurfaces) return;
   auto &sd = surfaceDirty_[sIdx];
   sd.layoutDirty = true;
-  if (!aux_[slot].layoutMutated) {
+  if (!aux_[slot].inLayoutDirtyList) {
     if (sd.layoutDirtySlots.size() < kMaxBoundaryDirtySlots) {
+      aux_[slot].inLayoutDirtyList = true;
       aux_[slot].layoutMutated = true;
+      sd.layoutDirtySlots.push_back(slot);
+    } else {
+      sd.fullLayoutDirty = true;
+    }
+  } else {
+    aux_[slot].layoutMutated = true;
+  }
+}
+
+void DirectEngineCore::markChildrenLayoutDirty(uint16_t slot) {
+  const uint8_t sIdx = arena_.surfaceIdxOf(slot);
+  if (sIdx >= kMaxSurfaces) return;
+  auto &sd = surfaceDirty_[sIdx];
+  sd.layoutDirty = true;
+  if (!aux_[slot].inLayoutDirtyList) {
+    if (sd.layoutDirtySlots.size() < kMaxBoundaryDirtySlots) {
+      aux_[slot].inLayoutDirtyList = true;
       sd.layoutDirtySlots.push_back(slot);
     } else {
       sd.fullLayoutDirty = true;
@@ -367,8 +398,11 @@ YGSize DirectEngineCore::yogaMeasureTrampoline(
         ++core.commitTextMeasures_;
         res = core.measurer_->measureText(
             core.textPool_.at(tsIdx).spec, width, wm, height, hm, core.activeDensity_, core.activeFontScale_, nodeRtl);
+        if (!core.aux_[slot].measuredInCommit) {
+          core.aux_[slot].measuredInCommit = true;
+          core.recordPreparedTextSlot(slot);
+        }
         core.aux_[slot].lastPreparedHandle = res.preparedObjectIndex;
-        if (res.preparedObjectIndex >= 0) core.recordPreparedTextSlot(slot);
       }
       break;
     }
@@ -652,14 +686,22 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   if (!ok) return CoreStatus::StaleGeneration;
 
   const uint8_t surfIdx = arena_.surfaceIdxOf(slot);
-  markSurfaceStructuralDirty(surfIdx);
+  const bool wasModal = (arena_.kindOf(slot) == kModal);
+  bool wasRoot = false;
+  markSurfaceStructureMutated(surfIdx);
   int32_t ownerSid = -1;
   if (auto *surf = arena_.surfaceAt(surfIdx)) {
     ownerSid = surf->surfaceId;
-    if (surf->rootSlot == slot) surf->rootSlot = kNoSlot;
+    if (surf->rootSlot == slot) {
+      surf->rootSlot = kNoSlot;
+      wasRoot = true;
+    }
   }
 
-  // Mark old parent's children dirty so `OP_REMOVE` is emitted strictly before `OP_DELETE`.
+  // Mark old/committed parents' children dirty so `OP_REMOVE` is emitted strictly before `OP_DELETE`.
+  // Note: `DirectHost` emits `setChildren` (unlinking `slot` so `oldParent == kNoSlot`) BEFORE
+  // `deleteNode`, so an already-detached slot whose `committedParent` is live inside a boundary
+  // must mark `committedParent` via `markChildrenLayoutDirty` without forcing `fullLayoutDirty`.
   const uint32_t oldParent = arena_.parentOf(slot);
   if (oldParent != kNoSlot && oldParent < aux_.size()) {
     aux_[oldParent].childrenDirty = true;
@@ -667,6 +709,24 @@ CoreStatus DirectEngineCore::deleteNode(int32_t tag, uint32_t fullGen) {
   const uint32_t committedParent = aux_[slot].committedParent;
   if (committedParent != kNoSlot && committedParent < aux_.size()) {
     aux_[committedParent].childrenDirty = true;
+  }
+
+  auto markParentDirtyOrFull = [&](uint32_t p) {
+    if (p == kNoSlot) return;
+    if (p >= aux_.size() || arena_.stateOf(static_cast<uint16_t>(p)) != SlotState::Live ||
+        arena_.kindOf(static_cast<uint16_t>(p)) == kModal) {
+      markSurfaceStructuralDirty(surfIdx);
+    } else {
+      markChildrenLayoutDirty(static_cast<uint16_t>(p));
+    }
+  };
+  if (wasRoot || wasModal) {
+    markSurfaceStructuralDirty(surfIdx);
+  } else {
+    markParentDirtyOrFull(oldParent);
+    if (committedParent != oldParent) {
+      markParentDirtyOrFull(committedParent);
+    }
   }
 
   const bool wasCreatedOnWire = aux_[slot].createdOnWire;
@@ -743,7 +803,13 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
         const CoreStatus st = arena_.appendChild(parentSlot, moved);
         if (st != CoreStatus::Ok) return st;
         aux_[parentSlot].childrenDirty = true;
-        markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
+        markSurfaceStructureMutated(arena_.surfaceIdxOf(parentSlot));
+        if (arena_.kindOf(parentSlot) == kModal) {
+          aux_[parentSlot].modalLayoutDirty = true;
+          markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
+        } else {
+          markChildrenLayoutDirty(parentSlot);
+        }
         syncYogaChildrenForSlot(parentSlot);
         return CoreStatus::Ok;
       }
@@ -759,7 +825,13 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
         const CoreStatus st = arena_.prependChild(parentSlot, moved);
         if (st != CoreStatus::Ok) return st;
         aux_[parentSlot].childrenDirty = true;
-        markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
+        markSurfaceStructureMutated(arena_.surfaceIdxOf(parentSlot));
+        if (arena_.kindOf(parentSlot) == kModal) {
+          aux_[parentSlot].modalLayoutDirty = true;
+          markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
+        } else {
+          markChildrenLayoutDirty(parentSlot);
+        }
         syncYogaChildrenForSlot(parentSlot);
         return CoreStatus::Ok;
       }
@@ -777,10 +849,18 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
   }
 
   // Attach new children in exact order (marking any previous parent dirty for move/reparent).
+  const uint8_t surfIdx = arena_.surfaceIdxOf(parentSlot);
   for (uint16_t childSlot : scratchNewChildren_) {
     const uint32_t prevParent = arena_.parentOf(childSlot);
     if (prevParent != kNoSlot && prevParent != parentSlot && prevParent < aux_.size()) {
       aux_[prevParent].childrenDirty = true;
+      const uint16_t pp = static_cast<uint16_t>(prevParent);
+      if (arena_.kindOf(pp) == kModal) {
+        aux_[pp].modalLayoutDirty = true;
+        markSurfaceStructuralDirty(surfIdx);
+      } else {
+        markChildrenLayoutDirty(pp);
+      }
     }
     const CoreStatus st = arena_.appendChild(parentSlot, childSlot);
     if (st != CoreStatus::Ok) return st;
@@ -790,7 +870,13 @@ CoreStatus DirectEngineCore::setChildren(int32_t parentTag, const int32_t *child
     }
   }
   aux_[parentSlot].childrenDirty = true;
-  markSurfaceStructuralDirty(arena_.surfaceIdxOf(parentSlot));
+  markSurfaceStructureMutated(surfIdx);
+  if (arena_.kindOf(parentSlot) == kModal) {
+    aux_[parentSlot].modalLayoutDirty = true;
+    markSurfaceStructuralDirty(surfIdx);
+  } else {
+    markChildrenLayoutDirty(parentSlot);
+  }
   syncYogaChildrenForSlot(parentSlot);
   return CoreStatus::Ok;
 }
@@ -835,24 +921,56 @@ void DirectEngineCore::syncYogaChildrenForSlot(uint16_t slot) {
     }
   }
 
-  // Preserve common prefix & remove tail with `YGNodeRemoveChild` (instead of `YGNodeRemoveAllChildren`
-  // which shrinks-to-fit Yoga's internal `children_` vector and invalidates every prefix child's layout cache).
+  // O(oldN + newN) minimal surviving-children sync: keep surviving children whose target order
+  // is strictly increasing attached in Yoga so multi-row list scrolls never invalidate sibling caches.
   size_t prefix = 0;
   while (prefix < oldN && prefix < newN && YGNodeGetChild(container, prefix) == ygNodes_[scratchKids_[prefix]]) {
     ++prefix;
   }
   if (prefix == oldN && prefix == newN) return;
-  while (YGNodeGetChildCount(container) > prefix) {
-    YGNodeRef tail = YGNodeGetChild(container, YGNodeGetChildCount(container) - 1);
-    YGNodeRemoveChild(container, tail);
+
+  if (scratchSlotToNextIdx_.size() < aux_.size()) {
+    scratchSlotToNextIdx_.assign(aux_.size(), -1);
+  }
+  for (size_t j = prefix; j < newN; ++j) {
+    scratchSlotToNextIdx_[scratchKids_[j]] = static_cast<int32_t>(j);
+  }
+  scratchKeepOld_.assign(oldN, 0);
+  for (size_t i = 0; i < prefix; ++i) scratchKeepOld_[i] = 1;
+  int32_t lastTarget = static_cast<int32_t>(prefix) - 1;
+  for (size_t i = prefix; i < oldN; ++i) {
+    YGNodeRef oldYg = YGNodeGetChild(container, i);
+    const uintptr_t packed = reinterpret_cast<uintptr_t>(YGNodeGetContext(oldYg));
+    if (packed > 0u) {
+      const uint32_t oldSlot = static_cast<uint32_t>(packed - 1u);
+      const int32_t target = (oldSlot < scratchSlotToNextIdx_.size()) ? scratchSlotToNextIdx_[oldSlot] : -1;
+      if (target > lastTarget) {
+        scratchKeepOld_[i] = 1;
+        lastTarget = target;
+      }
+    }
+  }
+  for (size_t j = prefix; j < newN; ++j) {
+    scratchSlotToNextIdx_[scratchKids_[j]] = -1;
+  }
+
+  for (size_t i = oldN; i > prefix; --i) {
+    if (!scratchKeepOld_[i - 1]) {
+      YGNodeRef removed = YGNodeGetChild(container, i - 1);
+      YGNodeRemoveChild(container, removed);
+    }
   }
   for (size_t i = prefix; i < newN; ++i) {
     YGNodeRef childYg = ygNodes_[scratchKids_[i]];
+    if (i < YGNodeGetChildCount(container) && YGNodeGetChild(container, i) == childYg) {
+      continue;
+    }
     if (YGNodeRef oldP = YGNodeGetParent(childYg)) {
       YGNodeRemoveChild(oldP, childYg);
     }
     YGNodeInsertChild(container, childYg, i);
   }
+  assert(YGNodeGetChildCount(container) == newN);
 }
 
 void DirectEngineCore::syncYogaBordersForRtl(uint16_t slot, bool rtl) {
@@ -889,6 +1007,7 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
   if (spec.fragments.size() > kMaxTextFragmentsPerNode) return CoreStatus::CapacityExceeded;
 
   bool paraPropsChanged = aux_[slot].textSlab == kNoSlab;
+  bool metricsUnchanged = false;
   if (!paraPropsChanged) {
     const ParagraphSpec &prev = textPool_.at(aux_[slot].textSlab).spec;
     paraPropsChanged =
@@ -902,6 +1021,30 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
         floatToBits(prev.minimumFontSizePx) != floatToBits(spec.minimumFontSizePx) ||
         prev.textAlignVertical != spec.textAlignVertical ||
         prev.baseWritingDirection != spec.baseWritingDirection;
+    // Pure color/background/opacity/shadow/link changes (e.g. Dark<->Light flips, optimistic like tint)
+    // cannot alter glyph shaping or line breaks, so skip YGNodeMarkDirty and full-tree Yoga layout.
+    if (!paraPropsChanged && prev.fragments.size() == spec.fragments.size()) {
+      metricsUnchanged = true;
+      for (size_t i = 0; i < prev.fragments.size(); ++i) {
+        const auto &a = prev.fragments[i];
+        const auto &b = spec.fragments[i];
+        if (a.text != b.text ||
+            floatToBits(a.fontSizeDp) != floatToBits(b.fontSizeDp) ||
+            a.fontWeight != b.fontWeight ||
+            a.italic != b.italic ||
+            a.fontFamily != b.fontFamily ||
+            floatToBits(a.letterSpacingDp) != floatToBits(b.letterSpacingDp) ||
+            floatToBits(a.lineHeightDp) != floatToBits(b.lineHeightDp) ||
+            a.allowFontScaling != b.allowFontScaling ||
+            floatToBits(a.maxFontSizeMultiplier) != floatToBits(b.maxFontSizeMultiplier) ||
+            a.flags != b.flags ||
+            a.transform != b.transform ||
+            a.fontVariant != b.fontVariant) {
+          metricsUnchanged = false;
+          break;
+        }
+      }
+    }
   }
 
   if (aux_[slot].textSlab == kNoSlab) aux_[slot].textSlab = textPool_.alloc();
@@ -913,7 +1056,7 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
       aux_[slot].createdOnWire &&
       aux_[slot].committedLayout.valid &&
       aux_[slot].committedLayout.displayNone == 0 &&
-      isFixedBoxText(slot);
+      (isFixedBoxText(slot) || metricsUnchanged);
   textPool_.at(aux_[slot].textSlab).spec = std::move(spec);
   aux_[slot].lastPreparedHandle = -1;
   aux_[slot].stateDirty = true;

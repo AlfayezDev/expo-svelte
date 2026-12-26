@@ -536,11 +536,15 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 		host.onInvalidate(card, 'props');
 		host.flushSurface(1);
 		await transport.drainToNative(c, k, host, 1);
-		await transport.syncRect(c, host.tagOf(card)!);
-		// Flush once more so notifyResizeObservers observes the synced native rect.
+		const resizedRect = await transport.syncRect(c, host.tagOf(card)!);
+		expect(resizedRect.width).toBe(300);
+		expect(resizedRect.height).toBe(140);
+		// Trigger a real commit (async IPC transport cached `resizedRect` after the prior flush) so `notifyResizeObservers` fires.
+		card.setProp('style', { width: 300, height: 140, numberOfLines: 2, opacity: 0.99 });
 		host.onInvalidate(card, 'props');
 		host.flushSurface(1);
 		expect(observedRects.some((r) => r.width === 300 && r.height === 140)).toBe(true);
+		expect(host.atomPool.size).toBe(0);
 		unsub();
 
 		// Reactive dark-mode F_INK_RUNS flips default ink color cleanly without error.
@@ -815,6 +819,22 @@ describe('Phase 3: DirectHost Air-Gap, SC1 Zero-Fabric, Tier-1 CSS Atoms, NavSpe
 			}
 		}
 		expect(scrollChildCount).toBe(1);
+
+		// Re-rendering the SAME node 20x with its own retained inline style object MUST NOT auto-promote it into
+		// `atomPool` (#182: only style objects shared across >= 2 DISTINCT NativeNodes auto-promote).
+		const retainedInlineStyle = { width: 100, height: 40, backgroundColor: '#222222', padding: 8 };
+		layoutRow.setProp('style', retainedInlineStyle);
+		for (let i = 0; i < 20; i++) {
+			runtime.host.onInvalidate(layoutRow, 'props');
+			runtime.host.flushSurface(11);
+		}
+		expect(runtime.host.atomPool.size).toBe(1);
+		// Reusing the SAME style object on a SECOND distinct node promotes it cleanly once (size 1 -> 2).
+		const siblingSameStyle = el('native-view', { style: retainedInlineStyle });
+		appendChild(fragRoot, siblingSameStyle);
+		runtime.host.onInvalidate(fragRoot, 'children');
+		runtime.host.flushSurface(11);
+		expect(runtime.host.atomPool.size).toBe(2);
 
 		// Scroll delivery through `directWake` + `drainEvents` (and safe no-op for unknown/unmounted tags).
 		pushAndWake(scrollTag, 'scroll', {

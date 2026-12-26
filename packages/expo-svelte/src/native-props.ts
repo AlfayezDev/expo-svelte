@@ -30,33 +30,59 @@ function retainStyle(value: unknown, previous: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   if (previous === undefined) return cloneFirstStyle(value);
   if (Array.isArray(value)) {
-    const old: unknown[] = Array.isArray(previous) ? previous : [];
-    let same = old.length === value.length;
-    const next: unknown[] = new Array(value.length);
+    const old: unknown[] | null = Array.isArray(previous) ? previous : null;
+    if (old === null || old.length !== value.length) {
+      const next: unknown[] = new Array(value.length);
+      for (let index = 0; index < value.length; index++) {
+        next[index] = retainStyle(value[index], old ? old[index] : undefined);
+      }
+      return next;
+    }
+    let next: unknown[] | null = null;
     for (let index = 0; index < value.length; index++) {
       const item = retainStyle(value[index], old[index]);
-      next[index] = item;
-      if (same && !Object.is(item, old[index])) same = false;
+      if (next !== null) {
+        next[index] = item;
+      } else if (!Object.is(item, old[index])) {
+        next = new Array(value.length);
+        for (let k = 0; k < index; k++) next[k] = old[k];
+        next[index] = item;
+      }
     }
-    return same && Array.isArray(previous) ? previous : next;
+    return next ?? previous;
   }
   if (plainRecord(value)) {
     // Cached class styles with out-of-band interactive/attribute state maps are immutable; keep their WeakMap identity.
     if (stateStylesOf(value) !== undefined || dynamicStyleOf(value) !== undefined) return value;
-    const prevIsPlain = plainRecord(previous);
-    if (!prevIsPlain) return cloneFirstStyle(value);
+    if (!plainRecord(previous)) return cloneFirstStyle(value);
     const old = previous;
-    const next: Record<string, unknown> = {};
     let count = 0;
-    let same = true;
+    let next: Record<string, unknown> | null = null;
     for (const key in value) {
       const raw = value[key];
-      const item = raw !== null && typeof raw === "object" ? retainStyle(raw, old[key]) : raw;
-      next[key] = item;
+      const prevVal = old[key];
+      const item = raw !== null && typeof raw === "object" ? retainStyle(raw, prevVal) : raw;
+      if (next !== null) {
+        next[key] = item;
+      } else if (!Object.hasOwn(old, key) || !Object.is(item, prevVal)) {
+        next = {};
+        for (const prevKey in value) {
+          if (prevKey === key) break;
+          next[prevKey] = old[prevKey];
+        }
+        next[key] = item;
+      }
       count++;
-      if (same && (!Object.hasOwn(old, key) || !Object.is(item, old[key]))) same = false;
     }
-    return same && count === Object.keys(old).length ? previous : next;
+    if (next !== null) return next;
+    let oldCount = 0;
+    for (const k in old) {
+      if (Object.hasOwn(old, k)) oldCount++;
+    }
+    if (count === oldCount) return previous;
+    const shrunk: Record<string, unknown> = {};
+    for (const key in value) shrunk[key] = old[key];
+    return shrunk;
   }
   return value;
 }
@@ -72,27 +98,73 @@ function prependStyle(existing: unknown, layer: unknown): unknown {
 export function createNativeProps() {
   let previous: Record<string, unknown> | undefined;
   return (attributes: object, ref?: unknown): Record<string, unknown> => {
-    const next: Record<string, unknown> = { ...attributes };
-    if (ref !== undefined) next.ref = ref;
-    if ("class" in next) {
-      const fromClass = classStyle(next.class, next.style);
-      delete next.class;
-      if (fromClass !== undefined) next.style = prependStyle(next.style, fromClass);
-    }
-    if ("style" in next) next.style = retainStyle(next.style, previous?.style);
-    if (previous) {
-      const old = previous;
-      let count = 0;
-      let same = true;
-      for (const key in next) {
-        count++;
-        if (!Object.hasOwn(old, key) || !Object.is(next[key], old[key])) {
-          same = false;
-          break;
-        }
+    const attrs = attributes as Record<string, unknown>;
+    if (previous === undefined) {
+      const next: Record<string, unknown> = { ...attrs };
+      if (ref !== undefined) next.ref = ref;
+      if ("class" in next) {
+        const fromClass = classStyle(next.class, next.style);
+        delete next.class;
+        if (fromClass !== undefined) next.style = prependStyle(next.style, fromClass);
       }
-      if (same && count === Object.keys(old).length) return previous;
+      if ("style" in next) next.style = retainStyle(next.style, undefined);
+      previous = next;
+      return next;
     }
+
+    const old = previous;
+    const hasClass = "class" in attrs;
+    const hasAttrStyle = "style" in attrs;
+    let rawStyle = hasAttrStyle ? attrs.style : undefined;
+    let fromClass: unknown;
+    if (hasClass) {
+      fromClass = classStyle(attrs.class, rawStyle);
+      if (fromClass !== undefined) rawStyle = prependStyle(rawStyle, fromClass);
+    }
+    const hasStyle = hasAttrStyle || fromClass !== undefined;
+    const retainedStyle = hasStyle ? retainStyle(rawStyle, old.style) : undefined;
+
+    // Zero-allocation equality check against `old`: allocates `next` only when at least one prop differs.
+    let same = true;
+    let count = 0;
+    let sawRef = false;
+    for (const key in attrs) {
+      if (key === "class") continue;
+      count++;
+      let val: unknown;
+      if (key === "style") {
+        val = retainedStyle;
+      } else if (key === "ref" && ref !== undefined) {
+        sawRef = true;
+        val = ref;
+      } else {
+        val = attrs[key];
+      }
+      if (!Object.hasOwn(old, key) || !Object.is(val, old[key])) {
+        same = false;
+        break;
+      }
+    }
+    if (same && hasStyle && !hasAttrStyle) {
+      count++;
+      if (!Object.hasOwn(old, "style") || !Object.is(retainedStyle, old.style)) same = false;
+    }
+    if (same && ref !== undefined && !sawRef) {
+      count++;
+      if (!Object.hasOwn(old, "ref") || !Object.is(ref, old.ref)) same = false;
+    }
+    if (same) {
+      let oldCount = 0;
+      for (const k in old) {
+        if (Object.hasOwn(old, k)) oldCount++;
+      }
+      if (count === oldCount) return old;
+    }
+
+    const next: Record<string, unknown> = { ...attrs };
+    if (ref !== undefined) next.ref = ref;
+    if (hasClass) delete next.class;
+    if (hasStyle) next.style = retainedStyle;
     previous = next;
     return next;
   };

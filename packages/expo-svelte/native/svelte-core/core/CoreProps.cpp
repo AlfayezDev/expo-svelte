@@ -5,12 +5,8 @@
 namespace expo::sveltecore {
 using namespace detail;
 
-static inline bool isStructuralStyleProp(int32_t propId) noexcept {
-  return propId == kStyleDisplay || propId == kStyleDirection;
-}
-
 static inline bool isLayoutStyleProp(int32_t propId) noexcept {
-  return propId >= 1000 ||
+  return (propId >= 1000 && propId != kStyleDisplay && propId != kStyleDirection) ||
          propId == kPropScrollHorizontal ||
          propId == kPropInputTextStyle ||
          propId == kPropInputTextProp ||
@@ -33,7 +29,6 @@ CoreStatus DirectEngineCore::applyPropStream(
   uint32_t cursor = 0;
   CoreStatus res = CoreStatus::Ok;
   bool anyLayoutProp = false;
-  bool anyStructuralProp = false;
   while (cursor < opCount) {
     int32_t propId = 0;
     if (!readInt(ops, cursor, opCount, propId)) { res = CoreStatus::TruncatedCommand; break; }
@@ -41,10 +36,7 @@ CoreStatus DirectEngineCore::applyPropStream(
         ? unsetSingleProp(slot, propId, ops, cursor, opCount)
         : applySingleProp(slot, propId, ops, cursor, opCount, strings, stringCount, rtl);
     if (res != CoreStatus::Ok) break;
-    if (isStructuralStyleProp(propId)) {
-      anyStructuralProp = true;
-      anyLayoutProp = true;
-    } else if (isLayoutStyleProp(propId)) {
+    if (isLayoutStyleProp(propId)) {
       anyLayoutProp = true;
     }
   }
@@ -52,9 +44,7 @@ CoreStatus DirectEngineCore::applyPropStream(
     if (aux_[slot].propsDirty || aux_[slot].stateDirty) {
       enqueueDirtySlot(slot);
     }
-    if (anyStructuralProp) {
-      markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
-    } else if (anyLayoutProp || (ygNodes_[slot] != nullptr && YGNodeIsDirty(ygNodes_[slot]))) {
+    if (anyLayoutProp || (ygNodes_[slot] != nullptr && YGNodeIsDirty(ygNodes_[slot]))) {
       markSlotLayoutDirty(slot);
     }
   }
@@ -267,7 +257,18 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kStyleAlignContent: return applyYgEnum(YGNodeStyleSetAlignContent, alignFromCode);
     case kStyleFlexWrap: return applyYgEnum(YGNodeStyleSetFlexWrap, wrapFromCode);
     case kStylePositionType: return applyYgEnum(YGNodeStyleSetPositionType, positionTypeFromCode);
-    case kStyleDisplay: return applyYgEnum(YGNodeStyleSetDisplay, displayFromCode);
+    case kStyleDisplay: {
+      int32_t v = 0;
+      if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
+      if (yg) {
+        const YGDisplay nextDisp = displayFromCode(v);
+        if (YGNodeStyleGetDisplay(yg) != nextDisp) {
+          YGNodeStyleSetDisplay(yg, nextDisp);
+          markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
+        }
+      }
+      return CoreStatus::Ok;
+    }
     case kStyleOverflow: {
       int32_t v = 0;
       if (!readInt(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
@@ -940,7 +941,12 @@ CoreStatus DirectEngineCore::unsetSingleProp(
     case kStyleFlexGrow: if (yg) YGNodeStyleSetFlexGrow(yg, YGUndefined); return CoreStatus::Ok;
     case kStyleFlexShrink: if (yg) YGNodeStyleSetFlexShrink(yg, YGUndefined); return CoreStatus::Ok;
     case kStyleAspectRatio: if (yg) YGNodeStyleSetAspectRatio(yg, YGUndefined); return CoreStatus::Ok;
-    case kStyleDisplay: if (yg) YGNodeStyleSetDisplay(yg, YGDisplayFlex); return CoreStatus::Ok;
+    case kStyleDisplay:
+      if (yg && YGNodeStyleGetDisplay(yg) != YGDisplayFlex) {
+        YGNodeStyleSetDisplay(yg, YGDisplayFlex);
+        markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
+      }
+      return CoreStatus::Ok;
     case kStyleFlexDirection: if (yg) YGNodeStyleSetFlexDirection(yg, YGFlexDirectionColumn); return CoreStatus::Ok;
     case kStyleJustifyContent: if (yg) YGNodeStyleSetJustifyContent(yg, YGJustifyFlexStart); return CoreStatus::Ok;
     case kStyleAlignItems: if (yg) YGNodeStyleSetAlignItems(yg, YGAlignStretch); return CoreStatus::Ok;
@@ -1142,9 +1148,7 @@ CoreStatus DirectEngineCore::execCommands(
         if (aux_[slot].propsDirty || aux_[slot].stateDirty) {
           enqueueDirtySlot(slot);
         }
-        if (isStructuralStyleProp(propId)) {
-          markSurfaceStructuralDirty(arena_.surfaceIdxOf(slot));
-        } else if (isLayoutStyleProp(propId) || (ygNodes_[slot] != nullptr && YGNodeIsDirty(ygNodes_[slot]))) {
+        if (isLayoutStyleProp(propId) || (ygNodes_[slot] != nullptr && YGNodeIsDirty(ygNodes_[slot]))) {
           markSlotLayoutDirty(slot);
         }
         break;
@@ -1631,8 +1635,13 @@ void DirectEngineCore::encodePropsForSlot(
 }
 
 void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
+  // Skip redundant second measurement when Yoga already measured this slot in the current commit
+  // (e.g. a C++ `TextMeasureCache` hit returns `preparedObjectIndex == -1` because `TextLayouts.cache`
+  // already holds the built layout; re-measuring at Yoga's shrunk `boxW` would miss the cache and fire
+  // a redundant JNI + Minikin StaticLayout build). Mutant M34 disables this guard for anti-theatre DST.
   if (measurer_ == &defaultMeasurer_ || arena_.kindOf(slot) != kText ||
-      aux_[slot].textSlab == kNoSlab || aux_[slot].lastPreparedHandle >= 0) {
+      aux_[slot].textSlab == kNoSlab || aux_[slot].lastPreparedHandle >= 0 ||
+      (aux_[slot].measuredInCommit && dstMutant_ != 34)) {
     return;
   }
   YGNodeRef yg = ygNodes_[slot];
@@ -1670,7 +1679,10 @@ void DirectEngineCore::ensurePreparedTextForSlot(uint16_t slot) {
       activeFontScale_,
       nodeRtl);
   aux_[slot].lastPreparedHandle = mr.preparedObjectIndex;
-  if (mr.preparedObjectIndex >= 0) recordPreparedTextSlot(slot);
+  if (!aux_[slot].measuredInCommit) {
+    aux_[slot].measuredInCommit = true;
+    recordPreparedTextSlot(slot);
+  }
 }
 
 void DirectEngineCore::encodeStateForSlot(OutBatch &out, uint16_t slot, float scale, float fontScale, bool rtl) const {

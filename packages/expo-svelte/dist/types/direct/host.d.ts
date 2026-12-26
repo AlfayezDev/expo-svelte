@@ -42,7 +42,7 @@ export declare class DirectHost {
     private readonly resizeListeners;
     private readonly resizeNodes;
     private readonly layoutNodes;
-    private readonly seenStyleRefs;
+    private readonly seenStyleOwner;
     private readonly autoAtomByStyleRef;
     private readonly layoutWarned;
     private droppedTextWarned;

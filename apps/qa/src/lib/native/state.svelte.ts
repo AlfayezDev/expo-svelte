@@ -3,6 +3,7 @@ import { setStatusBarStyle } from "expo-status-bar";
 import * as SecureStore from "expo-secure-store";
 import { getLocales } from "expo-localization";
 import { applicationId } from "expo-application";
+import { getDirection } from "expo-svelte";
 import { ar, en, createTranslator, type Locale, type Translate } from "./messages.ts";
 import { lab as bundleLab, variant as bundleVariant } from "expo-svelte/routes";
 import { smokeApplicationId } from "./app-ids.ts";
@@ -15,7 +16,16 @@ if (labDecided.refused) console.error(`[Svelte lab] this ${bundleVariant} bundle
 /** Only the smoke app links the libraries the smoke test calls: in the QA app they are not there, and every check would fail. */
 export const nativeSmokeEnabled = nativeLabEnabled && applicationId === smokeApplicationId;
 const storedLanguage = SecureStore.getItem("interface_language");
-let locale = $state<Locale>(storedLanguage === "ar" || storedLanguage === "en" ? storedLanguage : getLocales()[0]?.languageCode === "ar" ? "ar" : "en");
+const systemLanguage: Locale = getLocales()[0]?.languageCode === "ar" ? "ar" : "en";
+// If the OS per-app locale forces Arabic RTL (`cmd locale set-app-locales ... --locales ar-SA`),
+// never let a stale `"en"` left in SecureStore on a shared phone render English strings inside RTL chrome.
+const initialLocale: Locale =
+  getDirection() === "rtl" && systemLanguage === "ar"
+    ? "ar"
+    : storedLanguage === "ar" || storedLanguage === "en"
+      ? storedLanguage
+      : systemLanguage;
+let locale = $state<Locale>(initialLocale);
 let appearance = $state<"system" | "light" | "dark">("system");
 let deviceTheme = $state(Appearance.getColorScheme());
 const translator = $derived(createTranslator(locale === "ar" ? ar : en));

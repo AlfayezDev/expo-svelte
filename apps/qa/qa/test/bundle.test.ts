@@ -300,6 +300,9 @@ describe("the development lab", () => {
 		expect(qa - product).toBeGreaterThan(900_000);
 		const smoke = new Set(bundled("smoke").modules);
 		expect(smoke.has(emptyClassTable)).toBe(false);
-		expect(bundled("").modules.filter((module) => !smoke.has(module) && !stubModule.test(module) && !tableModule.test(module) && !classTable.test(module))).toEqual([]);
+		// Smoke enables `liveDirection: "auto"`, which shims RN's I18nManager with `react-native-live-direction/src/shims/I18nManager.js`.
+		expect([...smoke].some((module) => module.includes("react-native-live-direction/src/shims/I18nManager.js"))).toBe(true);
+		const liveDirectionReplaced = /\/(?:Native)?I18nManager\.js$/;
+		expect(bundled("").modules.filter((module) => !smoke.has(module) && !stubModule.test(module) && !tableModule.test(module) && !classTable.test(module) && !liveDirectionReplaced.test(module))).toEqual([]);
 	}, 120_000);
 });

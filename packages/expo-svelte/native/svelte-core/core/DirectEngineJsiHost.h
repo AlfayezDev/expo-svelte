@@ -298,6 +298,7 @@ class DirectEngineJsiHostObject final
             commitObj.setProperty(runtime, "maxYogaUs", static_cast<int>(ct.maxYogaUs));
             commitObj.setProperty(runtime, "totalVisitedSlots", static_cast<double>(ct.totalVisitedSlots));
             commitObj.setProperty(runtime, "totalLayoutRootsRun", static_cast<double>(ct.totalLayoutRootsRun));
+            commitObj.setProperty(runtime, "totalLayoutBoundariesHit", static_cast<double>(ct.totalLayoutBoundariesHit));
             commitObj.setProperty(runtime, "totalTextMeasures", static_cast<double>(ct.totalTextMeasures));
             commitObj.setProperty(runtime, "totalPaintOnlyTextUpdates", static_cast<double>(ct.totalPaintOnlyTextUpdates));
             out.setProperty(runtime, "commit", std::move(commitObj));

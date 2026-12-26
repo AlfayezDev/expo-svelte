@@ -46,7 +46,7 @@ bool DirectEngineCore::resolveRelayoutBoundary(
   if (arena_.stateOf(slot) != SlotState::Live) return false;
   const auto &a = aux_[slot];
   if (!a.createdOnWire || !a.committedLayout.valid || a.committedLayout.displayNone != 0) return false;
-  if (a.layoutMutated || a.childrenDirty) return false;
+  if (a.layoutMutated) return false;
   const Kind k = arena_.kindOf(slot);
   if (k == kModal || k == kText || k == kScroll || k == kList) return false;
   YGNodeRef yg = ygNodes_[slot];
@@ -197,7 +197,14 @@ uint32_t DirectEngineCore::findRelayoutBoundary(
     float &outAvailW,
     float &outAvailH,
     bool &outIsListItem) const noexcept {
-  // Always climb to a STRICT ancestor of `slot` so `slot`'s own mutation cannot alter a fixed boundary's size.
+  // When only `slot`'s children changed (`!layoutMutated`, e.g. `setChildren` inside a fixed box
+  // or `kList` item wrapper), `slot` itself can serve as the relayout boundary. When `slot`'s own
+  // layout styles/text mutated (`layoutMutated`), climb to a strict ancestor so its own mutation
+  // cannot alter the boundary's committed box.
+  if (!aux_[slot].layoutMutated &&
+      resolveRelayoutBoundary(slot, rootSlot, scale, outAvailW, outAvailH, outIsListItem)) {
+    return slot;
+  }
   uint32_t cur = arena_.parentOf(slot);
   uint32_t hops = 0;
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
@@ -303,6 +310,7 @@ void DirectEngineCore::resetPreparedTextHandles(uint8_t surfIdxU8) noexcept {
   for (uint16_t ps : sd.preparedTextSlots) {
     if (arena_.surfaceIdxOf(ps) == surfIdxU8) {
       aux_[ps].lastPreparedHandle = -1;
+      aux_[ps].measuredInCommit = false;
     }
   }
   sd.preparedTextSlots.clear();
@@ -380,7 +388,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
                          aux_[surf->rootSlot].committedLayout.valid;
 
   const bool canUseFastLayout = !configDirty && !sd.structuralDirty && surfaceDeletes.empty() && rootReady;
-  const bool dirtyModal = canUseFastLayout && hasDirtyModalOnSurface(*surf);
+  const bool dirtyModal = !configDirty && rootReady && hasDirtyModalOnSurface(*surf);
 
   // O(dirty) paint-only and fixed-box text fast path: touches only mutated slots without running Yoga.
   if (canUseFastLayout && !sd.layoutDirty && !dirtyModal) {
@@ -422,6 +430,12 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       }
       if (mutated) ++dirtySlots;
     }
+    for (uint16_t ls : sd.layoutDirtySlots) {
+      if (arena_.surfaceIdxOf(ls) == surfIdxU8) {
+        aux_[ls].layoutMutated = false;
+        aux_[ls].inLayoutDirtyList = false;
+      }
+    }
     resetPreparedTextHandles(surfIdxU8);
     sd.clearForCommit();
     outBatch.putInt(kOpEnd);
@@ -457,10 +471,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   // Run standalone Yoga layout only when Yoga is dirty or surface config changed.
   const auto tYogaStart = std::chrono::steady_clock::now();
   bool ranLayout = false;
-  uint16_t boundaryRoots[kMaxBoundaryDirtySlots]{};
-  float boundaryAvailW[kMaxBoundaryDirtySlots]{};
-  float boundaryAvailH[kMaxBoundaryDirtySlots]{};
-  bool boundaryIsListItem[kMaxBoundaryDirtySlots]{};
+  uint16_t boundaryRoots[kMaxBoundaryRoots]{};
+  float boundaryAvailW[kMaxBoundaryRoots]{};
+  float boundaryAvailH[kMaxBoundaryRoots]{};
+  bool boundaryIsListItem[kMaxBoundaryRoots]{};
   uint32_t boundaryRootCount = 0u;
   bool usedBoundaryLayout = false;
   try {
@@ -471,9 +485,10 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     const YGDirection dir = (activeRtl_ && dstMutant_ != 4) ? YGDirectionRTL : YGDirectionLTR;
 
     // RelayoutBoundary fast path: when every layout-dirty slot sits inside a valid fixed-box
-    // boundary or direct `kList` item boundary with pixel-aligned origin and no structural/config/modal
-    // changes, run Yoga only on those boundary subtrees instead of `rootYg`.
-    if (canUseFastLayout && !sd.fullLayoutDirty && !dirtyModal && !sd.layoutDirtySlots.empty()) {
+    // boundary or direct `kList` item boundary with pixel-aligned origin and no config/full/modal
+    // layout changes, run Yoga only on those boundary subtrees instead of `rootYg` — even when
+    // structural mutations (`create`/`delete`/`setChildren`) occurred strictly inside those boundaries.
+    if (rootReady && !configDirty && !sd.fullLayoutDirty && !dirtyModal && !sd.layoutDirtySlots.empty()) {
       const uint16_t rootSlot = static_cast<uint16_t>(surf->rootSlot);
       bool allBounded = true;
       for (uint16_t ls : sd.layoutDirtySlots) {
@@ -494,7 +509,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
           if (boundaryRoots[k] == static_cast<uint16_t>(b)) { dup = true; break; }
         }
         if (!dup) {
-          if (boundaryRootCount >= kMaxBoundaryDirtySlots) {
+          if (boundaryRootCount >= kMaxBoundaryRoots) {
             allBounded = false;
             break;
           }
@@ -543,6 +558,21 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
             aux_[b].boundaryLeftDp = layoutLeftDp(b);
             aux_[b].boundaryTopDp = layoutTopDp(b);
             aux_[b].boundaryOriginValid = true;
+          }
+          // Clear any saved nested-boundary origins on strict descendants before re-laying out `b`.
+          auto &clearStack = scratchStack_;
+          clearStack.clear();
+          for (uint32_t ch = arena_.firstChildOf(b); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+            clearStack.push_back({static_cast<uint16_t>(ch), 1});
+          }
+          while (!clearStack.empty()) {
+            const DfsFrame cf = clearStack.back();
+            clearStack.pop_back();
+            if (cf.depth > kMaxTreeDepth) continue;
+            aux_[cf.slot].boundaryOriginValid = false;
+            for (uint32_t ch = arena_.firstChildOf(cf.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
+              clearStack.push_back({static_cast<uint16_t>(ch), cf.depth + 1});
+            }
           }
           const uint32_t p = arena_.parentOf(b);
           const bool parentRtl = (p != kNoSlot) ? resolveNodeRtl(static_cast<uint16_t>(p), activeRtl_) : activeRtl_;
@@ -600,11 +630,14 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   const auto tYogaEnd = std::chrono::steady_clock::now();
 
   for (uint16_t ls : sd.layoutDirtySlots) {
-    if (arena_.surfaceIdxOf(ls) == surfIdxU8) aux_[ls].layoutMutated = false;
+    if (arena_.surfaceIdxOf(ls) == surfIdxU8) {
+      aux_[ls].layoutMutated = false;
+      aux_[ls].inLayoutDirtyList = false;
+    }
   }
 
-  // O(subtree + dirty) boundary-only diff fast path: skip full-surface DFS and structural passes.
-  if (usedBoundaryLayout) {
+  // O(subtree + dirty) boundary-only diff fast path: skip full-surface DFS when no structural/delete ops are pending.
+  if (usedBoundaryLayout && canUseFastLayout) {
     auto &ordered = scratchOrdered_;
     ordered.clear();
     auto &stack = scratchStack_;
@@ -769,6 +802,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     if (yogaUs > telemetry_.maxYogaUs) telemetry_.maxYogaUs = yogaUs;
     telemetry_.totalVisitedSlots += telemetry_.visitedSlots;
     telemetry_.totalLayoutRootsRun += layoutRootsRun;
+    telemetry_.totalLayoutBoundariesHit += layoutBoundariesHit;
     telemetry_.totalTextMeasures += commitTextMeasures_;
     telemetry_.totalPaintOnlyTextUpdates += paintOnlyUpdates;
     return CoreStatus::Ok;
@@ -1205,6 +1239,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   if (yogaUs > telemetry_.maxYogaUs) telemetry_.maxYogaUs = yogaUs;
   telemetry_.totalVisitedSlots += telemetry_.visitedSlots;
   telemetry_.totalLayoutRootsRun += layoutRootsRun;
+  telemetry_.totalLayoutBoundariesHit += layoutBoundariesHit;
   telemetry_.totalTextMeasures += commitTextMeasures_;
   telemetry_.totalPaintOnlyTextUpdates += paintOnlyUpdates;
   return CoreStatus::Ok;

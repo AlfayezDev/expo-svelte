@@ -363,6 +363,10 @@ inline uint64_t hashKey(const TextMeasureKey &k, uint32_t dstMutant) noexcept {
     h = fnvMix(h, static_cast<uint32_t>(k.baseWritingDirection));
     h = fnvMix(h, static_cast<uint32_t>(k.categoryToken));
   }
+  // Avalanche low bits (`h & (kSets - 1)`) so FNV-1a distributes sequential/near-identical keys uniformly across 512 sets.
+  h ^= h >> 33u;
+  h *= 0xff51afd7ed558ccdULL;
+  h ^= h >> 33u;
   return h;
 }
 }  // namespace detail_text_cache
@@ -503,10 +507,14 @@ inline TextMeasureKey makeMultiTextMeasureKey(
 template <typename PreparedT = int32_t>
 class TextMeasureCache {
  public:
-  static constexpr size_t kSets = 256u;
-  static constexpr size_t kWays = 2u;
+  static constexpr size_t kSets = 512u;
+  static constexpr size_t kWays = 4u;
   static constexpr size_t kCapacity = kSets * kWays;
+  static constexpr uint8_t kInitialLruOrder = 0xE4u;  // bits [1:0]=way0 (MRU) .. [7:6]=way3 (LRU)
   static_assert((kSets & (kSets - 1u)) == 0u, "kSets must be power of two");
+  static_assert(kWays == 4u, "4-way packed LRU order requires kWays == 4");
+
+  TextMeasureCache() noexcept { lruOrder_.fill(kInitialLruOrder); }
 
   void setDstMutant(uint32_t mutant) noexcept {
     std::lock_guard<std::mutex> lock(mu_);
@@ -532,7 +540,7 @@ class TextMeasureCache {
       const Entry &e = entries_[base + w];
       if (!e.valid || e.hash != h) continue;
       if (!matchesKey(e, key, dstMutant_)) continue;
-      lruWay_[setIdx] = static_cast<uint8_t>(1u - w);
+      touchWay(lruOrder_[setIdx], w);
       ++hits_;
       outW = e.outW;
       outH = e.outH;
@@ -552,7 +560,7 @@ class TextMeasureCache {
     const uint64_t h = detail_text_cache::hashKey(key, dstMutant_);
     const size_t setIdx = static_cast<size_t>(h & (kSets - 1u));
     const size_t base = setIdx * kWays;
-    size_t victim = lruWay_[setIdx] & 1u;
+    size_t victim = lruVictim(lruOrder_[setIdx]);
     for (size_t w = 0u; w < kWays; ++w) {
       if (!entries_[base + w].valid) {
         victim = w;
@@ -600,7 +608,7 @@ class TextMeasureCache {
     e.outW = outW;
     e.outH = outH;
     e.prepared = std::move(prepared);
-    lruWay_[setIdx] = static_cast<uint8_t>(1u - victim);
+    touchWay(lruOrder_[setIdx], victim);
   }
 
   uint64_t hits() const noexcept {
@@ -681,11 +689,31 @@ class TextMeasureCache {
     }
     // `fontScaleBits`, `rtl`, `baseWritingDirection`, and `categoryToken` are hashed and compared
     // directly inside every `TextMeasureKey` entry, so toggling fontScale / RTL / Dynamic Type
-    // retains warm entries across flips and evicts naturally via 2-way LRU without wiping all 512 slots.
+    // retains warm entries across flips and evicts naturally via 4-way LRU without wiping all 2048 slots.
     // Only a physical screen density change invalidates the entire cache.
     if (envDensityBits_ != key.densityBits) {
       invalidateAllLocked();
       envDensityBits_ = key.densityBits;
+    }
+  }
+
+  static size_t lruVictim(uint8_t order) noexcept {
+    return static_cast<size_t>((order >> 6u) & 3u);
+  }
+
+  static void touchWay(uint8_t &order, size_t way) noexcept {
+    const uint8_t w = static_cast<uint8_t>(way & 3u);
+    const uint8_t w0 = order & 3u;
+    if (w == w0) return;
+    const uint8_t w1 = (order >> 2u) & 3u;
+    const uint8_t w2 = (order >> 4u) & 3u;
+    const uint8_t w3 = (order >> 6u) & 3u;
+    if (w == w1) {
+      order = static_cast<uint8_t>(w1 | (w0 << 2u) | (w2 << 4u) | (w3 << 6u));
+    } else if (w == w2) {
+      order = static_cast<uint8_t>(w2 | (w0 << 2u) | (w1 << 4u) | (w3 << 6u));
+    } else {
+      order = static_cast<uint8_t>(w3 | (w0 << 2u) | (w1 << 4u) | (w2 << 6u));
     }
   }
 
@@ -694,12 +722,12 @@ class TextMeasureCache {
       e.valid = false;
       e.prepared = PreparedT{};
     }
-    lruWay_.fill(0u);
+    lruOrder_.fill(kInitialLruOrder);
   }
 
   mutable std::mutex mu_;
   std::array<Entry, kCapacity> entries_{};
-  std::array<uint8_t, kSets> lruWay_{};
+  std::array<uint8_t, kSets> lruOrder_{};
   bool envInit_ = false;
   uint32_t envDensityBits_ = 0u;
   uint32_t envFontScaleBits_ = 0u;

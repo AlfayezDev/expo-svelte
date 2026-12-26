@@ -195,7 +195,7 @@ export class DirectHost {
   private readonly resizeListeners = new WeakMap<NativeNode, Set<DirectResizeListener>>();
   private readonly resizeNodes = new Set<NodeRecord>();
   private readonly layoutNodes = new Set<NodeRecord>();
-  private readonly seenStyleRefs = new WeakSet<StyleObject>();
+  private readonly seenStyleOwner = new WeakMap<StyleObject, NativeNode>();
   private readonly autoAtomByStyleRef = new WeakMap<StyleObject, number>();
   private readonly layoutWarned = new WeakSet<NativeNode>();
   private droppedTextWarned = false;
@@ -1429,8 +1429,10 @@ export class DirectHost {
             : undefined
         : undefined;
     let atomId = typeof attrs.styleAtomId === "number" ? attrs.styleAtomId : null;
+    let autoPromotedOnly = false;
     // Repeat-gated automatic Tier-1 CSS atom promotion: only bake style objects whose JS reference is
-    // reused across >= 2 elements (hoisted Tailwind styles), not ephemeral inline object literals.
+    // reused across >= 2 DISTINCT elements (hoisted Tailwind/shared styles), never per-instance
+    // `retainStyle` clones re-rendered on the same element.
     if (
       atomId === null &&
       parentGrid === undefined &&
@@ -1448,21 +1450,31 @@ export class DirectHost {
       const cachedId = this.autoAtomByStyleRef.get(staticObj);
       if (cachedId !== undefined) {
         atomId = cachedId;
-      } else if (this.seenStyleRefs.has(staticObj)) {
-        if (this.atomPool.size < MAX_ATOMS_IN_POOL && this.atomPool.opCount < MAX_AUTO_ATOM_OPS) {
-          const keyCount = Object.keys(staticObj).length;
-          if (keyCount >= 2 && keyCount <= 32) {
-            const baked = this.atomPool.bake(staticObj);
-            this.autoAtomByStyleRef.set(staticObj, baked.atomId);
-            this.atomPoolDirty = true;
-            atomId = baked.atomId;
-          }
-        }
+        autoPromotedOnly = true;
       } else {
-        this.seenStyleRefs.add(staticObj);
+        const firstOwner = this.seenStyleOwner.get(staticObj);
+        if (firstOwner !== undefined) {
+          if (firstOwner !== node && this.atomPool.size < MAX_ATOMS_IN_POOL && this.atomPool.opCount < MAX_AUTO_ATOM_OPS) {
+            let keyCount = 0;
+            for (const k in staticObj) {
+              if (Object.hasOwn(staticObj, k) && ++keyCount > 32) break;
+            }
+            if (keyCount >= 2 && keyCount <= 32) {
+              const baked = this.atomPool.bake(staticObj);
+              this.autoAtomByStyleRef.set(staticObj, baked.atomId);
+              this.atomPoolDirty = true;
+              atomId = baked.atomId;
+              autoPromotedOnly = true;
+            }
+          }
+        } else {
+          this.seenStyleOwner.set(staticObj, node);
+        }
       }
     }
-    const atomStyle = atomId !== null ? this.atomPool.decodeAtom(atomId) : undefined;
+    // When `atomId` was auto-promoted directly from `attrs.style`, the baked atom is identical to
+    // `attrs.style`: skip `decodeAtom()` + `flattenStyle()` so the zero-alloc path stays active.
+    const atomStyle = atomId !== null && !autoPromotedOnly ? this.atomPool.decodeAtom(atomId) : undefined;
     const noExtraStyleSources =
       parentGrid === undefined &&
       navBox === null &&

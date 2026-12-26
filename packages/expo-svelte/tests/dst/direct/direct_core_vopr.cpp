@@ -4533,6 +4533,334 @@ void testMultiFragCacheFontFlipAndListBoundary() {
   std::printf("PASS  direct:multi-frag-cache-font-flip-and-list-boundary (#182 multi-frag hits + fontScale flip-back 0 re-measures + kList boundary visited=3/77 + 0.000px parity + non-list fallback proof)\n");
 }
 
+void testIssue182DeepTailPerfAndMutantM34() {
+  // 1. 4-way 2048-entry TextMeasureCache: 4 colliding keys stay resident and 5th evicts true LRU (not MRU).
+  {
+    static_assert(TextMeasureCache<int32_t>::kSets == 512u, "kSets must be 512");
+    static_assert(TextMeasureCache<int32_t>::kWays == 4u, "kWays must be 4");
+    static_assert(TextMeasureCache<int32_t>::kCapacity == 2048u, "kCapacity must be 2048");
+    TextMeasureCache<int32_t> cache;
+    // Populate 1,200 distinct entries across 2 fontScales x 2 directions (simulating os-flip) and verify high hit rate.
+    ParagraphSpec p{};
+    TextFragmentSpec f{};
+    f.fontSizeDp = 14.f;
+    p.fragments.push_back(f);
+    std::vector<std::string> texts;
+    texts.reserve(300u);
+    for (int i = 0; i < 300; ++i) texts.push_back("os-flip post label #" + std::to_string(i));
+    const float scales[2] = {1.0f, 1.35f};
+    const bool rtls[2] = {false, true};
+    for (float sc : scales) {
+      for (bool rtl : rtls) {
+        for (int i = 0; i < 300; ++i) {
+          p.fragments[0].text = texts[static_cast<size_t>(i)];
+          const TextMeasureKey k = makeSingleTextMeasureKey(
+              p, p.fragments[0], 14.f * sc * 3.f, 0.f, 0.f,
+              900.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined,
+              3.f, sc, rtl, 0, false);
+          cache.insert(k, 100.f * sc, 20.f * sc, 0);
+        }
+      }
+    }
+    uint32_t warmHits = 0u;
+    for (float sc : scales) {
+      for (bool rtl : rtls) {
+        for (int i = 0; i < 300; ++i) {
+          p.fragments[0].text = texts[static_cast<size_t>(i)];
+          const TextMeasureKey k = makeSingleTextMeasureKey(
+              p, p.fragments[0], 14.f * sc * 3.f, 0.f, 0.f,
+              900.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined,
+              3.f, sc, rtl, 0, false);
+          float w = 0.f, h = 0.f;
+          if (cache.lookup(k, w, h)) ++warmHits;
+        }
+      }
+    }
+    // With 2048 4-way slots (was 512 2-way, max 512 entries), Poisson(1200/512=2.34) yields ~94% (>1100/1200) simultaneous survival!
+    assert(warmHits >= 1100u);
+
+    // Deterministic exact 4-way LRU proof: find 5 distinct keys mapping to set 0, insert 0..3, touch 0 so 1 is LRU,
+    // insert 4 -> verify 1 is evicted while 0, 2, 3, 4 stay resident.
+    TextMeasureCache<int32_t> lruCache;
+    std::vector<std::string> set0Texts;
+    for (int n = 0; set0Texts.size() < 5u && n < 20000; ++n) {
+      std::string s = "set0-probe-" + std::to_string(n);
+      p.fragments[0].text = s;
+      const TextMeasureKey k = makeSingleTextMeasureKey(
+          p, p.fragments[0], 42.f, 0.f, 0.f, 900.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined,
+          3.f, 1.f, false, 0, false);
+      if ((detail_text_cache::hashKey(k, 0u) & (TextMeasureCache<int32_t>::kSets - 1u)) == 0u) {
+        set0Texts.push_back(std::move(s));
+      }
+    }
+    assert(set0Texts.size() == 5u);
+    auto keyFor = [&](size_t idx) {
+      p.fragments[0].text = set0Texts[idx];
+      return makeSingleTextMeasureKey(
+          p, p.fragments[0], 42.f, 0.f, 0.f, 900.f, MeasureMode::AtMost, 0.f, MeasureMode::Undefined,
+          3.f, 1.f, false, 0, false);
+    };
+    for (size_t i = 0; i < 4u; ++i) lruCache.insert(keyFor(i), 10.f + static_cast<float>(i), 20.f, 0);
+    float lw = 0.f, lh = 0.f;
+    assert(lruCache.lookup(keyFor(0), lw, lh));  // way 0 -> MRU; way 1 becomes LRU
+    lruCache.insert(keyFor(4), 14.f, 20.f, 0);   // must evict way 1!
+    assert(lruCache.lookup(keyFor(0), lw, lh) && lw == 10.f);
+    assert(!lruCache.lookup(keyFor(1), lw, lh));
+    assert(lruCache.lookup(keyFor(2), lw, lh) && lw == 12.f);
+    assert(lruCache.lookup(keyFor(3), lw, lh) && lw == 13.f);
+    assert(lruCache.lookup(keyFor(4), lw, lh) && lw == 14.f);
+  }
+
+  // 2. `ensurePreparedTextForSlot` zero-double-JNI cache-bust + Mutant M34 proof.
+  {
+    struct CacheHitNoPreparedMeasurer final : HostMeasurer {
+      DeterministicHostMeasurer inner;
+      TextMeasureCache<int32_t> cache;
+      uint32_t innerCalls = 0u;
+      MeasureResult measureText(
+          const ParagraphSpec &spec, float widthDp, MeasureMode wm, float heightDp, MeasureMode hm,
+          float density, float fontScale, bool rtl) override {
+        const auto &f = spec.fragments[0];
+        const float mult = DeterministicHostMeasurer::effectiveFontScale(fontScale, f.allowFontScaling, f.maxFontSizeMultiplier);
+        const TextMeasureKey k = makeSingleTextMeasureKey(
+            spec, f, f.fontSizeDp * mult * density, 0.f, 0.f,
+            std::isfinite(widthDp) ? widthDp * density : 0.f, wm,
+            std::isfinite(heightDp) ? heightDp * density : 0.f, hm,
+            density, fontScale, rtl, 0, false);
+        float cw = 0.f, ch = 0.f;
+        if (cache.lookup(k, cw, ch)) {
+          return {cw, ch, -1};  // Matches AndroidHostMeasurer: cache hit returns preparedObjectIndex = -1
+        }
+        ++innerCalls;
+        MeasureResult r = inner.measureText(spec, widthDp, wm, heightDp, hm, density, fontScale, rtl);
+        cache.insert(k, r.widthDp, r.heightDp, -1);
+        r.preparedObjectIndex = 1;
+        return r;
+      }
+      MeasureResult measureInput(
+          const InputMeasureSpec &spec, float w, MeasureMode wm, float h, MeasureMode hm,
+          float d, float fs) override {
+        return inner.measureInput(spec, w, wm, h, hm, d, fs);
+      }
+      MeasureResult measureIntrinsicView(Kind kind, int32_t styleCode, float density) override {
+        return inner.measureIntrinsicView(kind, styleCode, density);
+      }
+      MeasureResult measureForeign(int32_t tag, float w, MeasureMode wm, float h, MeasureMode hm) override {
+        return inner.measureForeign(tag, w, wm, h, hm);
+      }
+    };
+
+    auto runCacheHitCommit = [](uint32_t mutantId) -> uint32_t {
+      CacheHitNoPreparedMeasurer measurer;
+      DirectEngineCore core(&measurer);
+      core.setDstMutant(mutantId);
+      assert(core.createSurface(90, 360.f, 740.f, 3.f, 1.f, false) == CoreStatus::Ok);
+      auto root = core.createNode(90, kView);
+      auto row = core.createNode(90, kView);
+      auto txt = core.createNode(90, kText);
+      assert(core.setSurfaceRoot(90, root.handle.tag) == CoreStatus::Ok);
+      assert(core.setChildren(root.handle.tag, &row.handle.tag, 1) == CoreStatus::Ok);
+      assert(core.setChildren(row.handle.tag, &txt.handle.tag, 1) == CoreStatus::Ok);
+      const std::string strs[1] = {"@alice"};
+      const int32_t initCmds[] = {
+          kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+          kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(740.f),
+          kCmdSetProp, row.handle.tag, kStyleFlexDirection, 2,  // row -> txt measured AtMost(360) then shrunk to ~48dp
+          kCmdSetTextFragments, txt.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 1,
+          0, fbits(14.f), static_cast<int32_t>(0xFF111111u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+      };
+      assert(core.execCommands(initCmds, static_cast<uint32_t>(std::size(initCmds)), strs, 1) == CoreStatus::Ok);
+      OutBatch b1;
+      assert(core.commit(90, 1, b1) == CoreStatus::Ok);
+
+      // Commit 2: force text re-measure with identical text/font metrics (e.g. fontScale flip 1.35 -> 1.0 or layout dirty).
+      // Cache hits inside Yoga (`preparedObjectIndex == -1`); `ensurePreparedTextForSlot` MUST NOT re-measure at shrunk boxW!
+      const uint32_t callsBefore = measurer.innerCalls;
+      assert(core.setSurfaceConfig(90, 360.f, 740.f, 3.f, 1.35f, false) == CoreStatus::Ok);
+      OutBatch b2;
+      assert(core.commit(90, 2, b2) == CoreStatus::Ok);
+      const uint32_t callsAfterScaleUp = measurer.innerCalls;
+      assert(callsAfterScaleUp > callsBefore);
+
+      // Flip back to 1.0f: text is ALREADY in cache at 1.0f! Must incur 0 new inner calls!
+      assert(core.setSurfaceConfig(90, 360.f, 740.f, 3.f, 1.0f, false) == CoreStatus::Ok);
+      OutBatch b3;
+      assert(core.commit(90, 3, b3) == CoreStatus::Ok);
+      const uint32_t extraCalls = measurer.innerCalls - callsAfterScaleUp;
+      assert(core.destroySurface(90) == CoreStatus::Ok);
+      return extraCalls;
+    };
+
+    assert(runCacheHitCommit(0u) == 0u);
+    assert(runCacheHitCommit(34u) >= 1u);  // Mutant M34 catches the double-JNI shrunk-boxW cache bust!
+  }
+
+  // 3. Paint-only color update on variable-size (non-fixed-box) <Text> + Mutant M31 proof.
+  {
+    auto runColorFlip = [](uint32_t mutantId, bool changeSize) -> CommitTelemetry {
+      DirectEngineCore core;
+      core.setDstMutant(mutantId);
+      assert(core.createSurface(91, 360.f, 740.f, 3.f, 1.f, false) == CoreStatus::Ok);
+      auto root = core.createNode(91, kView);
+      auto txt = core.createNode(91, kText);
+      assert(core.setSurfaceRoot(91, root.handle.tag) == CoreStatus::Ok);
+      assert(core.setChildren(root.handle.tag, &txt.handle.tag, 1) == CoreStatus::Ok);
+      const std::string strs[2] = {"Hello Bluesky ", "#svelte"};
+      const int32_t initCmds[] = {
+          kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+          kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(740.f),
+          kCmdSetTextFragments, txt.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 2,
+          0, fbits(15.f), static_cast<int32_t>(0xFF0F172Au), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+          1, fbits(15.f), static_cast<int32_t>(0xFF0284C7u), 600, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+      };
+      assert(core.execCommands(initCmds, static_cast<uint32_t>(std::size(initCmds)), strs, 2) == CoreStatus::Ok);
+      OutBatch b1;
+      assert(core.commit(91, 1, b1) == CoreStatus::Ok);
+
+      const float nextSize = changeSize ? 18.f : 15.f;
+      const int32_t flipCmds[] = {
+          kCmdSetTextFragments, txt.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 2,
+          0, fbits(nextSize), static_cast<int32_t>(0xFFF8FAFCu), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+          1, fbits(nextSize), static_cast<int32_t>(0xFF60A5FAu), 600, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+      };
+      assert(core.execCommands(flipCmds, static_cast<uint32_t>(std::size(flipCmds)), strs, 2) == CoreStatus::Ok);
+      OutBatch b2;
+      assert(core.commit(91, 2, b2) == CoreStatus::Ok);
+      const CommitTelemetry t = core.lastCommitTelemetry();
+      assert(core.destroySurface(91) == CoreStatus::Ok);
+      return t;
+    };
+
+    const CommitTelemetry tPaint = runColorFlip(0u, false);
+    assert(tPaint.layoutRootsRun == 0u);
+    assert(tPaint.textMeasures == 0u);
+    assert(tPaint.paintOnlyTextUpdates == 1u);
+    // Mutant M31 disables paint-only optimization -> forces Yoga + text measure.
+    const CommitTelemetry tM31 = runColorFlip(31u, false);
+    assert(tM31.layoutRootsRun >= 1u);
+    assert(tM31.textMeasures >= 1u);
+    // Changing fontSize on non-fixed-box text MUST still run Yoga (zero false paint-only).
+    const CommitTelemetry tResize = runColorFlip(0u, true);
+    assert(tResize.layoutRootsRun >= 1u);
+    assert(tResize.textMeasures >= 1u);
+    assert(tResize.paintOnlyTextUpdates == 0u);
+  }
+
+  // 4. Unchanged kStyleDirection/kStyleDisplay + structural create/delete/setChildren strictly inside
+  //    kList item boundaries: proves `totalLayoutBoundariesHit` accumulates, only mutated rows re-measure,
+  //    and layout matches a full-root pass to 0.000 px!
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(92, 360.f, 740.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(92, kView);
+    auto list = core.createNode(92, kList);
+    assert(core.setSurfaceRoot(92, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &list.handle.tag, 1) == CoreStatus::Ok);
+    const int32_t listSetup[] = {
+        kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+        kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(740.f),
+        kCmdSetProp, list.handle.tag, kStyleFlexGrow, fbits(1.f),
+        kCmdSetProp, list.handle.tag, kStyleWidth, kUnitPoint, fbits(360.f),
+    };
+    assert(core.execCommands(listSetup, static_cast<uint32_t>(std::size(listSetup)), nullptr, 0) == CoreStatus::Ok);
+
+    constexpr int kRows = 20;
+    std::vector<int32_t> rowTags(kRows), innerTags(kRows), bodyTags(kRows), extraTags(kRows);
+    for (int i = 0; i < kRows; ++i) {
+      auto wrap = core.createNode(92, kView);
+      auto inner = core.createNode(92, kView);
+      auto body = core.createNode(92, kText);
+      auto extra = core.createNode(92, kView);
+      rowTags[i] = wrap.handle.tag;
+      innerTags[i] = inner.handle.tag;
+      bodyTags[i] = body.handle.tag;
+      extraTags[i] = extra.handle.tag;
+      assert(core.setChildren(wrap.handle.tag, &inner.handle.tag, 1) == CoreStatus::Ok);
+      const int32_t innerKids[2] = {body.handle.tag, extra.handle.tag};
+      assert(core.setChildren(inner.handle.tag, innerKids, 2) == CoreStatus::Ok);
+      const std::string s[1] = {"Post #" + std::to_string(i) + " baseline body"};
+      const int32_t rc[] = {
+          kCmdSetProp, wrap.handle.tag, kStylePositionType, 2,
+          kCmdSetProp, wrap.handle.tag, kStylePosition, 0, kUnitPoint, fbits(0.f),
+          kCmdSetProp, wrap.handle.tag, kStylePosition, 2, kUnitPoint, fbits(0.f),
+          kCmdSetProp, wrap.handle.tag, kStylePosition, 1, kUnitPoint, fbits(0.f),
+          kCmdSetProp, inner.handle.tag, kStyleDirection, 1,  // explicit LTR like PostCard.svelte:64
+          kCmdSetProp, extra.handle.tag, kStyleHeight, kUnitPoint, fbits(16.f),
+          kCmdSetTextFragments, body.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 1,
+          0, fbits(14.f), static_cast<int32_t>(0xFF111111u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, body.handle.tag, 0,
+      };
+      assert(core.execCommands(rc, static_cast<uint32_t>(std::size(rc)), s, 1) == CoreStatus::Ok);
+    }
+    assert(core.setChildren(list.handle.tag, rowTags.data(), static_cast<uint32_t>(rowTags.size())) == CoreStatus::Ok);
+    OutBatch b1;
+    assert(core.commit(92, 1, b1) == CoreStatus::Ok);
+
+    // Commit 2: re-send unchanged `direction: ltr` + `display: flex` on row 4 AND create+insert a new
+    // expanded quote block inside row 4 AND delete `extra` from row 11 in one commit!
+    auto quoteBox = core.createNode(92, kView);
+    auto quoteTxt = core.createNode(92, kText);
+    assert(core.setChildren(quoteBox.handle.tag, &quoteTxt.handle.tag, 1) == CoreStatus::Ok);
+    const int32_t row4Kids[3] = {bodyTags[4], extraTags[4], quoteBox.handle.tag};
+    assert(core.setChildren(innerTags[4], row4Kids, 3) == CoreStatus::Ok);
+    assert(core.setChildren(innerTags[11], &bodyTags[11], 1) == CoreStatus::Ok);
+    assert(core.deleteNode(extraTags[11], 0) == CoreStatus::Ok);
+    const std::string qStr[1] = {"Expanded quoted post inside row 4 that grows the list item height"};
+    const int32_t c2Cmds[] = {
+        kCmdSetProp, innerTags[4], kStyleDirection, 1,  // unchanged LTR -> MUST NOT force fullLayoutDirty!
+        kCmdSetProp, innerTags[4], kStyleDisplay, 0,    // unchanged flex -> MUST NOT force fullLayoutDirty!
+        kCmdSetProp, quoteBox.handle.tag, kStylePadding, 8, kUnitPoint, fbits(8.f),
+        kCmdSetTextFragments, quoteTxt.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 1,
+        0, fbits(14.f), static_cast<int32_t>(0xFF333333u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, quoteTxt.handle.tag, 0,
+    };
+    assert(core.execCommands(c2Cmds, static_cast<uint32_t>(std::size(c2Cmds)), qStr, 1) == CoreStatus::Ok);
+    OutBatch b2;
+    assert(core.commit(92, 2, b2) == CoreStatus::Ok);
+    const CommitTelemetry t2 = core.lastCommitTelemetry();
+    assert(t2.layoutBoundariesHit == 2u);
+    assert(t2.totalLayoutBoundariesHit == 2u);
+    assert(t2.layoutRootsRun == 2u);
+    // Only row 4's newly created quote text (and row 4/11) got measured — NOT all 20 rows!
+    assert(t2.textMeasures <= 4u);
+
+    // Record row 4 & row 11 heights, then force full-root layout and assert 0.000 px parity across all 20 rows!
+    std::vector<LayoutRect> beforeFull(kRows);
+    for (int i = 0; i < kRows; ++i) assert(core.getLayoutFrame(rowTags[i], beforeFull[i]));
+    LayoutRect qRectBefore{};
+    assert(core.getLayoutFrame(quoteBox.handle.tag, qRectBefore));
+    assert(qRectBefore.height > 16.f);
+
+    assert(core.setSurfaceConfig(92, 360.f, 740.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    OutBatch b3;
+    assert(core.commit(92, 3, b3) == CoreStatus::Ok);
+    // Cumulative totalLayoutBoundariesHit persists even after a subsequent non-boundary commit!
+    assert(core.lastCommitTelemetry().layoutBoundariesHit == 0u);
+    assert(core.lastCommitTelemetry().totalLayoutBoundariesHit == 2u);
+    for (int i = 0; i < kRows; ++i) {
+      LayoutRect afterFull{};
+      assert(core.getLayoutFrame(rowTags[i], afterFull));
+      assert(std::fabs(afterFull.x - beforeFull[i].x) < 1e-4f);
+      assert(std::fabs(afterFull.y - beforeFull[i].y) < 1e-4f);
+      assert(std::fabs(afterFull.width - beforeFull[i].width) < 1e-4f);
+      assert(std::fabs(afterFull.height - beforeFull[i].height) < 1e-4f);
+    }
+    LayoutRect qRectAfter{};
+    assert(core.getLayoutFrame(quoteBox.handle.tag, qRectAfter));
+    assert(std::fabs(qRectAfter.height - qRectBefore.height) < 1e-4f);
+
+    // 5. Multi-row `syncYogaChildrenForSlot` shift (4 items rotated head->tail, prefix == 0): exact order & parity.
+    std::vector<int32_t> shifted(kRows);
+    for (int i = 0; i < kRows; ++i) shifted[i] = rowTags[(i + 4) % kRows];
+    assert(core.setChildren(list.handle.tag, shifted.data(), static_cast<uint32_t>(shifted.size())) == CoreStatus::Ok);
+    OutBatch b4;
+    assert(core.commit(92, 4, b4) == CoreStatus::Ok);
+    core.assertInvariants();
+    assert(core.destroySurface(92) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0);
+  }
+
+  std::printf("PASS  direct:issue-182-deep-tail-perf-m34 (2048 4-way LRU + M34 zero-double-JNI + paint-only color M31 + structural kList boundary 0.000px parity + cumulative totalLayoutBoundariesHit + multi-row Yoga child sync)\n");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -4570,6 +4898,7 @@ int main(int argc, char **argv) {
   testLayoutBoundaryModalAndEventInvariants();
   testScrolledListClientRect();
   testMultiFragCacheFontFlipAndListBoundary();
+  testIssue182DeepTailPerfAndMutantM34();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();

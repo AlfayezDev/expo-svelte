@@ -1,6 +1,8 @@
 package expo.modules.svelteengine
 
+import android.app.LocaleManager
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -8,6 +10,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.modules.i18nmanager.I18nUtil
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -53,12 +56,23 @@ class SvelteEngineModule : Module() {
       val reactContext = appContext.reactContext as? ReactApplicationContext
         ?: throw IllegalStateException("SvelteEngine: no ReactApplicationContext")
       val launch = (appContext.currentActivity ?: reactContext.currentActivity)?.intent
+      val debuggable = (reactContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
       val lab = LabSwitches.read(
         reactContext.packageName,
-        (reactContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+        debuggable,
         engineExtra = { launch?.takeIf { it.hasExtra("svelteEngine") }?.getBooleanExtra("svelteEngine", true) },
         query = { name -> launch?.data?.takeIf { it.isHierarchical }?.getQueryParameter(name) },
       )
+      if (LabSwitches.allowed(reactContext.packageName, debuggable) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // When `native-qa` sets an explicit per-app locale (`cmd locale set-app-locales <pkg> --locales ar-SA|en-US`),
+        // clear any stale `I18nUtil.allowRTL(false)`/`forceRTL` left in SharedPreferences by earlier in-app direction
+        // toggles on a shared phone that cannot be `pm clear`'d.
+        val appLocales = reactContext.getSystemService(LocaleManager::class.java)?.applicationLocales
+        if (appLocales != null && !appLocales.isEmpty) {
+          I18nUtil.instance.allowRTL(reactContext, true)
+          I18nUtil.instance.forceRTL(reactContext, false)
+        }
+      }
       if (!lab.engineEnabled) {
         android.util.Log.i("SvelteEngine", "disabled by intent extra")
         return@Function false

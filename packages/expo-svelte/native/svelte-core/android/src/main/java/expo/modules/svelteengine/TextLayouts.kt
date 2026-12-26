@@ -558,6 +558,13 @@ object TextLayouts {
         if (!present) store(probe.snapshot(), built)
       }
     }
+    if (singleLineLeftLtr && minW > 0 && minW != availWidthPx) {
+      // Yoga shrinks `AtMost` single-line labels to `minW`: alias `built` under `minW` so UI-thread
+      // `EngineText.rebuild()` hits `TextLayouts.cache` even when C++ `TextMeasureCache` skips `batchHandle`.
+      val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, minW, availHeightPx, safeDensity) }
+      val present = synchronized(cacheLock) { cache.containsKey(probe) }
+      if (!present) store(probe.snapshot(), built)
+    }
     if (batchHandle >= 0 && vAlign == 0 && !fit) {
       val entry = DirectPrepared(built, availWidthPx, minW, singleLineLeftLtr)
       synchronized(directPreparedLock) {
@@ -656,6 +663,11 @@ object TextLayouts {
         if (!present) store(probe.snapshot(), built)
       }
     }
+    if (singleLineLeftLtr && minW > 0 && minW != availWidthPx) {
+      val probe = LayoutKey.threadProbe().also { it.fill(spec, frags, minW, availHeightPx, safeDensity) }
+      val present = synchronized(cacheLock) { cache.containsKey(probe) }
+      if (!present) store(probe.snapshot(), built)
+    }
     if (batchHandle >= 0 && vAlign == 0 && !fit) {
       val entry = DirectPrepared(built, availWidthPx, minW, singleLineLeftLtr)
       synchronized(directPreparedLock) {
@@ -749,8 +761,8 @@ object TextLayouts {
     }
   }
 
-  private const val MAX_ENTRIES = 768
-  private const val MAX_CHARS = 200_000
+  private const val MAX_ENTRIES = 2048
+  private const val MAX_CHARS = 512_000
 
   /**
    * What decides a layout, compared by value. [probe] is one reusable instance filled for every lookup (so a hit

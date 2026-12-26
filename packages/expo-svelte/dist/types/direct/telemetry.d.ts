@@ -19,6 +19,7 @@ export interface DirectCommitTelemetry {
     readonly maxYogaUs: number;
     readonly totalVisitedSlots: number;
     readonly totalLayoutRootsRun: number;
+    readonly totalLayoutBoundariesHit?: number;
     readonly totalTextMeasures: number;
     readonly totalPaintOnlyTextUpdates: number;
 }

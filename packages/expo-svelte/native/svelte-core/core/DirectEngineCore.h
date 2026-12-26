@@ -176,6 +176,7 @@ struct CommitTelemetry {
   uint32_t maxYogaUs = 0;
   uint64_t totalVisitedSlots = 0;
   uint64_t totalLayoutRootsRun = 0;
+  uint64_t totalLayoutBoundariesHit = 0;
   uint64_t totalTextMeasures = 0;
   uint64_t totalPaintOnlyTextUpdates = 0;
 };
@@ -782,6 +783,7 @@ class DirectEngineCore {
     bool childrenDirty = false;
     bool modalLayoutDirty = false;
     bool inDirtyList = false;
+    bool inLayoutDirtyList = false;
     bool layoutMutated = false;
     bool boundaryOriginValid = false;
     bool createdOnWire = false;
@@ -789,6 +791,7 @@ class DirectEngineCore {
     bool pendingDeleteOnWire = false;
     bool visibilityDirty = false;
     bool hasCulledChildren = false;
+    bool measuredInCommit = false;
     uint8_t visibility = kVisVisible;
     uint32_t emittedMask = 0;
     uint32_t committedParent = kNoSlot;
@@ -801,7 +804,8 @@ class DirectEngineCore {
     uint16_t navSlab = kNoSlab;
   };
 
-  static constexpr uint32_t kMaxBoundaryDirtySlots = 16u;
+  static constexpr uint32_t kMaxBoundaryDirtySlots = 256u;
+  static constexpr uint32_t kMaxBoundaryRoots = 32u;
 
   struct SurfaceDirtyState {
     bool structuralDirty = true;
@@ -893,7 +897,9 @@ class DirectEngineCore {
   float layoutTopDp(uint16_t slot) const noexcept;
   void enqueueDirtySlot(uint16_t slot);
   void markSurfaceStructuralDirty(uint8_t surfIdx) noexcept;
+  void markSurfaceStructureMutated(uint8_t surfIdx) noexcept;
   void markSlotLayoutDirty(uint16_t slot);
+  void markChildrenLayoutDirty(uint16_t slot);
   void recordPreparedTextSlot(uint16_t slot);
   void resetPreparedTextHandles(uint8_t surfIdxU8) noexcept;
   bool hasDirtyModalOnSurface(const SurfaceSlot &surf) const noexcept;

@@ -151,13 +151,30 @@ export const checks: Check[] = [
 		module: "quick-base64",
 		path: "js",
 		run: () => {
-			// Direct dependency of `expo-svelte`, resolved by Vite.
-			const base64 = require("react-native-quick-base64") as { fromByteArray(bytes: Uint8Array): string; toByteArray(text: string): Uint8Array; atob(text: string): string; btoa(text: string): string };
+			// Direct dependency of `expo-svelte`, resolved by Vite (v3 API: fromByteArray/toByteArray/byteLength/trimBase64Padding).
+			const base64 = require("react-native-quick-base64") as {
+				fromByteArray(bytes: Uint8Array, urlSafe?: boolean): string;
+				toByteArray(text: string, removeLinebreaks?: boolean): Uint8Array;
+				byteLength(text: string): number;
+				trimBase64Padding(text: string): string;
+			};
 			const text = "Expo Svelte";
-			const encoded = base64.fromByteArray(ascii(text));
+			const bytes = ascii(text);
+			const encoded = base64.fromByteArray(bytes);
+			const urlSafe = base64.fromByteArray(new Uint8Array([0xfb, 0xff, 0xfe]), true);
 			const decoded = String.fromCharCode(...base64.toByteArray(encoded));
-			expect(encoded === "RXhwbyBTdmVsdGU=" && decoded === text && base64.atob(base64.btoa(text)) === text, `encoded ${encoded}, decoded ${decoded}`);
-			return `fromByteArray "${text}" = ${encoded}, toByteArray and atob(btoa()) round trip`;
+			const len = base64.byteLength(encoded);
+			const trimmed = base64.trimBase64Padding(encoded);
+			expect(
+				encoded === "RXhwbyBTdmVsdGU=" &&
+					decoded === text &&
+					len === bytes.length &&
+					trimmed === "RXhwbyBTdmVsdGU" &&
+					!urlSafe.includes("+") &&
+					!urlSafe.includes("/"),
+				`encoded ${encoded}, decoded ${decoded}, len ${len}, trimmed ${trimmed}, urlSafe ${urlSafe}`,
+			);
+			return `fromByteArray "${text}" = ${encoded}, toByteArray, byteLength (${len}), trimBase64Padding & urlSafe round trip`;
 		},
 	},
 	{

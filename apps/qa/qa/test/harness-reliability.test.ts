@@ -385,4 +385,25 @@ print("PY_GATE_TESTS_OK")
 		expect(res.status).toBe(0);
 		expect(res.stdout.trim()).toBe("PY_GATE_TESTS_OK");
 	});
+
+	test("smoke quick-base64 uses v3 API, vite.config enables liveDirection only for smoke, and SvelteEngineModule reconciles app locales (#187)", () => {
+		const smokeChecks = readFileSync(join(platformDir, "src/lib/native/dev/smoke-checks.ts"), "utf8");
+		expect(smokeChecks).toContain("base64.fromByteArray");
+		expect(smokeChecks).toContain("base64.toByteArray");
+		expect(smokeChecks).toContain("base64.byteLength");
+		expect(smokeChecks).toContain("base64.trimBase64Padding");
+		expect(smokeChecks).not.toContain("base64.atob");
+		expect(smokeChecks).not.toContain("base64.btoa");
+
+		const viteCfg = readFileSync(join(platformDir, "vite.config.ts"), "utf8");
+		expect(viteCfg).toContain('liveDirection: smoke ? "auto" : false');
+
+		const engineMod = readFileSync(
+			join(repoRoot, "packages/expo-svelte/native/svelte-core/android/src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt"),
+			"utf8",
+		);
+		expect(engineMod).toContain("LocaleManager::class.java");
+		expect(engineMod).toContain("I18nUtil.instance.allowRTL(reactContext, true)");
+		expect(engineMod).toContain("I18nUtil.instance.forceRTL(reactContext, false)");
+	});
 });
