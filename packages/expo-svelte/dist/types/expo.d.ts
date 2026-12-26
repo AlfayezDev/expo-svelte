@@ -1,7 +1,7 @@
 import { type AndroidConfig, type ConfigPlugin } from "expo/config-plugins";
 import { type Capabilities } from "./capabilities.js";
 export type { Capabilities, LocationCapability, PushCapability } from "./capabilities.js";
-import { type RemoteHostConfig } from "./remote/host.js";
+import type { RemoteHostConfig } from "./remote/host.js";
 export type ExpoSvelteOptions = {
     /** Marks the Android app `<profileable android:shell="true">`, so Perfetto and simpleperf can sample its stacks on a release build. For QA builds. */
     androidProfileable?: boolean;

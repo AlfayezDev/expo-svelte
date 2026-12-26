@@ -4,6 +4,26 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.29 - 2026-12-26
+
+### Added
+
+- **Two-finger rotation gestures and simultaneous pan support.** Added `attachRotationGesture`, `TapGestureConfig.onCancel`, and `PanGestureConfig.simultaneousWithNative` across Android and iOS.
+
+### Fixed
+
+- **Rapid `<Modal>` open/close and retries no longer crash iOS.** Each `DirectModalViewController` allocates its own root view and safely reparents the modal content host instead of reassigning it directly as the view controller's root view.
+- **Android gestures match iOS across swipe rows, carousels, tap/long-press cancellation, native scroll interop, and pinch-to-zoom.** Emits cancel phases on failed pan/tap/long-press gestures, avoids cancelling active scroll touches when `simultaneousWithNative` is enabled, and anchors pinch scale after exceeding touch slop.
+- **Release APKs keep `EngineBlur`, `EngineText`, and `EngineView` names under R8.** Added `-keepnames` rules for `expo.modules.svelteengine.views.**` and replaced string-based class matching in view inspection with type checks.
+- **`measureInWindow()` and `getBoundingClientRect()` inside scrolled iOS `<List>` views report viewport-relative coordinates.** Fixes anchor drift on prepends and offset errors while scrolled.
+- **iOS 27 bottom `UIToolbar` displays center segmented controls and exposes custom snippet items to accessibility.** Gives center views explicit Auto Layout sizing so trailing items no longer collapse into an overflow menu, and forwards titles and accessibility labels on custom bar items.
+- **VoiceOver escape (`accessibilityPerformEscape`) dismisses modals and sheets on iOS.** Handles `modal`, `transparentModal`, `sheet`, and `formSheet` presentations in both LTR and RTL.
+- **Covered push screens stay hidden from TalkBack and HWUI on Android.** Clears transition movers before settling so covered screens apply `IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS`, zero alpha, and occluded visibility.
+- **`KeyboardAvoidingView` lifts content above the keyboard on Android 15/16 edge-to-edge when `behavior` is omitted.** Applies bottom padding only when positive IME overlap exists, without double-padding legacy resized windows.
+- **Lower Android feed and font-scale layout peaks.** Extends text measurement caching and `StaticLayout` handle reuse to multi-fragment rich text, retains cache entries across `fontScale` switches, and marks fixed-width `<List>` rows as relayout boundaries.
+- **Navigation header and toolbar accessibility geometry on iOS and Android.** Clamps iOS header bar accessibility frames to the title baseline and expands Android toolbar center hit targets to at least 48×48 dp.
+- **iOS layout wire flag decoding and Expo config plugin setup.** Masks `display: none` with bit 0 (`wireFlags & 1`), pins `NODE_BINARY` and `PATH` in `ios/.xcode.env.local` for multi-Node Macs, deduplicates `internal import SvelteCore` in `AppDelegate.swift`, and mirrors `headlessExcludedPackages` into `ios/Podfile`.
+
 ## 0.4.0-rc.28 - 2026-12-26
 
 ### Added

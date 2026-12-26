@@ -12,7 +12,7 @@
 		"ios": "expo-svelte ios"
 	},
 	"dependencies": {
-		"expo-svelte": "0.4.0-rc.28",
+		"expo-svelte": "0.4.0-rc.29",
 		"@sveltejs/kit": "3.5.2",
 		"expo": "59.0.1",
 		"react": "19.3.1",

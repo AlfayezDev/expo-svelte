@@ -87,7 +87,7 @@ peer dependencies
   pass  expo 59.0.1 has src/winter, the runtime (URL, fetch, TextDecoder) that the library's polyfills import
 
 build integration
-  pass  expo-svelte 0.4.0-rc.28 is a dependency of the app
+  pass  expo-svelte 0.4.0-rc.29 is a dependency of the app
   pass  vite.config.ts uses expoSvelte (Vite 8 native bundler)
   pass  app.json lists the expo-svelte plugin
   pass  android/app/src/main/AndroidManifest.xml has Tier 3 adaptive configChanges flags
