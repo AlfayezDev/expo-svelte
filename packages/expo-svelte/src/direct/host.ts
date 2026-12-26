@@ -1552,6 +1552,7 @@ export class DirectHost {
       }
       style = mutableStyle;
     }
+    if (this.ctx.hooks?.platformStyle !== undefined) style = this.ctx.hooks.platformStyle(style);
 
     const prevClampLines = rec.clampLines;
     const prevClampMode = rec.clampMode;

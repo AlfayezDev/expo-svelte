@@ -23,6 +23,7 @@ import {
   type DirectEngineModuleLike,
   type DirectRuntimeController,
 } from "./direct-runtime.ts";
+import { iosShadowStyle } from "./ios-shadow.ts";
 
 /** Synchronous line metrics shape kept for compatibility with `<Text>` handles. */
 export type TextLayoutLine = {
@@ -267,6 +268,7 @@ function ensureDirectRuntime(): DirectRuntimeController {
     jsi,
     engineModule,
     foreignAdapter,
+    platformStyle: Platform.OS === "ios" ? iosShadowStyle : undefined,
     resolveAssetSource: (src) => resolveAssetSource(src) ?? null,
     onFirstCommit: () => {
       if (!firstCommitted) {

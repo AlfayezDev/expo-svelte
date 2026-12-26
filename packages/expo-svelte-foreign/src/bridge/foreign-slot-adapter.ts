@@ -7,7 +7,7 @@
  * Handles the 4 nesting topologies:
  *   - T1 (Pure Svelte): never instantiated (`activeCount() === 0`, 0 Fabric calls).
  *   - T2 (Svelte -> Foreign leaf): `SlotBinding(slotTag -> foreignSurfaceId, foreignRootTag)`,
- *     disjoint Fabric tags (`2, 4, ...`), leaf intrinsic `measureLeaf` for `auto`-sized views,
+ *     disjoint Fabric tags, leaf intrinsic `measureLeaf` for `auto`-sized views,
  *     zero double-transform (outer `EngineSlot` owns transform/opacity), passive-leaf touch forwarding,
  *     and live `getForeignTag(slotTag)` for `expoViewHandle.nativeTag`.
  *   - T3 (Svelte -> Foreign -> Svelte children, e.g. BlurTargetView / MapView->Marker->View) &
@@ -66,6 +66,9 @@ const PASSIVE_TOUCH_LEAF_VIEWS = new Set([
   "JBAnimatedText",
 ]);
 
+/** Even, as React's own tags are, and far above them: React Native finds a view of any surface (LogBox's, say) by its tag alone. Below the engine's own handles. */
+const FIRST_FOREIGN_ROOT_TAG = 0x20000000;
+
 /** Minimal Fabric driver interface injected into `FabricForeignSlotAdapter` (real RN Fabric or deterministic DST mock). */
 export interface FabricIslandDriver {
   startForeignSurface(
@@ -97,17 +100,9 @@ export function sanitizeForeignInnerProps(rawProps: Readonly<Record<string, unkn
   for (const key in rawProps) {
     if (!Object.hasOwn(rawProps, key)) continue;
     if (key === "style") {
-      const st = rawProps.style;
-      if (st && typeof st === "object" && !Array.isArray(st)) {
-        const clean: Record<string, unknown> = {};
-        for (const sk in st as Record<string, unknown>) {
-          if (!Object.hasOwn(st, sk) || OUTER_OWNED_STYLE_KEYS.has(sk)) continue;
-          clean[sk] = (st as Record<string, unknown>)[sk];
-        }
-        out.style = clean;
-      } else {
-        out.style = st;
-      }
+      const style: Record<string, unknown> = Object.assign({}, ...[rawProps.style].flat(Infinity));
+      for (const styleKey of OUTER_OWNED_STYLE_KEYS) delete style[styleKey];
+      out.style = style;
       continue;
     }
     if (key === "ref" || key === "styleAtomId") continue;
@@ -124,14 +119,14 @@ export function foreignTouchPassesToParent(viewName: string, hasForeignPressHand
 
 /**
  * Production & DST-compatible `FabricForeignSlotAdapter`.
- * Allocates strictly disjoint Fabric surface IDs (`101, 111, 121...`) and Fabric root tags (`2, 4, 6...`)
+ * Allocates strictly disjoint Fabric surface IDs (`101, 111, 121...`) and even Fabric root tags
  * so they can NEVER collide with Direct Core's `[0x40020000..0x5FFFFFFE]` generational handles.
  */
 export class FabricForeignSlotAdapter implements ForeignSlotAdapter {
   private readonly driver: FabricIslandDriver;
   private readonly islands = new Map<number, ActiveIsland>();
   private nextForeignSurfaceId = 101;
-  private nextForeignRootTag = 2;
+  private nextForeignRootTag = FIRST_FOREIGN_ROOT_TAG;
 
   constructor(driver: FabricIslandDriver) {
     this.driver = driver;

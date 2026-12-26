@@ -19,13 +19,15 @@
    * `enableAntialiasing`, `scrollEnabled`, `singlePage`, `trustAllCerts`; and the callbacks `onLoadComplete(pages, path, size,
    * tableContents)`, `onPageChanged(page, pages)`, `onError(error)`, `onPressLink(url)`, `onPageSingleTap(page, x, y)` and
    * `onScaleChanged(scale)`. `ref` receives `setPage(page)`. `loading` is shown until the file is local.
+   * `trustAllCerts` is off by default, unlike the library's: Android has no trust manager for it unless the app sets one
+   * (`ReactNativeBlobUtilUtils.sharedTrustManager`), and every download failed.
    * Not ported: the download progress (`onLoadProgress`, `renderActivityIndicator`), `usePDFKit={false}` (the JavaScript page
    * renderers of iOS), the Windows view.
    */
   let {
     source, page = 1, scale = 1, minScale = 1, maxScale = 3, horizontal = false, enablePaging = false, fitPolicy = 2, spacing = 10, password = "",
     enableRTL = false, enableAnnotationRendering = true, enableAntialiasing = true, showsHorizontalScrollIndicator = true,
-    showsVerticalScrollIndicator = true, scrollEnabled = true, singlePage = false, trustAllCerts = true,
+    showsVerticalScrollIndicator = true, scrollEnabled = true, singlePage = false, trustAllCerts = false,
     onLoadComplete, onPageChanged, onError, onPressLink, onPageSingleTap, onScaleChanged, loading, style, class: className, ref, ...attributes
   }: Omit<ViewProps, "children"> & {
     source: PdfSource;

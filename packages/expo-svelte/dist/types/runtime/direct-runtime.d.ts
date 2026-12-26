@@ -5,7 +5,7 @@
  * and `globalThis.__svelteDirectEngine` (Hermes JSI) into `DirectHost`, `createResponder`,
  * `Pressability`, `ResizeObserver`, `colorScheme`, and optional pluggable `ForeignSlotAdapter`.
  */
-import { DirectHost, type DirectResolvedAsset, type DirectSurfaceConfig, type ForeignSlotAdapter, type GlobalDirectEngineJsi } from "../direct/index.js";
+import { DirectHost, type DirectHostHooks, type DirectResolvedAsset, type DirectSurfaceConfig, type ForeignSlotAdapter, type GlobalDirectEngineJsi } from "../direct/index.js";
 import { type Component } from "./deps-svelte.js";
 export interface DirectEngineModuleLike {
     addListener?(eventName: "directWake", listener: () => void): {
@@ -25,6 +25,7 @@ export interface DirectRuntimeOptions {
     readonly jsi: GlobalDirectEngineJsi;
     readonly engineModule?: DirectEngineModuleLike | null;
     readonly foreignAdapter?: ForeignSlotAdapter | null;
+    readonly platformStyle?: DirectHostHooks["platformStyle"];
     readonly readWindowConfig?: () => DirectSurfaceConfig;
     readonly resolveAssetSource?: (source: unknown) => DirectResolvedAsset | null | undefined;
     readonly subscribeColorScheme?: (onChange: (scheme: "light" | "dark") => void) => () => void;

@@ -6,7 +6,7 @@
  * while keeping 100% of Svelte's view tree on `DirectEngineCore`.
  *
  * Lifecycle invariant (zero `IndexOutOfBoundsException`, zero `registryLeaks`):
- *   - Each foreign island root (`foreignRootTag`, even tags `2, 4, ...`) is wrapped inside a dedicated
+ *   - Each foreign island root (`foreignRootTag`, even tags) is wrapped inside a dedicated
  *     `RCTView` holder (`holderTag`, even tags `100000, 100002, ...`) inside `rootTag`.
  *   - `SvelteEngine.bindForeignSlot(slotTag, rootTag, foreignRootTag)` binds the Direct `EngineForeign` frame
  *     to `foreignRootTag`; `ForeignViews.didMountItems` adopts `foreignRootTag` into `EngineForeign` at `(0,0,w,h)`.
@@ -91,7 +91,7 @@ function positionOf(node: NativeNode): number[] {
   return out;
 }
 
-function resolveChildViewName(node: NativeNode, attrs: Record<string, unknown>, android: boolean): string {
+function resolveChildViewName(node: NativeNode, attrs: Record<string, unknown>, android: boolean, insideText: boolean): string {
   switch (node.name) {
     case "native-foreign":
       return typeof attrs.component === "string" && attrs.component.length > 0
@@ -104,7 +104,7 @@ function resolveChildViewName(node: NativeNode, attrs: Record<string, unknown>, 
     case "native-animated-view":
       return "RCTView";
     case "native-text":
-      return "RCTText";
+      return insideText ? "RCTVirtualText" : "RCTText";
     case "native-scroll":
       return "RCTScrollView";
     case "native-image":
@@ -144,6 +144,13 @@ function flattenChildNodes(parent: NativeNode, out: NativeNode[]): void {
       out.push(ch);
     }
   }
+}
+
+let droppedTextWarned = false;
+function warnDroppedText(text: string): void {
+  if (droppedTextWarned || typeof __DEV__ === "undefined" || !__DEV__ || text.trim() === "") return;
+  droppedTextWarned = true;
+  console.warn(`[Expo Svelte] text that is not inside a Text is not drawn: ${JSON.stringify(text.slice(0, 40))}. Put it in a Text.`);
 }
 
 interface ProductionFabricIslandDriver extends FabricIslandDriver {
@@ -279,6 +286,7 @@ export function createFabricIslandDriver(
     overrideViewName?: string,
     overrideProps?: Record<string, unknown>,
     forceSize?: { widthDp: number; heightDp: number },
+    insideText = false,
   ): object | null => {
     if (node.kind === "element" && node.name === "native-anchor") {
       let st = island.descendants.get(node);
@@ -320,7 +328,7 @@ export function createFabricIslandDriver(
     if (node.kind !== "element") return null;
 
     const merged = overrideProps ? { ...overrideProps } : { ...peekMergedHostProps(node.peekProps()) };
-    const viewName = overrideViewName ?? resolveChildViewName(node, merged, isAndroid);
+    const viewName = overrideViewName ?? resolveChildViewName(node, merged, isAndroid, insideText);
     const ft = foreignText.handler;
     const textMode = ft && node.name === "native-foreign" ? ft.mode(viewName) : null;
     const lone = textMode === "span" && merged.childrenAsArray !== true ? loneTextChild(node) : null;
@@ -358,11 +366,18 @@ export function createFabricIslandDriver(
     const { rnProps, handlers, config } = splitForeignProps(propsForSplit, viewName, node);
     st.handlers = handlers;
 
+    const drawsText = viewName === "RCTText" || viewName === "RCTVirtualText";
     const flatKids: NativeNode[] = [];
     if (!lone) flattenChildNodes(node, flatKids);
     const childFabricNodes: object[] = [];
     for (let i = 0; i < flatKids.length; i++) {
       const ch = flatKids[i]!;
+      // As in the engine, text is drawn inside a Text only, and Svelte leaves a space between two tags. React Native counts such text as a
+      // child but mounts no view for it: on Android the next child would be inserted past the end, which stops the app.
+      if (ch.kind === "text" && textMode === null && !drawsText) {
+        warnDroppedText(ch.textValue);
+        continue;
+      }
       if (ch.kind === "text" && textMode !== null && ft) {
         const spanSpec = ft.span(ch.textValue);
         const existing = island.syntheticSpans.get(ch);
@@ -380,7 +395,7 @@ export function createFabricIslandDriver(
         }
         continue;
       }
-      const built = buildSubtreeNode(island, ch);
+      const built = buildSubtreeNode(island, ch, undefined, undefined, undefined, undefined, drawsText);
       if (built) childFabricNodes.push(built);
     }
     st.children = flatKids;
@@ -415,13 +430,11 @@ export function createFabricIslandDriver(
     const holderCfg = viewConfigFor("RCTView", platform);
     const holderProps = {
       collapsable: false,
-      style: {
-        position: "absolute",
-        left: 0,
-        top: 0,
-        width: island.widthDp,
-        height: island.heightDp,
-      },
+      style: isAndroid
+        ? { position: "absolute", left: 0, top: 0, width: island.widthDp, height: island.heightDp }
+        // iOS shows the surface above the engine's views: a view is not to be seen there before it is in its slot. Under the status bar
+        // it would get safe area insets, which move what it scrolls when it leaves; a holder without a size at mid-screen has none.
+        : { position: "absolute", left: 0, top: "50%", width: 0, height: 0, opacity: 0 },
     };
     const holderPayload = createPayload(holderProps, holderCfg);
     const dummyHandle = island.node ?? { slotTag: island.slotTag };

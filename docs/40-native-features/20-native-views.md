@@ -3,7 +3,7 @@ title: Native views
 video: native-views
 ---
 
-Some libraries give you a view that the platform draws: an image with a placeholder and a disk cache, a blur, a video player, a map. The optional companion package `@expo-svelte/foreign` (`packages/expo-svelte-foreign`) provides Svelte components for common third-party Fabric and Expo native views without loading React. For custom Direct Engine views with zero Fabric overhead, use `<native-plugin>` + `DirectViewRegistry` from `expo-svelte`.
+Some libraries give you a view that the platform draws: an image with a placeholder and a disk cache, a blur, a video player, a map. The package `@expo-svelte/foreign` has Svelte components for the common ones, which run without React. For custom Direct Engine views with zero Fabric overhead, use `<native-plugin>` + `DirectViewRegistry` from `expo-svelte`.
 
 For React Native libraries that depend on a custom React reconciler or React hooks and Context (such as `@shopify/react-native-skia` and `react-native-webgpu`), see [React components](react-components).
 
@@ -28,13 +28,15 @@ For React Native libraries that depend on a custom React reconciler or React hoo
 
 ## Turning a library on
 
-Core `expo-svelte` no longer vendors third-party Fabric view libraries. Install the native package you need in your app (`npx expo install <package>`), add its own Expo config plugin to `app.config.ts` if it requires one (for example Google Maps API keys), wire `@expo-svelte/foreign`'s `FabricForeignSlotAdapter`, and rebuild:
+Add `@expo-svelte/foreign` once, at the version of `expo-svelte` that the app has. Then add the library whose view you want, and build the app again, because both have native code:
 
 ```sh
+pnpm add @expo-svelte/foreign@next
 npx expo install expo-linear-gradient
-pnpm exec expo prebuild --platform android
-pnpm android
+pnpm android # or: pnpm ios
 ```
+
+Some libraries also need their own config plugin in `app.config.ts`, such as `react-native-maps` for the Google Maps API key.
 
 | Library | Components |
 | --- | --- |
@@ -331,6 +333,7 @@ Shows a PDF document. Turning `react-native-pdf` on turns `react-native-blob-uti
 | `page`, `scale`, `minScale`, `maxScale` | Starting page (from 1) and zoom. |
 | `horizontal`, `enablePaging`, `spacing`, `fitPolicy` | Layout. `fitPolicy` is `0` width, `1` height, `2` both (the default). |
 | `password` | For an encrypted document. |
+| `trustAllCerts` | Accept any certificate, for a server with a self-signed one. Default `false` (in `react-native-pdf` it is `true`). Android also needs a trust manager of the app's own, set in `ReactNativeBlobUtilUtils.sharedTrustManager`. |
 | `loading` | A snippet shown until the file is ready. |
 | `onLoadComplete(pages, path, size)`, `onPageChanged(page, pages)`, `onError(error)`, `onPressLink(url)`, `onPageSingleTap(page, x, y)`, `onScaleChanged(scale)` | Events. |
 
@@ -364,7 +367,18 @@ Every other prop of the library's native view works too (`javaScriptEnabled`, `i
 
 ### MapView and Marker
 
-A map with `react-native-maps`. iOS draws Apple Maps. Android draws Google Maps, which needs an API key configured in `app.config.ts` via `react-native-maps`'s own config plugin. Without one, the map mounts but draws no tiles.
+A map with `react-native-maps`. iOS draws Apple Maps. Android draws Google Maps, which needs an API key: without one, the app crashes when a map mounts. Set it with the library's config plugin, then build the app again:
+
+```ts
+/// file: app.config.ts
+export default {
+	expo: {
+		plugins: ['expo-svelte', ['react-native-maps', { androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY }]]
+	}
+};
+```
+
+A key that isn't valid gives a map without tiles.
 
 ```svelte
 <script lang="ts">

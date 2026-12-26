@@ -7,14 +7,14 @@
   import { resolveAssetSource } from "expo-svelte/bridge";
   import {
     answerRequest, listenToWebView, nativeWebViewSource, nextWebViewName, passesOriginWhitelist, webViewHandle,
-    type Commandable, type WebViewHandle, type WebViewMessage, type WebViewRequest, type WebViewSource,
+    type Commandable, type WebViewHandle, type WebViewMessage, type WebViewRequest, type WebViewSink, type WebViewSource,
   } from "../foreign/foreign.ts";
   import type { ViewProps } from "react-native";
 
   type Event<Native = Record<string, unknown>> = { nativeEvent: Native };
   /**
    * The native WebView (react-native-webview) as a Svelte component, with the props and events of that package's
-   * Android component. Not ported: `renderLoading`, `renderError`, `startInLoadingState` (the React component's loading
+   * component. Not ported: `renderLoading`, `renderError`, `startInLoadingState` (the React component's loading
    * and error views) and `nativeConfig`. Every prop not named here is a prop of the native view (`RNCWebView`).
    */
   let {
@@ -48,7 +48,8 @@
   const messagingModuleName = nextWebViewName();
   const resolveProps = createNativeProps();
   let host: Commandable | null = null;
-  const stopListening = listenToWebView(messagingModuleName, {
+  // Android calls these through a JavaScript module, iOS as events of the view.
+  const sink: WebViewSink = {
     message: (event) => onMessage?.(event),
     request: (event) => {
       const { url, lockIdentifier } = event.nativeEvent;
@@ -59,8 +60,8 @@
       if (lockIdentifier) answerRequest(shouldStart, lockIdentifier);
       else if (shouldStart) host?.dispatchCommand("loadUrl", [url]);
     },
-  });
-  onDestroy(stopListening);
+  };
+  onDestroy(listenToWebView(messagingModuleName, sink));
 
   function openExternally(url: string): void {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -100,7 +101,8 @@
   newSource,
   ...handlers,
   onScroll,
-  onShouldStartLoadWithRequest: true,
+  onMessage: sink.message,
+  onShouldStartLoadWithRequest: sink.request,
   style: [{ flex: 1, overflow: "hidden", backgroundColor: "#ffffff" }, style],
   ref: hostRef,
 })}></native-foreign>

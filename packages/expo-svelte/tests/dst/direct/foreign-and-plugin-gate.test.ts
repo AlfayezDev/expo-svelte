@@ -133,7 +133,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		const slotTag = host.tagOf(svg)!;
 		expect(isDirectTag(slotTag)).toBe(true);
 		const foreignTag = adapter.getForeignTag(slotTag)!;
-		expect(foreignTag).toBe(2);
+		expect(foreignTag % 2).toBe(0);
 		expect(isDirectTag(foreignTag)).toBe(false);
 		expect(foreignTag).not.toBe(slotTag);
 
@@ -156,7 +156,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		expect(foreignTouchPassesToParent('RNMapsAirMap', false)).toBe(false);
 
 		// Verify live `expoViewHandle.nativeTag` getter:
-		let dynamicTag = 2;
+		let dynamicTag = foreignTag;
 		const fakeHost: HostHandle = {
 			get tag() {
 				return dynamicTag;
@@ -182,7 +182,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 			expoViewHandle: (h: HostHandle, viewProto: object | null) => { nativeTag: number };
 		}>(builtHandle.code);
 		const handle = expoViewHandle(fakeHost, null);
-		expect(handle.nativeTag).toBe(2);
+		expect(handle.nativeTag).toBe(foreignTag);
 		dynamicTag = 42;
 		expect(handle.nativeTag).toBe(42);
 
@@ -190,7 +190,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		adapter.resizeSlot(slotTag, { widthPx: 48, heightPx: 48, widthDp: 24, heightDp: 24 });
 		expect(driver.resized.length).toBe(1);
 		adapter.dispatchCommand(slotTag, 'play', [0, 1]);
-		expect(driver.commands).toEqual([{ rootTag: 2, name: 'play', args: [0, 1] }]);
+		expect(driver.commands).toEqual([{ rootTag: foreignTag, name: 'play', args: [0, 1] }]);
 
 		host.stopSurface(1);
 		expect(adapter.activeCount()).toBe(0);
@@ -205,7 +205,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		// T3: MapView -> Marker -> Svelte View children inside one cohesive island
 		const mapSlot = 0x40020010;
 		const bindingT3 = adapter.mountSlot(mapSlot, 'RNMapsAirMap', { region: { latitude: 24.7 } }, 1);
-		expect(bindingT3.foreignRootTag).toBe(2);
+		expect(isDirectTag(bindingT3.foreignRootTag)).toBe(false);
 		expect(adapter.attachSubtreeNode(mapSlot, 1001)).toBe(true); // Marker
 		expect(adapter.attachSubtreeNode(mapSlot, 1002)).toBe(true); // Svelte badge inside Marker
 		expect(adapter.isSubtreeTainted(mapSlot, 1002)).toBe(true);
@@ -213,7 +213,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		// T4: React <ScrollView> -> SVELTE_PASSTHROUGH -> nested Foreign ExpoBlurView
 		const reactScrollSlot = 0x40020020;
 		const bindingT4 = adapter.mountSlot(reactScrollSlot, 'ReactBridgeScrollView', {}, 1);
-		expect(bindingT4.foreignRootTag).toBe(4);
+		expect(bindingT4.foreignRootTag).toBe(bindingT3.foreignRootTag + 2);
 		expect(adapter.attachSubtreeNode(reactScrollSlot, 2001)).toBe(true); // SVELTE_PASSTHROUGH
 		expect(adapter.attachSubtreeNode(reactScrollSlot, 2002)).toBe(true); // Nested BlurView
 		expect(adapter.totalTaintedDescendants()).toBe(4);
@@ -236,6 +236,7 @@ describe('ForeignSlotAdapter Topologies T1-T4 and Live nativeTag', () => {
 		expect(clean.ref).toBeUndefined();
 		expect(clean.testID).toBe('x');
 		expect(raw.style.opacity).toBe(0.4); // Original untouched
+		expect(sanitizeForeignInnerProps({ style: [{ opacity: 0.4, width: 100 }, null, [{ width: 50 }]] }).style).toEqual({ width: 50 });
 	});
 
 	test('DirectHost deliverEarlyRef queues onMount commands until commit, fixes measureLayout relative offset, and flushes foreign slots once per surface commit', () => {

@@ -419,8 +419,10 @@ export function lowerWithMap(content: string, options: LowerOptions = {}): Lower
       }
       // Svelte compiles a `style` attribute on any element to `set_style`, which stringifies the object before the
       // renderer sees it; the hosts read the object from `nativeStyle` instead.
-      if (attribute.type === "Attribute" && attribute.name === "style" && content.startsWith("style", attribute.start)) {
-        edits.push({ start: attribute.start, end: attribute.start + "style".length, text: "nativeStyle" });
+      if (attribute.type === "Attribute" && attribute.name === "style") {
+        // A shorthand `{style}` keeps its braces and gains the name.
+        if (content[attribute.start] === "{") edits.push({ start: attribute.start, end: attribute.start, text: "nativeStyle=" });
+        else edits.push({ start: attribute.start, end: attribute.start + "style".length, text: "nativeStyle" });
       }
       // A valueless attribute is `true` on a component but the empty string on an element; keep the component meaning.
       if (attribute.type === "Attribute" && attribute.value === true) {

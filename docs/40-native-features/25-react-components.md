@@ -9,7 +9,11 @@ If a library only needs a plain native view (`expo-image`, `react-native-maps`, 
 
 ## Installing and importing
 
-`@expo-svelte/foreign/react` lives in the optional companion package `packages/expo-svelte-foreign` (`@expo-svelte/foreign`). Until you import from `@expo-svelte/foreign/react`, no bytes of `react` or `react-reconciler` enter your bundle.
+```sh
+pnpm add @expo-svelte/foreign@next
+```
+
+It has native code, so build the app again. React is only in your bundle if you import from `@expo-svelte/foreign/react`.
 
 Two exports cover every case:
 

@@ -30,7 +30,7 @@ If something does not work, `pnpm exec expo-svelte doctor` checks the setup. [Tr
 | Folder | |
 | ------ | --- |
 | `packages/expo-svelte` | The library, with its native code in `native/svelte-core` |
-| `packages/expo-svelte-foreign` | Native views from other libraries, and React components. Not on npm yet |
+| `packages/expo-svelte-foreign` | Native views from other libraries, and React components, on npm as `@expo-svelte/foreign` |
 | `docs` | The guide. `apps/docs` is the site that shows it |
 | `apps/example` | An app with one short screen for each feature. Run it with `pnpm --dir apps/example android` or `ios` |
 | `apps/qa` | The app and the tools that test the library on devices ([README](apps/qa/qa/README.md)) |
@@ -54,7 +54,7 @@ After a change to code that runs in Node, or to a public type, run `pnpm --dir p
 
 ## Release
 
-1. Set `version` in `packages/expo-svelte/package.json`.
+1. Set `version` in `packages/expo-svelte/package.json` and `packages/expo-svelte-foreign/package.json`: both are published, and need the same one.
 2. In `packages/expo-svelte/CHANGELOG.md`, move what is under `## Unreleased` to `## <version> - YYYY-MM-DD`.
 3. Build and commit `dist/` as above, commit `Release <version>`, push `main` and wait for the checks.
 4. Tag the commit and push the tag, which publishes it to npm:
@@ -64,4 +64,4 @@ After a change to code that runs in Node, or to a public type, run `pnpm --dir p
    git push origin v0.4.0
    ```
 
-A version with a suffix, such as `0.4.0-rc.27`, goes to npm's `next` tag and any other to `latest`. Never move a tag that somebody may have installed.
+A version with a suffix, such as `0.4.0-rc.28`, goes to npm's `next` tag and any other to `latest`. Never move a tag that somebody may have installed.

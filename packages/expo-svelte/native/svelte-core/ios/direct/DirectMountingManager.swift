@@ -11,6 +11,7 @@ public final class DirectMountingManager {
   public let rootView = DirectRootView(frame: .zero)
   public private(set) var motionHost: DirectMotionHost!
   public private(set) var gestureHost: DirectGestureHost!
+  private(set) var foreignHost: DirectForeignHost!
 
   private var transactionOrder: DirectTransactionOrder!
 
@@ -59,6 +60,9 @@ public final class DirectMountingManager {
       self?.rootView.cancelActiveObservedTouches()
     }
     self.rootView.gestureHost = self.gestureHost
+    self.foreignHost = DirectForeignHost(rootView: rootView) { [weak self] tag in
+      self?.view(forTag: tag)
+    }
     self.transactionOrder = DirectTransactionOrder { [weak self] item in
       self?.execute(item)
     }
@@ -171,6 +175,12 @@ public final class DirectMountingManager {
     transactionOrder.enqueue(.command(tag: tag, name: name, args: args))
   }
 
+  /// Runs in call order with React Native's own mounting, which goes through the main queue too.
+  func withForeignHost(_ body: @escaping (DirectForeignHost) -> Void) {
+    if Thread.isMainThread { body(foreignHost) }
+    else { DispatchQueue.main.async { body(self.foreignHost) } }
+  }
+
   public func measure(tag: Int32) -> [String: Double]? {
     let perform: () -> [String: Double]? = { [weak self] in
       guard let self else { return nil }
@@ -198,6 +208,7 @@ public final class DirectMountingManager {
       self.transactionOrder.clear()
       self.motionHost.clear()
       self.gestureHost.clear()
+      self.foreignHost.clear()
       for idx in 0..<self.directViews.count {
         if let v = self.directViews[idx] {
           if let pluginHost = v as? DirectPluginHostView {

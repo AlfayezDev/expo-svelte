@@ -91,6 +91,8 @@ export interface DirectHostHooks {
     attrs: Readonly<Record<string, unknown>>,
     isNew: boolean,
   ): Readonly<Record<string, unknown>>;
+  /** Last step before an element's flattened style is encoded: what a platform writes differently from the engine. */
+  platformStyle?<S extends Readonly<Record<string, unknown>>>(style: S): S;
   /** Called right after `DirectHost.flushSurface` commits a batch to native `DirectEngineCore`. */
   onPostFlush?(surfaceId: number, hadRemovals: boolean): void;
   /** Called when a Direct node is torn down from a surface (teardownSubtree / stopSurface). */

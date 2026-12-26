@@ -74,8 +74,8 @@ export function hostClass(value: unknown, style?: unknown): unknown {
 }
 
 /**
- * What `{...props}` sends to Svelte: a copy in which every function Svelte would drop is boxed, and a `class` is its style (`hostClass`),
- * with the toggles of the element's `class:name` directives (`lower.ts`).
+ * What `{...props}` sends to Svelte: a copy in which every function Svelte would drop is boxed, a `class` is its style (`hostClass`),
+ * with the toggles of the element's `class:name` directives, and a `style` is `nativeStyle`, as `lower.ts` writes it for an attribute.
  */
 export function hostSpread<T extends object>(props: T, toggles?: Record<string, unknown>): T {
   return spread(props, toggles, false);
@@ -87,6 +87,10 @@ function spread<T extends object>(props: T, toggles: Record<string, unknown> | u
     const fromClass = classStyle(toggles === undefined ? copy.class : [copy.class, toggles], copy.style, defer);
     delete copy.class;
     if (fromClass !== undefined) copy.nativeClass = fromClass;
+  }
+  if ("style" in copy) {
+    copy.nativeStyle = copy.style;
+    delete copy.style;
   }
   for (const key in copy) {
     const value = copy[key];

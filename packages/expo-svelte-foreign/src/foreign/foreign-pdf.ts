@@ -18,18 +18,23 @@ export type PdfSource = number | {
   body?: string;
 };
 
-type Done<Value = void> = (error?: string | null, value?: Value) => void;
+type NativeError = string | { code?: string; message?: string };
+type Done<Value = void> = (error?: NativeError | null, value?: Value) => void;
 type ResponseInfo = { headers?: Record<string, string> };
-/** The functions of `react-native-blob-util`'s TurboModule (`codegenSpecs/NativeBlobUtils.js`) the loading uses. */
+/**
+ * The functions of `react-native-blob-util`'s TurboModule (`codegenSpecs/NativeBlobUtils.js`) the loading uses. Those that take a
+ * callback here do so up to 0.25; from 1.0 they return a promise, except `fetchBlob` (see `call`).
+ */
 export type BlobUtilModule = {
   getConstants(): { CacheDir: string };
-  stat(path: string, callback: Done<{ size: string | number; lastModified: string | number }>): void;
-  unlink(path: string, callback: Done): void;
-  cp(source: string, destination: string, callback: Done<boolean>): void;
+  stat(path: string, callback?: Done<FileStat>): void | Promise<FileStat>;
+  unlink(path: string, callback?: Done): void | Promise<void>;
+  cp(source: string, destination: string, callback?: Done<boolean>): void | Promise<boolean | void>;
   writeFile(path: string, encoding: string, data: string, transformFile: boolean, append: boolean): Promise<number>;
-  fetchBlob(options: object, taskId: string, method: string, url: string, headers: object, body: string, callback: (error: string | null, rawType?: string, data?: string, info?: ResponseInfo) => void): void;
-  cancelRequest(taskId: string, callback: (...values: unknown[]) => void): void;
+  fetchBlob(options: object, taskId: string, method: string, url: string, headers: object, body: string, callback: (error: NativeError | null, rawType?: string, data?: string, info?: ResponseInfo) => void): void;
+  cancelRequest(taskId: string, callback?: Done): void | Promise<void>;
 };
+type FileStat = { size: string | number; lastModified: string | number };
 
 const blobUtil = (): BlobUtilModule => turboModule<BlobUtilModule>("ReactNativeBlobUtil");
 
@@ -79,9 +84,15 @@ export function sha1(text: string): string {
   return [h0, h1, h2, h3, h4].map((word) => (word >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
-const call = <Value>(start: (done: Done<Value>) => void): Promise<Value | undefined> =>
-  new Promise((resolve, reject) => start((error, value) => (error ? reject(new Error(error)) : resolve(value))));
-const unlinkQuietly = (module: BlobUtilModule, path: string): Promise<void> => call<void>((done) => module.unlink(path, done)).then(() => undefined, () => undefined);
+const failure = (error: NativeError): Error => new Error(typeof error === "string" ? error : (error.message ?? error.code));
+/** Calls [name] the way the installed version declares it: a native function's `length` is its number of arguments, callback included. */
+function call<Value>(module: BlobUtilModule, name: "stat" | "unlink" | "cp" | "cancelRequest", ...args: string[]): Promise<Value | undefined> {
+  const run = module[name] as (...values: unknown[]) => unknown;
+  if (run.length <= args.length) return run(...args) as Promise<Value>;
+  return new Promise((resolve, reject) => run(...args, (error?: NativeError | null, value?: Value) => (error ? reject(failure(error)) : resolve(value))));
+}
+const quietly = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
+const unlinkQuietly = (module: BlobUtilModule, path: string): Promise<void> => quietly(call(module, "unlink", path));
 
 const header = (info: ResponseInfo | undefined, name: string): string | undefined => {
   const headers = info?.headers;
@@ -109,7 +120,7 @@ export type OpenPdfOptions = {
  * `Content-Length` when the response is not encoded and then moved), a `bundle-assets://` file is copied there, a
  * `data:application/pdf;base64,` URI is written there, and any other URI is a file path (`file://` removed, percent escapes decoded).
  */
-export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true, module = blobUtil() }: OpenPdfOptions): PdfFile {
+export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = false, module = blobUtil() }: OpenPdfOptions): PdfFile {
   const resolved = (typeof source === "number" ? resolveAsset(source) : source) ?? {};
   const spec = resolved as Exclude<PdfSource, number>;
   const uri = spec.uri ?? "";
@@ -125,7 +136,7 @@ export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true,
     for (const key of Object.keys(spec.headers ?? {})) headers[key] = spec.headers?.[key] || "";
     try {
       const info = await new Promise<ResponseInfo | undefined>((resolve, reject) => {
-        module.fetchBlob({ path: temporary, trusty: trustAllCerts }, taskId as string, spec.method ? spec.method : "GET", uri, headers, spec.body ? spec.body : "", (error, _type, _data, responseInfo) => (error ? reject(new Error(error)) : resolve(responseInfo)));
+        module.fetchBlob({ path: temporary, trusty: trustAllCerts }, taskId as string, spec.method ? spec.method : "GET", uri, headers, spec.body ? spec.body : "", (error, _type, _data, responseInfo) => (error ? reject(failure(error)) : resolve(responseInfo)));
       });
       taskId = null;
       if (canceled) throw new Error("canceled");
@@ -133,7 +144,7 @@ export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true,
         const expected = header(info, "content-length");
         let actual: number | undefined;
         try {
-          const stat = await call<{ size: string | number }>((done) => module.stat(temporary, done));
+          const stat = await call<FileStat>(module, "stat", temporary);
           if (!stat || !parseInt(String(stat.size), 10)) throw new Error(`FileNotFound:${uri}`);
           actual = parseInt(String(stat.size), 10);
         } catch {
@@ -142,7 +153,7 @@ export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true,
         if (Number(expected) !== actual) throw new Error(`DownloadFailed:${uri}`);
       }
       await unlinkQuietly(module, cacheFile);
-      await call<boolean>((done) => module.cp(temporary, cacheFile, done));
+      await call(module, "cp", temporary, cacheFile);
       await unlinkQuietly(module, temporary);
       return cacheFile;
     } catch (error) {
@@ -158,7 +169,7 @@ export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true,
     if (/^https?:\/\//.test(uri)) return download();
     if (/^bundle-assets:\/\//.test(uri)) {
       try {
-        await call<boolean>((done) => module.cp(uri, cacheFile, done));
+        await call(module, "cp", uri, cacheFile);
       } catch (error) {
         await unlinkQuietly(module, cacheFile);
         throw error;
@@ -180,7 +191,7 @@ export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true,
   async function load(): Promise<string> {
     if (spec.cache) {
       try {
-        const stat = await call<{ lastModified: string | number }>((done) => module.stat(cacheFile, done));
+        const stat = await call<FileStat>(module, "stat", cacheFile);
         if (!stat) throw new Error("no stat");
         if (!spec.expiration || spec.expiration * 1000 + parseInt(String(stat.lastModified), 10) > Date.now()) return cacheFile;
       } catch {
@@ -194,7 +205,7 @@ export function openPdf(source: PdfSource, { resolveAsset, trustAllCerts = true,
     path: load(),
     cancel() {
       canceled = true;
-      if (taskId !== null) module.cancelRequest(taskId, () => undefined);
+      if (taskId !== null) void quietly(call(module, "cancelRequest", taskId));
       taskId = null;
     },
   };

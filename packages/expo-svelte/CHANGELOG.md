@@ -4,6 +4,30 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.28 - 2026-12-26
+
+### Added
+
+- **[`@expo-svelte/foreign`](https://www.npmjs.com/package/@expo-svelte/foreign) is on npm.** Native views from other libraries (images, blur, gradients, video, maps, WebView and more), `react-native-svg`, and React components such as Skia, for Android and iOS. Add it at the version of `expo-svelte` that the app has: `pnpm add @expo-svelte/foreign@next`.
+
+### Changed
+
+- **`expo-svelte init` pins `expo-image` to 59.0.1 and `expo-video` to 59.0.0.** The versions that `expo install` picks need a newer `expo-modules-core`: Android's release build failed and the iOS app stopped at launch. An app that is already set up adds the two lines under `overrides` in `pnpm-workspace.yaml` by hand.
+
+### Fixed
+
+- **`<View {style}>` and `<View {...props}>` with a `style` in it keep their style.** Both lost it, on components and on HTML tags.
+- **Native views of other libraries are drawn in their place on iOS.** They were all in the window's top left corner, and touches did not reach the app once there was one.
+- **`WebView` and `VideoView` work on iOS.** The web view waits for the app's answer before it loads a page and never got one, and `onMessage` was not called. `VideoView` asked for a view that only Android has, which stopped the app.
+- **`shadowColor`, `shadowOffset`, `shadowOpacity` and `shadowRadius` draw a shadow on iOS.** They did nothing, on any element. A style with a `boxShadow` keeps that one.
+- **`ViewShot` and `captureRef` work on iOS.** They reported that the view does not exist, for every view of the app's own.
+- **`Pdf` opens documents with `react-native-blob-util` 1.x.** Its functions changed from callbacks to promises, so the view stayed empty without an error, on both platforms. Older versions still work.
+- **`Pdf` downloads documents on Android.** `trustAllCerts` is now `false` by default. With the library's default, `true`, every download failed on Android, and iOS accepted any certificate.
+- **A native view with several children does not crash the app on Android.** The space between two tags was counted as a child, so the next one was added past the end: two texts in a `LinearGradient`, or two views in a `BlurTargetView`.
+- **A `Text` in a `Text` inside a native view is part of its line.** On iOS it was a paragraph of its own, without the outer text's colour and place, and a screen reader skipped it.
+- **`Rive` does not crash the app on Android.** The view was created before the library's native code was loaded.
+- **`ConicGradient` is drawn in its place on iOS.** It was shifted down by the height of the status bar.
+
 ## 0.4.0-rc.27 - 2026-12-26
 
 ### Changed

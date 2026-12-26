@@ -11,7 +11,8 @@
   /**
    * The native map (react-native-maps, `RNMapsMapView`) as a Svelte component. The props are the native view's own
    * (`NativeComponentMapView`), the children are `Marker`s (or any other component of the library, by `ForeignView`).
-   * The map draws tiles only with a Google Maps API key in the manifest (`GOOGLE_MAPS_API_KEY` in `app.config.ts`).
+   * Android needs a Google Maps API key in the manifest (the library's config plugin, `androidGoogleMapsApiKey`): Google's SDK stops the
+   * app when a map mounts without one, and draws no tiles with one that is not valid.
    *
    * The children mount once the map reports `onMapReady`, as react-native-maps' own component does: the native map adds a
    * marker to the layers it creates when its Google map is ready, and a marker that arrives earlier makes it throw.

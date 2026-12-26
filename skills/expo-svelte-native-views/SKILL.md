@@ -21,7 +21,7 @@ What kind of library or surface are you adding?
 │   └── Use `<native-plugin>` + `packPluginProps(pluginType, { ints, floats, strings })`
 │       Why: passes typed payloads over the Direct Engine binary wire.
 ├── Third-party Fabric native view or SVG library (`expo-image`, `react-native-maps`, `react-native-video`, `react-native-webview`, `react-native-svg`, etc.)
-│   └── Install the native package, enable `@expo-svelte/foreign` (companion workspace package), and register its `FabricForeignSlotAdapter`
+│   └── Install `@expo-svelte/foreign` and the native package, and build the app again (importing `@expo-svelte/foreign` connects it)
 │       Why: core `expo-svelte` has zero Fabric/SVG/Reanimated dependencies; third-party Fabric views are isolated to `@expo-svelte/foreign` (`@expo-svelte/foreign`, `@expo-svelte/foreign/svg`).
 └── React Native library with hooks, Context, or a custom reconciler (Skia, react-native-webgpu)
     └── Install the package and mount through `sveltify()` or `<ReactView>` from `@expo-svelte/foreign/react`

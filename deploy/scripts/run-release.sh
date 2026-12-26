@@ -18,53 +18,56 @@ echo "[release] Verifying CHANGELOG entry for expo-svelte@${VERSION}..."
 NOTES="$(bash scripts/release-notes.sh "$VERSION")"
 echo "[release] Release notes verified ($(printf '%s\n' "$NOTES" | wc -l) lines)."
 
-EXISTING="$(npm view "expo-svelte@${VERSION}" version 2>/dev/null || true)"
-if [[ "$EXISTING" == "$VERSION" ]]; then
-  echo "[release] expo-svelte@${VERSION} is already published on npm; nothing to do."
-  exit 0
-fi
-
-TMP_ASSETS="$(mktemp -d /tmp/expo-svelte-release-XXXXXX)"
-NPMRC_TMP=""
-cleanup() {
-  rm -rf "$TMP_ASSETS"
-  if [[ -n "$NPMRC_TMP" ]]; then
-    rm -f "$NPMRC_TMP"
-  fi
-}
-trap cleanup EXIT
-
-echo "[release] Packing packages/expo-svelte..."
-pnpm --dir packages/expo-svelte pack --pack-destination "$TMP_ASSETS"
-TGZ="$TMP_ASSETS/expo-svelte-${VERSION}.tgz"
-if [[ ! -s "$TGZ" ]]; then
-  echo "[release] Expected packed tarball at $TGZ" >&2
+FOREIGN_VERSION="$(node -p 'require("./packages/expo-svelte-foreign/package.json").version')"
+if [[ "$FOREIGN_VERSION" != "$VERSION" ]]; then
+  echo "[release] @expo-svelte/foreign is at ${FOREIGN_VERSION}, and needs expo-svelte at exactly its own version (${VERSION})" >&2
   exit 1
 fi
 
+TMP_ASSETS="$(mktemp -d /tmp/expo-svelte-release-XXXXXX)"
 NPMRC_TMP="$(mktemp /tmp/npmrc-XXXXXX)"
+trap 'rm -rf "$TMP_ASSETS" "$NPMRC_TMP"' EXIT
 chmod 600 "$NPMRC_TMP"
 printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPMRC_TMP"
 
 TAG="latest"
 case "$VERSION" in *-*) TAG="next" ;; esac
-echo "[release] Publishing expo-svelte@${VERSION} to npm (tag=${TAG})..."
-npm --userconfig "$NPMRC_TMP" publish "$TGZ" --tag "$TAG" --access public
 
-echo "[release] Verifying expo-svelte@${VERSION} is visible on npm registry..."
-PUBLISHED=""
-for attempt in $(seq 1 90); do
-  PUBLISHED="$(npm view "expo-svelte@${VERSION}" version dist.shasum 2>/dev/null || true)"
-  if [[ -n "$PUBLISHED" ]]; then
-    printf '%s\n' "$PUBLISHED"
-    break
+# publish <name> <directory>
+publish() {
+  local name="$1" dir="$2" tgz published=""
+  if [[ "$(npm view "${name}@${VERSION}" version 2>/dev/null || true)" == "$VERSION" ]]; then
+    echo "[release] ${name}@${VERSION} is already published on npm; nothing to do."
+    return
   fi
-  echo "[release] Registry still indexing expo-svelte@${VERSION} (attempt ${attempt}/90); retrying in 10s..."
-  sleep 10
-done
-if [[ -z "$PUBLISHED" ]]; then
-  echo "[release] Timed out waiting for expo-svelte@${VERSION} to appear on npm registry" >&2
-  exit 1
-fi
 
-echo "[release] Release complete for expo-svelte@${VERSION}."
+  echo "[release] Packing ${dir}..."
+  pnpm --dir "$dir" pack --pack-destination "$TMP_ASSETS"
+  tgz="${name#@}"
+  tgz="$TMP_ASSETS/${tgz//\//-}-${VERSION}.tgz"
+  if [[ ! -s "$tgz" ]]; then
+    echo "[release] Expected packed tarball at $tgz" >&2
+    exit 1
+  fi
+
+  echo "[release] Publishing ${name}@${VERSION} to npm (tag=${TAG})..."
+  npm --userconfig "$NPMRC_TMP" publish "$tgz" --tag "$TAG" --access public
+
+  echo "[release] Verifying ${name}@${VERSION} is visible on npm registry..."
+  for attempt in $(seq 1 90); do
+    published="$(npm view "${name}@${VERSION}" version dist.shasum 2>/dev/null || true)"
+    if [[ -n "$published" ]]; then
+      printf '%s\n' "$published"
+      return
+    fi
+    echo "[release] Registry still indexing ${name}@${VERSION} (attempt ${attempt}/90); retrying in 10s..."
+    sleep 10
+  done
+  echo "[release] Timed out waiting for ${name}@${VERSION} to appear on npm registry" >&2
+  exit 1
+}
+
+publish expo-svelte packages/expo-svelte
+publish @expo-svelte/foreign packages/expo-svelte-foreign
+
+echo "[release] Release complete for ${VERSION}."

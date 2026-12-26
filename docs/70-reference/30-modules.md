@@ -2,7 +2,7 @@
 title: Modules
 ---
 
-Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/universal`, `/platform`, `/mmkv`, `/remote`, `/updates` and `/push` for the rest. Optional third-party Fabric views, `react-native-svg` components, and the React 19 bridge live in the companion workspace package `@expo-svelte/foreign` (`/svg`, `/react`). This page lists each entry point and what it exports, with a link to the page that explains it.
+Expo Svelte's code is split into a few entry points. An app imports almost everything from the main one and reaches for `/universal`, `/platform`, `/mmkv`, `/remote`, `/updates` and `/push` for the rest. Optional third-party Fabric views, `react-native-svg` components, and the React 19 bridge live in the package `@expo-svelte/foreign` (`/svg`, `/react`). This page lists each entry point and what it exports, with a link to the page that explains it.
 
 ## expo-svelte
 
@@ -101,7 +101,7 @@ Cross-platform components and reactive state that run on iOS, Android, and Svelt
 
 ## @expo-svelte/foreign (companion package)
 
-Optional Fabric interop, third-party native views, `react-native-svg`, and the React 19 reconciler bridge live in the separate companion package `@expo-svelte/foreign` (`packages/expo-svelte-foreign`) so core `expo-svelte` carries zero Fabric, SVG, or React reconciler dependencies.
+Optional Fabric interop, third-party native views, `react-native-svg`, and the React 19 reconciler bridge live in the separate package `@expo-svelte/foreign` (`pnpm add @expo-svelte/foreign@next`), so core `expo-svelte` carries zero Fabric, SVG, or React reconciler dependencies.
 
 - **`@expo-svelte/foreign`** ([Native views](native-views)): `ExpoImage`, `ExpoBlurView`, `BlurTargetView`, `LinearGradient`, `ConicGradient`, `Video`, `VideoView`, `createVideoPlayer`, `LottieView`, `Rive`, `DateTimePicker`, `openDatePicker`, `dismissDatePicker`, `Pdf`, `WebView`, `MapView`, `Marker`, `ViewShot`, `captureRef`, `captureScreen`, `releaseCapture`, `ShadowedView`, `shadowStyle`, `AnimateableText`, `ExpoView`, `defineExpoView`, `ForeignView`, and `FabricForeignSlotAdapter`.
 - **`@expo-svelte/foreign/svg`** ([SVG](svg)): `react-native-svg` components (`Svg`, `G`, `Path`, `Rect`, `Circle`, `SvgText`, `SvgXml`, `SvgUri`, filters, and handles).

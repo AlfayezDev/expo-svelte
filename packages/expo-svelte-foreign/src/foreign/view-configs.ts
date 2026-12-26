@@ -260,7 +260,8 @@ const foreignKinds: Record<string, Kind> = {
       allowFileAccess allowFileAccessFromFileURLs allowUniversalAccessFromFileURLs allowingReadAccessToURL
       allowsAirPlayForMediaPlayback allowsBackForwardNavigationGestures allowsFullscreenVideo allowsInlineMediaPlayback
       allowsLinkPreview allowsPictureInPictureMediaPlayback allowsProtectedMedia androidLayerType
-      applicationNameForUserAgent autoManageStatusBarEnabled automaticallyAdjustContentInsets basicAuthCredential
+      applicationNameForUserAgent autoManageStatusBarEnabled automaticallyAdjustContentInsets
+      automaticallyAdjustsScrollIndicatorInsets basicAuthCredential
       bounces cacheEnabled cacheMode contentInset contentInsetAdjustmentBehavior contentMode dataDetectorTypes
       decelerationRate directionalLockEnabled domStorageEnabled downloadingMessage enableApplePay forceDarkOn
       fraudulentWebsiteWarningEnabled geolocationEnabled hasOnFileDownload hasOnOpenWindowEvent hasOnScroll
@@ -269,7 +270,7 @@ const foreignKinds: Record<string, Kind> = {
       javaScriptCanOpenWindowsAutomatically javaScriptEnabled keyboardDisplayRequiresUserAction
       lackPermissionToDownloadMessage limitsNavigationsToAppBoundDomains mediaCapturePermissionGrantType
       mediaPlaybackRequiresUserAction menuItems messagingEnabled messagingModuleName minimumFontSize mixedContentMode
-      nestedScrollEnabled newSource overScrollMode pagingEnabled paymentRequestEnabled pullToRefreshEnabled
+      nestedScrollEnabled newSource overScrollMode pagingEnabled paymentRequestEnabled profile pullToRefreshEnabled
       refreshControlLightMode removeIosKeyboardObserver saveFormDataDisabled scalesPageToFit scrollEnabled setBuiltInZoomControls
       setDisplayZoomControls setSupportMultipleWindows sharedCookiesEnabled showsHorizontalScrollIndicator
       showsVerticalScrollIndicator suppressMenuItems textInteractionEnabled textZoom thirdPartyCookiesEnabled
@@ -392,6 +393,7 @@ const kinds: Record<Platform, Record<string, Kind>> = {
       `,
       events: "topTextLayout",
     },
+    RCTVirtualText: { plain: "isHighlighted isPressable maxFontSizeMultiplier" },
     RCTScrollView: {
       plain: `
         contentOffset decelerationRate disableIntervalMomentum fadingEdgeLength horizontal isInvertedVirtualizedList
@@ -438,6 +440,7 @@ const kinds: Record<Platform, Record<string, Kind>> = {
       `,
       events: "topTextLayout",
     },
+    RCTVirtualText: { plain: "isHighlighted isPressable maxFontSizeMultiplier" },
     RCTScrollView: {
       plain: `
         alwaysBounceHorizontal alwaysBounceVertical automaticallyAdjustContentInsets automaticallyAdjustKeyboardInsets
