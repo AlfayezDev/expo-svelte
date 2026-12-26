@@ -226,7 +226,8 @@ Native pan, pinch, tap, long-press, and `SwipeRow` recognition run on the UI thr
 <View ref={(h) => (box = h)} style={{ width: 96, height: 96 }} />
 ```
 
-- **Recognisers:** `attachPanGesture` (with directional thresholds, edge zones, scroll arbitration, `arm` hysteresis, and `driveX`/`driveY` binding), `attachPinchGesture` (`scaleValue`, `focalXValue`, `focalYValue`), `attachTapGesture`, `attachLongPressGesture`, and `<SwipeRow>`.
+- **Recognisers:** `attachPanGesture` (with directional thresholds, edge zones, scroll arbitration, `simultaneousWithNative`, `arm` hysteresis, and `driveX`/`driveY` binding), `attachPinchGesture` (`scaleValue`, `focalXValue`, `focalYValue`), `attachRotationGesture` (`rotationValue` in degrees, `focalXValue`, `focalYValue`), `attachTapGesture`, `attachLongPressGesture`, and `<SwipeRow>`.
+- **Callbacks:** `onBegin` (a touch that may become the gesture), `onActive`, `onUpdate`, `onEnd`, and `onCancel`, which also runs for a touch that never became the gesture.
 - **Threads:** Gesture tracking and `MotionValue` updates run synchronously on the native UI thread; lifecycle callbacks (`onActive`, `onUpdate`, `onEnd`, `onCancel`) fire on the JavaScript thread where they can safely read and write Svelte state.
 - **Accessibility:** A view that only carries a gesture is not an accessibility action; interactive controls should also be a `Pressable` or declare `accessibilityActions`.
 

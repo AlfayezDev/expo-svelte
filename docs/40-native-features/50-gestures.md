@@ -65,10 +65,15 @@ Each function attaches to a view ref (or raw native tag) and returns a `NativeGe
 
 | Function | Recognises | Key options |
 | --- | --- | --- |
-| `attachPanGesture(target, config)` | Single or multi-finger drag. | `activeOffsetX`/`Y`, `failOffsetX`/`Y`, `minDistance`, `maxPointers`, `edge`, `onlyWhenScrollTop`, `driveX`/`driveY`, `arm`, `emitUpdates`, `onActive`/`onUpdate`/`onEnd`/`onCancel`. |
-| `attachPinchGesture(target, config)` | Two-finger pinch scale and focal point. | `scaleValue`, `focalXValue`, `focalYValue`, `minScale`, `maxScale`, `emitUpdates`, `onActive`/`onUpdate`/`onEnd`/`onCancel`. |
-| `attachTapGesture(target, config)` | Single or multi-tap. | `numberOfTaps`, `maxDurationMs`, `maxDistanceDp`, `onEnd`. |
-| `attachLongPressGesture(target, config)` | Press held past a duration threshold. | `minDurationMs`, `maxDistanceDp`, `emitUpdates`, `onActive`/`onUpdate`/`onEnd`/`onCancel`. |
+| `attachPanGesture(target, config)` | Single or multi-finger drag. | `activeOffsetX`/`Y`, `failOffsetX`/`Y`, `minDistance`, `maxPointers`, `edge`, `onlyWhenScrollTop`, `simultaneousWithNative`, `driveX`/`driveY`, `arm`. |
+| `attachPinchGesture(target, config)` | Two-finger pinch scale and focal point. | `scaleValue`, `focalXValue`, `focalYValue`, `minScale`, `maxScale`. |
+| `attachRotationGesture(target, config)` | Two-finger rotation and focal point. It works together with a pinch on the same view. | `rotationValue` (degrees), `focalXValue`, `focalYValue`. |
+| `attachTapGesture(target, config)` | Single or multi-tap. | `numberOfTaps`, `maxDurationMs`, `maxDistanceDp`. |
+| `attachLongPressGesture(target, config)` | Press held past a duration threshold. | `minDurationMs`, `maxDistanceDp`. |
+
+They all take `enabled` and the [callbacks](#callbacks-and-svelte-state).
+
+A pinch starts once the fingers have moved about 24 points closer together or further apart, and a rotation once they have turned by 5 degrees. The scale and the angle count from there.
 
 Gesture commands batch on the microtask queue. Call `flushGestures()` only when you need them flushed synchronously before the next line runs.
 
@@ -80,7 +85,7 @@ Gesture commands batch on the microtask queue. Call `flushGestures()` only when 
 - `mode: 'addStart'` adds the translation to the value's position when the drag began (sliders and chart scrubbers use this).
 - `mode: 'rubber'` adds rubber-band resistance past `rubberLinearEnd` using `rubberFactor`.
 
-Each drive config also takes `scale`, `min`, and `max`. Use `arm: { value?, threshold, disarmThreshold? }` for pull-to-action hysteresis without JS move events. Leave `emitUpdates` off unless your JavaScript callback actually needs every move coordinate.
+Each drive config also takes `scale`, `min`, and `max`. Use `arm: { value?, threshold, disarmThreshold? }` for pull-to-action hysteresis without JS move events. `emitUpdates` sends every move to JavaScript, and passing `onUpdate` turns it on: leave both out unless you need them. A value's `.value` then catches up when the gesture ends.
 
 ## Working with scroll views
 
@@ -93,7 +98,7 @@ attachPanGesture(chart, {
 });
 ```
 
-Set `onlyWhenScrollTop: true` for pull-down gestures inside a scrollable view, or `edge: { side: 'left' | 'right', zoneDp }` for screen-edge drags.
+Set `onlyWhenScrollTop: true` for pull-down gestures inside a scrollable view, or `edge: { side: 'left' | 'right', zoneDp }` for screen-edge drags. With `simultaneousWithNative: true` the pan and the scroll view under the finger both follow it; without it, a pan that activates takes the touch from the scroll view.
 
 ## Swipeable rows
 
@@ -101,7 +106,7 @@ For list rows with left or right action trays, or pull-to-trigger actions, use `
 
 ## Callbacks and Svelte state
 
-`onActive`, `onUpdate`, `onEnd`, and `onCancel` are ordinary JavaScript functions, so they can read and write Svelte `$state` with no worklet boundary:
+The callbacks are ordinary JavaScript functions, so they can read and write Svelte `$state` with no worklet boundary:
 
 ```ts
 let held = $state(0);
@@ -114,7 +119,17 @@ attachLongPressGesture(holdBox, {
 });
 ```
 
-Each callback gets a `NativeGestureEvent` with `target`, `gestureId`, `phase` (`GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL`), `translationX`/`Y`, `velocityX`/`Y`, `x`/`y`, `scale`, and `absoluteY`.
+| Callback | When it runs |
+| --- | --- |
+| `onBegin` | A touch that may become the gesture: at touch-down for a pan, tap or long press, and when two fingers start to move for a pinch or rotation. |
+| `onActive` | The touch became the gesture. A tap has no `onActive`. |
+| `onUpdate` | The fingers moved while the gesture is active. Taps have none. |
+| `onEnd` | The gesture finished: the fingers lifted, or the tap was recognised. |
+| `onCancel` | The touch won't become the gesture (it was lifted too early, moved the wrong way or lost to another gesture), or the system took an active gesture away. |
+
+`onCancel` therefore also runs for a touch that never reached `onActive`, such as a tap on a view with a pan. Nothing was driven then, and a driven `MotionValue` keeps its value.
+
+Each callback gets a `NativeGestureEvent` with `target`, `gestureId`, `phase` (`GESTURE_PHASE_BEGIN`, `GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL`), `translationX`/`Y`, `velocityX`/`Y`, `x`/`y`, `scale`, `rotation` (radians), `rotationDeg`, and `absoluteY`.
 
 ## Accessibility
 

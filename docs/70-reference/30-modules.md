@@ -33,7 +33,7 @@ The main entry: components, navigation, reactive device state, UI-thread animati
 | `Tabs` | A tab bar. [Tabs](tabs) |
 | `useRouter(scope?)` | The router of the nearest navigator: `goto`, `back`, `current`, `entries`. [Routing](routing#navigating) |
 | `openLaunchURL(router, accept?)` | Waits for the link the app was launched with, so the shell can choose what to render. [Routing](routing#deep-links) |
-| `useHeader()`, `useToolbar()` | The height of the screen's header or toolbar, to pad content under a translucent bar. [Screen](screen) |
+| `useHeader()`, `useToolbar()` | The height of the screen's header or toolbar, to pad content under a translucent bar (not the first `ScrollView`, which the header insets by itself). [Screen](screen#bars-over-the-content) |
 | `inTabPane()` | Whether the caller is inside a tab pane. [Tabs](tabs) |
 | `colorScheme` | `colorScheme.current` is `'light'` or `'dark'`, as state. [Styling](styling#light-and-dark-mode) |
 | `direction`, `getDirection()`, `setDirection()`, `addDirectionListener()` | Live runtime layout direction (`'ltr'` or `'rtl'`) without restarting the app: `direction.current` is reactive (read and write), backed by `react-native-live-direction`. [Platform APIs](platform-apis#layout-direction) |
@@ -76,10 +76,11 @@ Native UI-thread recognisers backed by `GestureArenaCore` (no `react-native-gest
 | --- | --- |
 | `attachPanGesture(target, config)` | Drag recogniser with directional offsets, edge zones, scroll arbitration, `arm` hysteresis, and `driveX`/`driveY` binding. |
 | `attachPinchGesture(target, config)` | Two-finger pinch driving `scaleValue`, `focalXValue`, and `focalYValue` on the UI thread. |
+| `attachRotationGesture(target, config)` | Two-finger rotation driving `rotationValue` (degrees), `focalXValue`, and `focalYValue` on the UI thread. |
 | `attachTapGesture(target, config)` | Single or multi-tap recogniser. |
 | `attachLongPressGesture(target, config)` | Long-press recogniser with duration and distance thresholds. |
 | `flushGestures()` | Flushes queued gesture commands synchronously. |
-| `GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL` | Lifecycle phase constants on `NativeGestureEvent.phase`. |
+| `GESTURE_PHASE_BEGIN`, `GESTURE_PHASE_ACTIVE`, `GESTURE_PHASE_UPDATE`, `GESTURE_PHASE_END`, `GESTURE_PHASE_CANCEL` | Lifecycle phase constants on `NativeGestureEvent.phase`. |
 
 ## expo-svelte/universal
 
