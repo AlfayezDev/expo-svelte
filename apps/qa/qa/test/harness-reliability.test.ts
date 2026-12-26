@@ -237,7 +237,8 @@ describe("Android smoke Gradle compileSdk alignment plugin (#187b)", () => {
 	test("injects subprojects compileSdk >= 36 alignment idempotently to fix :mixpanel-react-native:checkReleaseAarMetadata", () => {
 		const sample = `apply plugin: "expo-root-project"\napply plugin: "com.facebook.react.rootproject"\n`;
 		const once = plugin.applySmokeAndroidSdk(sample);
-		expect(once).toContain("subprojects {");
+		expect(once).toContain("subprojects { subproject ->");
+		expect(once).toContain("if (subproject.state.executed)");
 		expect(once).toContain("com.android.library");
 		expect(once).toContain("Math.max(36, targetSdk)");
 		expect(once).toContain("androidExt.compileSdk = minCompileSdk");
@@ -284,6 +285,13 @@ describe("foreign library availability detection & R8 view keep rules (#187c)", 
 		const rules = readFileSync(join(platformDir, "modules/svelte-qa-android/android/consumer-rules.pro"), "utf8");
 		expect(buildGradle).toContain('consumerProguardFiles "consumer-rules.pro"');
 		expect(rules).toContain("-keepnames class expo.modules.svelteengine.views.**");
+	});
+
+	test("foreign and ios-foreign only expect capture leftover files when capture actually ran checks", () => {
+		const androidForeign = readFileSync(join(platformDir, "qa/commands/foreign.ts"), "utf8");
+		const iosForeign = readFileSync(join(platformDir, "qa/commands/ios-foreign.ts"), "utf8");
+		expect(androidForeign).toContain('parsed.checks.some((entry) => entry.library === "capture")');
+		expect(iosForeign).toContain('parsed.checks.some((entry) => entry.library === "capture")');
 	});
 });
 

@@ -93,7 +93,7 @@ describe("the iOS pin of each library, against the view trees the first iPhone r
 	});
 
 	test("what is read for the layout check is the pinned view's own size, which is the layout the engine measured", () => {
-		for (const library of ["blur", "gradient", "video", "lottie", "pdf", "rive", "conic", "shadow"] as const) {
+		for (const library of ["blur", "gradient", "video", "lottie", "pdf", "rive", "conic"] as const) {
 			const tree = treeOf(library);
 			const { entry } = resolvePin(false, pins[library], tree);
 			expect(entry).toBeDefined();
@@ -103,10 +103,10 @@ describe("the iOS pin of each library, against the view trees the first iPhone r
 		}
 	});
 
-	test("the shadow's card, the first plain view in the section's box, is the view that has the card's layout (not the box with its border)", () => {
-		const { entry } = resolvePin(false, pins.shadow, treeOf("shadow"));
-		expect(entry).toBe("RCTViewComponentView 216x76 clip=none");
-		expect(treeOf("shadow").measured).toEqual({ width: 108, height: 38 });
+	test("the shadow's card on Direct Engine iOS is SvelteCore.DirectView directly (the section's host)", () => {
+		const res = resolvePin(false, pins.shadow, treeOf("shadow"));
+		expect(res).toEqual({ name: "SvelteCore.DirectView", there: true, entry: undefined });
+		expect(treeOf("shadow").measured).toEqual({ width: 72, height: 18 });
 	});
 
 	test("a name below the section is the Swift name `String(describing:)` prints: no module in front, and only the section's own class may carry one", () => {

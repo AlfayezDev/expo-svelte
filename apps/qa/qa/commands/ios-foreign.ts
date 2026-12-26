@@ -75,8 +75,9 @@ export async function iosForeign(argv: string[]): Promise<void> {
 	console.log(`  ${parsed.checks.length} checks logged, ${parsed.checks.filter((entry) => !entry.passed).length} failed, ${parsed.skips.filter((entry) => !entry.androidOnly).length} skipped, ${parsed.skips.filter((entry) => entry.androidOnly).length} Android-only, ${parsed.unparsed.length} entries unreadable`);
 
 	console.log("foreign: foreign-leftovers (the launch after it)");
-	// The capture section leaves two files in each of the three places: a leftovers launch that has none to find proves nothing.
-	const leftoversRun = `foreign-leftovers,expect:${asked.includes("capture") ? leftoverFilesPerRun : 0}`;
+	// The capture section leaves two files in each of the three places: only expect them when capture actually ran (not when skipped as unlinked).
+	const captureRan = asked.includes("capture") && parsed.checks.some((entry) => entry.library === "capture");
+	const leftoversRun = `foreign-leftovers,expect:${captureRan ? leftoverFilesPerRun : 0}`;
 	const second = await iosLabOnce(session, leftoversRun, 300_000, join(runsDir, `foreign-${slug(session.device.serial)}-${stamp(session.startedAt)}-leftovers.log`));
 	for (const line of describeRun(second.run)) console.log(line);
 	const leftoverRecords = foreignRecords(second.results, "foreign-leftovers");

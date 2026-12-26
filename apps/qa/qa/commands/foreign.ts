@@ -90,8 +90,9 @@ export async function foreign(argv: string[]): Promise<void> {
 	console.log(`  ${parsed.checks.length} checks logged, ${parsed.checks.filter((entry) => !entry.passed).length} failed, ${parsed.skips.length} skipped, ${parsed.unparsed.length} lines unreadable`);
 	console.log("foreign: foreign-leftovers (the launch after it)");
 	const second = join(runsDir, `foreign-${slug(serial)}-${stamp(startedAt)}-leftovers.log`);
-	// The capture section leaves two files in each of the three places: a leftovers launch that has none to find proves nothing.
-	const leftoversRun = `foreign-leftovers,expect:${asked.includes("capture") ? leftoverFilesPerRun : 0}`;
+	// The capture section leaves two files in each of the three places: only expect them when capture actually ran (not when skipped as unlinked).
+	const captureRan = asked.includes("capture") && parsed.checks.some((entry) => entry.library === "capture");
+	const leftoversRun = `foreign-leftovers,expect:${captureRan ? leftoverFilesPerRun : 0}`;
 	launches.push(launchOf("leftovers", leftoversRun, await labOnce(serial, packageName, leftoversRun, 300_000, second)));
 	const leftoverLines = parseForeignChecks(await readFile(second, "utf8"));
 	const leftovers = leftoverLines.checks;

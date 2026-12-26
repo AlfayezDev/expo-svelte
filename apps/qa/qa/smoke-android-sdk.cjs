@@ -12,8 +12,8 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const BLOCK = [
 	BEGIN,
-	"subprojects {",
-	"  afterEvaluate { project ->",
+	"subprojects { subproject ->",
+	"  def alignSdk = { project ->",
 	"    if (project.plugins.hasPlugin('com.android.library') && project.extensions.findByName('android') != null) {",
 	"      def rawRootSdk = rootProject.ext.has('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36",
 	"      def targetSdk = (rawRootSdk instanceof Number) ? rawRootSdk.intValue() : (rawRootSdk.toString().split('\\\\.')[0] as Integer)",
@@ -30,6 +30,11 @@ const BLOCK = [
 	"        androidExt.compileSdk = minCompileSdk",
 	"      }",
 	"    }",
+	"  }",
+	"  if (subproject.state.executed) {",
+	"    alignSdk(subproject)",
+	"  } else {",
+	"    subproject.afterEvaluate { project -> alignSdk(project) }",
 	"  }",
 	"}",
 	END,

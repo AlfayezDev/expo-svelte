@@ -397,4 +397,34 @@ describe("the toolbar band", () => {
 			}
 		}
 	});
+
+	test("iOS 27 floating UITabBar items belong to the bottom chrome band so scroll rows underneath do not cause order violations", () => {
+		const state: UiKitState = {
+			screen,
+			rtl: false,
+			safeArea: [20, 0, 0, 0],
+			root: {
+				class: "DirectTabBarController",
+				tabs: {
+					selectedIndex: 0,
+					barFrame: [0, 584, 375, 83],
+					items: [
+						{ title: "Home", enabled: true },
+						{ title: "Inbox", badge: "3", enabled: true },
+						{ title: "Me", enabled: true },
+					],
+				},
+			},
+		};
+		const homeRow11 = text("Home row 11", [29, 633, 317, 18]);
+		for (const direction of ["ltr", "rtl"] as const) {
+			const result = analyze([text("Home row 1", [29, 100, 317, 18]), homeRow11], {
+				direction,
+				state: { ...state, rtl: direction === "rtl" },
+			});
+			expect(result.orderViolations).toBe(0);
+			expect(result.findings).toEqual([]);
+			expect(result.stops.slice(-3)).toEqual(["Home", "Inbox, 3", "Me"]);
+		}
+	});
 });

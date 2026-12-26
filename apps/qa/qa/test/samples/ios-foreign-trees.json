@@ -122,16 +122,13 @@
 			}
 		},
 		"shadow": {
-			"class": "RCTViewComponentView",
+			"class": "SvelteCore.DirectView",
 			"views": [
-				"RCTViewComponentView 216x76 clip=none",
-				"  RCTViewComponentView 144x36 clip=none",
-				"    RCTParagraphComponentView 144x36 clip=none",
-				"      RCTParagraphTextView 144x36 clip=none"
+				"DirectTextView 144x36 clip=none"
 			],
 			"measured": {
-				"width": 108.0,
-				"height": 38.0
+				"width": 72.0,
+				"height": 18.0
 			}
 		},
 		"text": {

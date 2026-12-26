@@ -58,9 +58,8 @@ export const pins = {
   rive: { host: "com.rivereactnative.RiveReactNativeView", ios: { host: "RCTLegacyViewManagerInteropComponentView", inside: "RiveReactNativeView" } },
   // `ConicGradientView` is a SwiftUI struct, not a `UIView`: expo-modules-core mounts it in `ExpoSwiftUI.HostingView<Props, ContentView>`, named with its arguments.
   conic: { inside: "ConicGradientView", ios: { inside: "HostingView<ConicGradientProps, ConicGradientView>" } },
-  // react-native-fast-shadow has no iOS code: `ShadowedView` is React Native's `View` and `shadowStyle` writes the layer's own shadow props. The view is the card, the first
-  // `RCTViewComponentView` below the section's box (the box itself is the section's frame and has a border of its own).
-  shadow: { inside: "FastShadowView", ios: { inside: "RCTViewComponentView" } },
+  // react-native-fast-shadow has no iOS code: `ShadowedView` is a Direct Engine `View` (`SvelteCore.DirectView`) whose layer carries the shadow props directly.
+  shadow: { inside: "FastShadowView", ios: { host: "SvelteCore.DirectView" } },
   text: { host: "com.facebook.react.views.text.ReactTextView", ios: { host: "JBAnimatedTextComponentView" } },
   svg: { host: "com.horcrux.svg.SvgView", ios: { host: "RNSVGSvgView" } },
 } as const satisfies Record<string, Pinned>;

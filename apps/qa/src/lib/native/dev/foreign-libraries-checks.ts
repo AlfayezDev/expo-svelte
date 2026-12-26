@@ -865,7 +865,7 @@ const androidShadowChecks = [
 ] as const;
 
 async function shadow(c: Ctx): Promise<void> {
-  await mounts(c, pins.shadow, c.box(), c.host());
+  await mounts(c, pins.shadow, c.android ? c.box() : c.host(), c.host());
   const wrapped = c.handles().extras.wrapped;
   if (!c.android) {
     // react-native-fast-shadow has no iOS code: `ShadowedView` is React Native's `View`, and `shadowStyle` writes the layer's own shadow props. These four read Android's native view and its canvas clip.

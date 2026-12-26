@@ -55,6 +55,8 @@ export type IosElement = {
 	synthesized?: boolean;
 	/** Modelled chrome of a screen that a presented sheet or modal sits over. */
 	covered?: boolean;
+	/** Modelled bottom chrome (UITabBar / UIToolbar) read by VoiceOver after scroll content under iOS 27 floating bars. */
+	bottomChrome?: boolean;
 };
 
 export type IosDump = {
@@ -155,9 +157,9 @@ function matches(element: IosElement, label: string): boolean {
 
 const toolbarView = /SvelteToolbar/;
 
-/** Whether the element is a control of a bottom toolbar: `SvelteToolbarButton`, or anything in the toolbar's center slot (`SvelteToolbarCenterView` among its ancestors). */
+/** Whether the element is a control of a bottom chrome band: `SvelteToolbar…` views or UIKit's bottom `UITabBar` items. */
 export const isToolbarElement = (element: IosElement): boolean =>
-	toolbarView.test(element.class) || (element.parents?.some((name) => toolbarView.test(name)) ?? false);
+	element.bottomChrome === true || toolbarView.test(element.class) || (element.parents?.some((name) => toolbarView.test(name)) ?? false);
 
 /**
  * The elements in the order VoiceOver walks them: the content, then the toolbar band (each ordered as `rowOrder` says).
@@ -220,7 +222,7 @@ function eachController(controller: UiKitController, covered: boolean, visit: (c
 	if (controller.presented) eachController(controller.presented, covered, visit);
 }
 
-const chrome = (label: string, traits: string[], frame: number[], covered: boolean): IosElement => ({
+const chrome = (label: string, traits: string[], frame: number[], covered: boolean, bottomChrome = false): IosElement => ({
 	class: "UIKit chrome",
 	label,
 	traits,
@@ -229,6 +231,7 @@ const chrome = (label: string, traits: string[], frame: number[], covered: boole
 	group: 0,
 	synthesized: true,
 	covered,
+	...(bottomChrome ? { bottomChrome: true } : {}),
 });
 
 /**
@@ -261,7 +264,7 @@ export function chromeElements(state: UiKitState): IosElement[] {
 				const slot = state.rtl ? tabs.items.length - 1 - index : index;
 				const label = item.accessibilityLabel || [item.title, item.badge === "" ? "new items" : item.badge].filter(Boolean).join(", ");
 				const traits = ["button", ...(index === tabs.selectedIndex ? ["selected"] : []), ...(item.enabled === false ? ["notEnabled"] : [])];
-				elements.push(chrome(label, traits, [x + slot * each, y, each, height], covered));
+				elements.push(chrome(label, traits, [x + slot * each, y, each, height], covered, true));
 			});
 		}
 	});
