@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
-import { withAndroidManifest, withAppBuildGradle, withAppDelegate, withDangerousMod, withGradleProperties, withInfoPlist, withMainActivity, withMainApplication, withPodfile, withSettingsGradle, type AndroidConfig, type ConfigPlugin } from "expo/config-plugins";
+import { AndroidConfig as ExpoAndroidConfig, withAndroidColors, withAndroidManifest, withAndroidStyles, withAppBuildGradle, withAppDelegate, withDangerousMod, withGradleProperties, withInfoPlist, withMainActivity, withMainApplication, withPodfile, withSettingsGradle, type AndroidConfig, type ConfigPlugin } from "expo/config-plugins";
 import { syncNative } from "./build.ts";
 import { withCapabilities, type Capabilities } from "./capabilities.ts";
 export type { Capabilities, LocationCapability, PushCapability } from "./capabilities.ts";
@@ -707,7 +707,12 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
   const sodium = options?.sodiumEnabled === true;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== undefined ? validateLocales(options.locales) : [];
-  config = leaveOutOfAutoPlugins(config, options?.autolinkingExclude ?? []);
+  const projectRoot = (config as { _internal?: { projectRoot?: string } })._internal?.projectRoot;
+  const handleSystemUiNatively = projectRoot !== undefined && !hasSystemUi(projectRoot);
+  const exclusions = handleSystemUiNatively
+    ? [...(options?.autolinkingExclude ?? []), "expo-system-ui"]
+    : (options?.autolinkingExclude ?? []);
+  config = leaveOutOfAutoPlugins(config, exclusions);
   config = withCapabilities(config, options?.capabilities, { excluded: options?.autolinkingExclude });
   if (options?.remote) config = withRemoteHost(config, options.remote);
   for (const platform of ["android", "ios"] as const) {
@@ -747,9 +752,37 @@ const withExpoSvelte: ConfigPlugin<ExpoSvelteOptions | undefined> = (config, opt
     return config;
   });
   config = withInfoPlist(config, (config) => {
-    applyIosDirectionConfig(config.modResults as Record<string, unknown>, locales);
+    const infoPlist = config.modResults as Record<string, unknown>;
+    applyIosDirectionConfig(infoPlist, locales);
+    if (handleSystemUiNatively && infoPlist.UIUserInterfaceStyle === undefined) {
+      const iosStyle = config.ios?.userInterfaceStyle ?? config.userInterfaceStyle;
+      if (iosStyle === "light") infoPlist.UIUserInterfaceStyle = "Light";
+      else if (iosStyle === "dark") infoPlist.UIUserInterfaceStyle = "Dark";
+      else if (iosStyle === "automatic") infoPlist.UIUserInterfaceStyle = "Automatic";
+    }
     return config;
   });
+  if (handleSystemUiNatively) {
+    const androidBg = config.android?.backgroundColor ?? config.backgroundColor ?? null;
+    if (androidBg) {
+      config = withAndroidColors(config, (cfg) => {
+        cfg.modResults = ExpoAndroidConfig.Colors.assignColorValue(cfg.modResults, {
+          value: androidBg,
+          name: "activityBackground",
+        });
+        return cfg;
+      });
+      config = withAndroidStyles(config, (cfg) => {
+        cfg.modResults = ExpoAndroidConfig.Styles.assignStylesValue(cfg.modResults, {
+          add: true,
+          parent: ExpoAndroidConfig.Styles.getAppThemeGroup(),
+          name: "android:windowBackground",
+          value: "@color/activityBackground",
+        });
+        return cfg;
+      });
+    }
+  }
   if (locales.length > 0) {
     config = withDangerousMod(config, ["android", async (config) => {
       const xmlDir = join(config.modRequest.platformProjectRoot, "app", "src", "main", "res", "xml");

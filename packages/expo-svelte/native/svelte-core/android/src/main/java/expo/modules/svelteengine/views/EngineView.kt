@@ -632,7 +632,13 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     orderDirty = true
     if (was != now) stacked += if (now) 1 else -1
     if (!countOnly) invalidate()
-    val enable = stacked > 0
+    syncDrawingOrderEnabled()
+  }
+
+  protected open fun hasCustomDrawingOrder(): Boolean = stacked > 0
+
+  protected fun syncDrawingOrderEnabled() {
+    val enable = hasCustomDrawingOrder()
     if (isChildrenDrawingOrderEnabled != enable) isChildrenDrawingOrderEnabled = enable
   }
 

@@ -1738,7 +1738,10 @@ var withExpoSvelte = (config, options) => {
   const sodium = options?.sodiumEnabled === true;
   const adaptiveConfigChanges = options?.androidAdaptiveConfigChanges !== false;
   const locales = options?.locales !== void 0 ? validateLocales(options.locales) : [];
-  config = leaveOutOfAutoPlugins(config, options?.autolinkingExclude ?? []);
+  const projectRoot = config._internal?.projectRoot;
+  const handleSystemUiNatively = projectRoot !== void 0 && !hasSystemUi(projectRoot);
+  const exclusions = handleSystemUiNatively ? [...options?.autolinkingExclude ?? [], "expo-system-ui"] : options?.autolinkingExclude ?? [];
+  config = leaveOutOfAutoPlugins(config, exclusions);
   config = withCapabilities(config, options?.capabilities, { excluded: options?.autolinkingExclude });
   if (options?.remote) config = withRemoteHost(config, options.remote);
   for (const platform of ["android", "ios"]) {
@@ -1777,9 +1780,37 @@ var withExpoSvelte = (config, options) => {
     return config2;
   });
   config = (0, import_config_plugins3.withInfoPlist)(config, (config2) => {
-    applyIosDirectionConfig(config2.modResults, locales);
+    const infoPlist = config2.modResults;
+    applyIosDirectionConfig(infoPlist, locales);
+    if (handleSystemUiNatively && infoPlist.UIUserInterfaceStyle === void 0) {
+      const iosStyle = config2.ios?.userInterfaceStyle ?? config2.userInterfaceStyle;
+      if (iosStyle === "light") infoPlist.UIUserInterfaceStyle = "Light";
+      else if (iosStyle === "dark") infoPlist.UIUserInterfaceStyle = "Dark";
+      else if (iosStyle === "automatic") infoPlist.UIUserInterfaceStyle = "Automatic";
+    }
     return config2;
   });
+  if (handleSystemUiNatively) {
+    const androidBg = config.android?.backgroundColor ?? config.backgroundColor ?? null;
+    if (androidBg) {
+      config = (0, import_config_plugins3.withAndroidColors)(config, (cfg) => {
+        cfg.modResults = import_config_plugins3.AndroidConfig.Colors.assignColorValue(cfg.modResults, {
+          value: androidBg,
+          name: "activityBackground"
+        });
+        return cfg;
+      });
+      config = (0, import_config_plugins3.withAndroidStyles)(config, (cfg) => {
+        cfg.modResults = import_config_plugins3.AndroidConfig.Styles.assignStylesValue(cfg.modResults, {
+          add: true,
+          parent: import_config_plugins3.AndroidConfig.Styles.getAppThemeGroup(),
+          name: "android:windowBackground",
+          value: "@color/activityBackground"
+        });
+        return cfg;
+      });
+    }
+  }
   if (locales.length > 0) {
     config = (0, import_config_plugins3.withDangerousMod)(config, ["android", async (config2) => {
       const xmlDir = (0, import_node_path5.join)(config2.modRequest.platformProjectRoot, "app", "src", "main", "res", "xml");

@@ -12,4 +12,15 @@ object TextPaintRules {
    * ellipsis ([maxLines] 0 is no limit). Any other text has its font in a span and the view's paint under it.
    */
   fun fontInPaint(fragments: Int, plain: Boolean, fit: Boolean, maxLines: Int): Boolean = fragments == 1 && plain && !fit && maxLines <= 0
+
+  /**
+   * Ellipsis mode for `StaticLayout.Builder` (`0 = END`, `1 = START`, `2 = MIDDLE`, `3 = NONE/CLIP`).
+   * AOSP `StaticLayout.Builder` ignores `setMaxLines(n)` whenever `n > 1` and `ellipsize` is
+   * `START` or `MIDDLE`, so multi-line text falls back to `END` (matching React Native Android, #194).
+   */
+  fun resolveEllipsizeMode(ellipsize: Int, maxLines: Int): Int = when (ellipsize) {
+    0 -> 0
+    1, 2 -> if (maxLines > 1) 0 else ellipsize
+    else -> 3
+  }
 }

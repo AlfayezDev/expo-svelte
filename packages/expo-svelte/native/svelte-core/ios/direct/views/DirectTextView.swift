@@ -355,10 +355,19 @@ public final class DirectTextView: UIView, DirectNodeView {
         let lineRange = CTLineGetStringRange(line)
         let startLoc = max(0, min(attr.length, lineRange.location))
         let tailSlice = attr.attributedSubstring(from: NSRange(location: startLoc, length: attr.length - startLoc))
-        let fullLine = CTLineCreateWithAttributedString(tailSlice as CFAttributedString)
-        let tokenAttrs = startLoc < attr.length ? attr.attributes(at: startLoc, effectiveRange: nil) : [:]
-        let ellipsisAttr = NSAttributedString(string: "\u{2026}", attributes: tokenAttrs)
+        let rawTokenAttrs = startLoc < attr.length ? attr.attributes(at: startLoc, effectiveRange: nil) : [:]
+        let rawStyle = rawTokenAttrs[.paragraphStyle] as? NSParagraphStyle
+        let baseDirection = resolveTruncationBaseDirection(
+          for: tailSlice.string,
+          style: rawStyle
+        )
+        let baseRtl = (baseDirection == .rightToLeft)
+        let tailWithDirection = ensureBaseWritingDirection(tailSlice, direction: baseDirection)
+        let tokenAttrs = buildEllipsisTokenAttributes(from: rawTokenAttrs, direction: baseDirection)
+        let isolatedEllipsis = baseRtl ? "\u{2067}\u{2026}\u{2069}" : "\u{2066}\u{2026}\u{2069}"
+        let ellipsisAttr = NSAttributedString(string: isolatedEllipsis, attributes: tokenAttrs)
         let token = CTLineCreateWithAttributedString(ellipsisAttr as CFAttributedString)
+        let fullLine = CTLineCreateWithAttributedString(tailWithDirection as CFAttributedString)
         let mode: CTLineTruncationType
         switch effectiveEllipsize {
         case 1: mode = .start
@@ -366,17 +375,24 @@ public final class DirectTextView: UIView, DirectNodeView {
         default: mode = .end
         }
         let truncWidth = Double(contentW)
-        let finalLine = CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? line
+        let finalLine = buildBidiSafeTruncatedLine(
+          tail: tailWithDirection,
+          fullLine: fullLine,
+          ellipsis: ellipsisAttr,
+          token: token,
+          truncWidth: truncWidth,
+          mode: mode,
+          fallback: line
+        )
         // Recompute the flush x-origin for `finalLine`: the character-truncated line is often
         // wider than the original word-wrapped `line`, so reusing `origins[i].x` shifts RTL and
         // right/center-aligned lines past the right edge and hard-clips leading RTL glyphs.
-        let pStyle = tokenAttrs[.paragraphStyle] as? NSParagraphStyle
         let flushFactor: CGFloat
-        switch pStyle?.alignment ?? .natural {
+        switch rawStyle?.alignment ?? .natural {
         case .right: flushFactor = 1.0
         case .center: flushFactor = 0.5
         case .left: flushFactor = 0.0
-        default: flushFactor = (pStyle?.baseWritingDirection == .rightToLeft) ? 1.0 : 0.0
+        default: flushFactor = baseRtl ? 1.0 : 0.0
         }
         let penOffset = CGFloat(CTLineGetPenOffsetForFlush(finalLine, flushFactor, truncWidth))
         ctx.textPosition = CGPoint(x: max(0, penOffset), y: origin.y)
@@ -388,6 +404,153 @@ public final class DirectTextView: UIView, DirectNodeView {
     }
 
     ctx.restoreGState()
+  }
+
+  private func resolveTruncationBaseDirection(for text: String, style: NSParagraphStyle?) -> NSWritingDirection {
+    if let dir = style?.baseWritingDirection, dir != .natural {
+      return dir
+    }
+    if let prep = prepared {
+      return prep.rtl ? .rightToLeft : .leftToRight
+    }
+    for scalar in text.unicodeScalars {
+      let v = scalar.value
+      if (v >= 0x0590 && v <= 0x08FF) || (v >= 0xFB1D && v <= 0xFDFF) || (v >= 0xFE70 && v <= 0xFEFF) {
+        return .rightToLeft
+      }
+      if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) ||
+         (v >= 0x00C0 && v <= 0x02AF) || (v >= 0x0370 && v <= 0x058F) ||
+         (v >= 0x0900 && v <= 0x1FFF) || (v >= 0x3040 && v <= 0xD7AF) {
+        return .leftToRight
+      }
+    }
+    return effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+  }
+
+  private func ensureBaseWritingDirection(_ source: NSAttributedString, direction: NSWritingDirection) -> NSAttributedString {
+    guard source.length > 0 else { return source }
+    if let existing = source.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+       existing.baseWritingDirection == direction {
+      return source
+    }
+    let copy = NSMutableAttributedString(attributedString: source)
+    let baseStyle = (source.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+      ?? NSMutableParagraphStyle()
+    baseStyle.baseWritingDirection = direction
+    copy.addAttribute(.paragraphStyle, value: baseStyle, range: NSRange(location: 0, length: copy.length))
+    return copy
+  }
+
+  private func buildEllipsisTokenAttributes(from attrs: [NSAttributedString.Key: Any], direction: NSWritingDirection) -> [NSAttributedString.Key: Any] {
+    var out = attrs
+    out.removeValue(forKey: .kern)
+    let style = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+      ?? NSMutableParagraphStyle()
+    style.baseWritingDirection = direction
+    out[.paragraphStyle] = style
+    return out
+  }
+
+  private func buildBidiSafeTruncatedLine(
+    tail: NSAttributedString,
+    fullLine: CTLine,
+    ellipsis: NSAttributedString,
+    token: CTLine,
+    truncWidth: Double,
+    mode: CTLineTruncationType,
+    fallback: CTLine
+  ) -> CTLine {
+    let fullWidth = CTLineGetTypographicBounds(fullLine, nil, nil, nil)
+    if fullWidth <= truncWidth {
+      return fullLine
+    }
+    let nsStr = tail.string as NSString
+    let totalLen = tail.length
+    guard totalLen > 0, mode == .start || mode == .middle else {
+      return CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
+    }
+    let tokenWidth = CTLineGetTypographicBounds(token, nil, nil, nil)
+    if tokenWidth > truncWidth {
+      return CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
+    }
+    let maxKeepWindow = min(totalLen, max(256, Int(ceil(truncWidth)) * 2))
+
+    if mode == .start {
+      var lo = max(0, totalLen - maxKeepWindow)
+      var hi = totalLen
+      var bestLine: CTLine? = nil
+      while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        let startIdx: Int
+        if mid >= totalLen {
+          startIdx = totalLen
+        } else {
+          let r = nsStr.rangeOfComposedCharacterSequence(at: mid)
+          startIdx = (r.location == mid) ? mid : min(totalLen, r.location + r.length)
+        }
+        let candidate = NSMutableAttributedString(attributedString: ellipsis)
+        if startIdx < totalLen {
+          candidate.append(tail.attributedSubstring(from: NSRange(location: startIdx, length: totalLen - startIdx)))
+        }
+        let line = CTLineCreateWithAttributedString(candidate as CFAttributedString)
+        let w = CTLineGetTypographicBounds(line, nil, nil, nil)
+        if w <= truncWidth {
+          bestLine = line
+          if startIdx == 0 { break }
+          hi = mid - 1
+        } else {
+          lo = mid + 1
+        }
+      }
+      if let bestLine { return bestLine }
+      return CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
+    }
+
+    // `.middle` mode: keep logical prefix + BiDi-isolated ellipsis + logical suffix, avoiding
+    // CoreText run-splicing artifacts (colliding glyphs or orphan digits across mixed runs).
+    var lo = 1
+    var hi = min(totalLen - 1, maxKeepWindow)
+    var bestLine: CTLine? = nil
+    while lo <= hi {
+      let keep = lo + (hi - lo) / 2
+      let rawPrefixEnd = (keep + 1) / 2
+      let rawSuffixStart = totalLen - (keep / 2)
+      let prefixEnd: Int
+      if rawPrefixEnd <= 0 {
+        prefixEnd = 0
+      } else if rawPrefixEnd >= totalLen {
+        prefixEnd = totalLen
+      } else {
+        let r = nsStr.rangeOfComposedCharacterSequence(at: rawPrefixEnd - 1)
+        prefixEnd = min(totalLen, r.location + r.length)
+      }
+      let suffixStart: Int
+      if rawSuffixStart >= totalLen {
+        suffixStart = totalLen
+      } else if rawSuffixStart <= prefixEnd {
+        suffixStart = prefixEnd
+      } else {
+        let r = nsStr.rangeOfComposedCharacterSequence(at: rawSuffixStart)
+        suffixStart = max(prefixEnd, r.location)
+      }
+      let candidate = NSMutableAttributedString()
+      if prefixEnd > 0 {
+        candidate.append(tail.attributedSubstring(from: NSRange(location: 0, length: prefixEnd)))
+      }
+      candidate.append(ellipsis)
+      if suffixStart < totalLen {
+        candidate.append(tail.attributedSubstring(from: NSRange(location: suffixStart, length: totalLen - suffixStart)))
+      }
+      let line = CTLineCreateWithAttributedString(candidate as CFAttributedString)
+      let w = CTLineGetTypographicBounds(line, nil, nil, nil)
+      if w <= truncWidth {
+        bestLine = line
+        lo = keep + 1
+      } else {
+        hi = keep - 1
+      }
+    }
+    return bestLine ?? CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
   }
 
   private func verticalOffset(for measuredHeight: CGFloat, in contentHeight: CGFloat) -> CGFloat {

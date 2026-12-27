@@ -9,7 +9,7 @@ import com.facebook.react.modules.network.OkHttpClientProvider
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
-import expo.modules.kotlin.jni.NativeArrayBuffer
+import expo.modules.kotlin.jni.ArrayBuffer
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
@@ -234,7 +234,7 @@ class SvelteFetchModule : Module() {
       }
 
       AsyncFunction("bytes") { blob: NativeBlob, promise: Promise ->
-        background(promise) { NativeArrayBuffer.wrap(blob.data.read(0, blob.data.size) { ByteBuffer.allocateDirect(it) }) }
+        background(promise) { ArrayBuffer.wrap(blob.data.read(0, blob.data.size) { ByteBuffer.allocateDirect(it) }) }
       }
 
       AsyncFunction("text") { blob: NativeBlob, promise: Promise ->
@@ -245,7 +245,7 @@ class SvelteFetchModule : Module() {
       }
 
       AsyncFunction("read") { blob: NativeBlob, offset: Double, length: Double, promise: Promise ->
-        background(promise) { NativeArrayBuffer.wrap(blob.data.read(offset.toLong(), length.toLong()) { ByteBuffer.allocateDirect(it) }) }
+        background(promise) { ArrayBuffer.wrap(blob.data.read(offset.toLong(), length.toLong()) { ByteBuffer.allocateDirect(it) }) }
       }
 
       Function("objectURL") { blob: NativeBlob ->
@@ -270,11 +270,11 @@ class SvelteFetchModule : Module() {
 
       AsyncFunction("read") { request: NativeRequest, maxBytes: Double, promise: Promise ->
         val max = maxBytes.coerceIn(1.0, Int.MAX_VALUE.toDouble()).toInt()
-        request.call.read(max, PromiseReply(promise) { bytes: ByteBuffer? -> bytes?.let { NativeArrayBuffer.wrap(it) } })
+        request.call.read(max, PromiseReply(promise) { bytes: ByteBuffer? -> bytes?.let { ArrayBuffer.wrap(it) } })
       }
 
       AsyncFunction("arrayBuffer") { request: NativeRequest, promise: Promise ->
-        request.call.arrayBuffer(PromiseReply(promise) { bytes: ByteBuffer -> NativeArrayBuffer.wrap(bytes) })
+        request.call.arrayBuffer(PromiseReply(promise) { bytes: ByteBuffer -> ArrayBuffer.wrap(bytes) })
       }
 
       AsyncFunction("text") { request: NativeRequest, promise: Promise ->

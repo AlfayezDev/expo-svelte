@@ -37,7 +37,7 @@ object A11yDump {
     node.put("roleDescription", info.roleDescription?.toString() ?: "")
     node.put("heading", info.isHeading)
     node.put("checkable", info.isCheckable)
-    node.put("checked", info.isChecked)
+    node.put("checked", info.checked == 1)
     node.put("selected", info.isSelected)
     node.put("enabled", info.isEnabled)
     node.put("clickable", info.isClickable)

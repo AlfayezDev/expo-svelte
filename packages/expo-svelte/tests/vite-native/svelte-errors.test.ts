@@ -16,10 +16,10 @@ const errorOf = (code: string) => {
 };
 
 test("an error of the Svelte compiler has the place in the original file", () => {
-  const error = errorOf(`<script lang="ts">\n  import { View } from "expo-svelte";\n</script>\n\n<View>\n  {@const x = 1}\n  {x}\n</View>\n`);
+  const error = errorOf(`<script lang="ts">\n  import { View } from "expo-svelte";\n</script>\n\n<View>\n  <div>\n    {@const x = 1}\n    {x}\n  </div>\n</View>\n`);
   expect(error.message).toContain("{@const}");
-  expect(error.loc).toEqual({ file, line: 6, column: 2 });
-  expect(error.frame).toContain("> 6 |   {@const x = 1}");
+  expect(error.loc).toEqual({ file, line: 7, column: 4 });
+  expect(error.frame).toContain("> 7 |     {@const x = 1}");
 });
 
 test("so has a syntax error, which the lowering of HTML finds first", () => {

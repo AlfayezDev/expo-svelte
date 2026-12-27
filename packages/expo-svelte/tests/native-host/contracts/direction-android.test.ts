@@ -18,3 +18,14 @@ test("both reports of the surface's configuration carry that direction", () => {
     expect(readFileSync(resolve(root, file), "utf8"), relative(root, file)).toMatch(/val rtl = isRtl(App\(appContext\)|Layout\(\))/);
   }
 });
+
+test("cold start unconditionally resets stale I18nUtil allowRTL/forceRTL before app/OS locale resolution (#195)", () => {
+  const modulesRoot = resolve(root, "..");
+  const appearance = readFileSync(resolve(modulesRoot, "svelteappearance/SvelteAppearancePackage.kt"), "utf8");
+  const engineMod = readFileSync(resolve(root, "SvelteEngineModule.kt"), "utf8");
+  expect(appearance).toContain("I18nUtil.instance.allowRTL(application, true)");
+  expect(appearance).toContain("I18nUtil.instance.forceRTL(application, false)");
+  expect(engineMod).toContain("I18nUtil.instance.allowRTL(reactContext, true)");
+  expect(engineMod).toContain("I18nUtil.instance.forceRTL(reactContext, false)");
+  expect(engineMod).not.toMatch(/if\s*\([^)]*LabSwitches\.allowed[^)]*\)\s*\{[^}]*allowRTL\(reactContext,\s*true\)/);
+});

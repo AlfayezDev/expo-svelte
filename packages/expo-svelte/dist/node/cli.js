@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-3ICEGNIU.js";
+} from "./chunks/chunk-DIG3XE6G.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 import {
@@ -51,6 +51,10 @@ if (command === "android-autolinking") {
   await exitAfterFlush(runAndroidAutolinking(args));
 }
 if (command === "css") {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
+    await exitAfterFlush(0);
+  }
   const { buildClasses } = await import("./chunks/build-NJ7G32MF.js");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
@@ -70,11 +74,31 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-AXIARJOC.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-GVW3SF3M.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
   throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
+}
+if (args.includes("--help") || args.includes("-h")) {
+  if (command === "build") {
+    console.log(`Usage: expo-svelte build [--platform android|ios] [--css <file>] [--variant <name>] [--report] [--keep-js] [--reset-cache]
+
+  Export the Hermes bytecode bundle of a platform without building the native host.`);
+  } else if (command === "dev") {
+    console.log(`Usage: expo-svelte dev [--port <n>] [--css <file>] [--variant <name>] [--reset-cache]
+
+  Regenerate .expo-svelte/ when a route file changes and start the Vite 8 native dev server.`);
+  } else if (command === "android" || command === "ios") {
+    console.log(`Usage: expo-svelte ${command} [--port <n>] [--css <file>] [--variant <name>] [--reset-cache] [--no-bundler] [...expo-args]
+
+  Sync .expo-svelte/, prebuild if the native directory is missing, and run on a device or emulator.`);
+  } else if (command === "sync") {
+    console.log(`Usage: expo-svelte sync
+
+  Regenerate .expo-svelte/ route tables without starting a bundler or build.`);
+  }
+  await exitAfterFlush(0);
 }
 await syncNative(root);
 var flagValue = (name) => {
@@ -112,7 +136,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/bundler-FRM2OZUR.js");
+    const { startNativeDevServer } = await import("./chunks/bundler-BLCZG2RZ.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -148,7 +172,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/bundler-FRM2OZUR.js");
+  const { startNativeDevServer } = await import("./chunks/bundler-BLCZG2RZ.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

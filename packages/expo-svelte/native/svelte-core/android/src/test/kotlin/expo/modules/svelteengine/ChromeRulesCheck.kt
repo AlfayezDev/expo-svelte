@@ -116,6 +116,63 @@ private fun againstHeader(path: String) {
   expect("EngineHeader no longer picks the first screen of a stack", text.contains("firstOfStack"), false)
   val apply = text.substringAfter("override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {").substringBefore("// Drawing")
   expect("EngineHeader's window dispatch asks the same question", apply.contains("if (ChromeRules.insetStale(before, cachedInset)) requestLayout()"), true)
+  expect("EngineHeader applies physical left/right SafeArea insets", text.contains("SafeArea.left(this)") && text.contains("SafeArea.right(this)"), true)
+  expect("EngineHeader routes horizontal bounds through ChromeRules.headerSafeSpan", text.contains("ChromeRules.headerSafeSpan(") && text.contains("ChromeRules.headerTitleSpan(") && text.contains("ChromeRules.headerLargeSpan("), true)
+}
+
+/** Landscape cutout + IME extract-UI rules (#204). */
+private fun landscapeChromeAndIme(inputPath: String?) {
+  val span = IntArray(2)
+  val title = IntArray(2)
+  val large = IntArray(2)
+
+  // Asymmetric landscape cutout: 120 px on physical left (camera cutout), 48 px on physical right (gesture nav).
+  ChromeRules.headerSafeSpan(2400, leftInset = 120, rightInset = 48, out = span)
+  expect("safe span leaves physical left cutout untouched", span[0], 120)
+  expect("safe span leaves physical right inset untouched", span[1], 2352)
+
+  // LTR: back button on physical left (after cutout), search on physical right (before nav inset).
+  expect("LTR back clears left cutout", ChromeRules.headerBackX(span[0], span[1], 144, rtl = false), 120)
+  expect("LTR search clears right inset", ChromeRules.headerSearchX(span[0], span[1], 144, rtl = false), 2208)
+  expect("LTR slot 0 starts at safeLeft", ChromeRules.headerSlotX(0, span[0], span[1], 100, 144, 0, 144, rtl = false), 120)
+  expect("LTR slot 2 clears search and right inset", ChromeRules.headerSlotX(2, span[0], span[1], 100, 144, 0, 144, rtl = false), 2108)
+  ChromeRules.headerTitleSpan(span[0], span[1], start = 160, end = 160, rtl = false, out = title)
+  expect("LTR title starts after safeLeft + start", title[0], 280)
+  expect("LTR title width stays inside physical safe span", title[1], 1912)
+
+  // RTL: physical left cutout STILL bounds x0 on the left; physical right inset STILL bounds back button on the right (never RTL-swapped!).
+  expect("RTL back clears physical right inset", ChromeRules.headerBackX(span[0], span[1], 144, rtl = true), 2352 - 144)
+  expect("RTL search clears physical left cutout", ChromeRules.headerSearchX(span[0], span[1], 144, rtl = true), 120)
+  expect("RTL slot 2 clears search and physical left cutout", ChromeRules.headerSlotX(2, span[0], span[1], 100, 144, 0, 144, rtl = true), 120 + 144)
+  ChromeRules.headerTitleSpan(span[0], span[1], start = 160, end = 160, rtl = true, out = title)
+  expect("RTL title x0 clears physical left cutout", title[0], 280)
+  expect("RTL title width stays bounded", title[1], 1912)
+
+  // Opposite landscape (cutout on physical right = 120, nav on physical left = 48): RTL back button stays on physical right minus 120.
+  ChromeRules.headerSafeSpan(2400, leftInset = 48, rightInset = 120, out = span)
+  expect("opposite landscape RTL back clears 120px right cutout", ChromeRules.headerBackX(span[0], span[1], 144, rtl = true), 2280 - 144)
+  expect("opposite landscape RTL search clears 48px left nav", ChromeRules.headerSearchX(span[0], span[1], 144, rtl = true), 48)
+
+  // Large header inset clamping: zero insets and oversized insets clamp safely without negative width.
+  ChromeRules.headerSafeSpan(2400, leftInset = 120, rightInset = 48, out = span)
+  ChromeRules.headerLargeSpan(span[0], span[1], pad = 48, out = large)
+  expect("large title x clears physical left cutout", large[0], 168)
+  expect("large title width subtracts both physical insets and padding", large[1], 2136)
+  ChromeRules.headerSafeSpan(100, leftInset = 80, rightInset = 80, out = span)
+  ChromeRules.headerLargeSpan(span[0], span[1], pad = 48, out = large)
+  expect("oversized physical insets clamp large title width to 0 cleanly", large[1], 0)
+
+  // IME extract UI flag: every returnKey option includes IME_FLAG_NO_EXTRACT_UI while preserving distinct actions.
+  for (key in 0..7) {
+    val opts = InputRules.imeOptions(key)
+    expect("returnKey=$key includes IME_FLAG_NO_EXTRACT_UI", (opts and InputRules.IME_FLAG_NO_EXTRACT_UI) != 0, true)
+  }
+  expect("returnKey=5 uses IME_ACTION_SEARCH + NO_EXTRACT_UI", InputRules.imeOptions(5), InputRules.IME_ACTION_SEARCH or InputRules.IME_FLAG_NO_EXTRACT_UI)
+  if (inputPath != null) {
+    val inputText = normalized(inputPath)
+    expect("EngineInput routes returnKey updates through InputRules.imeOptions + IME_FLAG_NO_EXTRACT_UI", inputText.contains("InputRules.imeOptions(v.returnKey) or EditorInfo.IME_FLAG_NO_EXTRACT_UI"), true)
+    expect("EngineInput enforces IME_FLAG_NO_EXTRACT_UI inside onCreateInputConnection", inputText.contains("outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_EXTRACT_UI"), true)
+  }
 }
 
 /** `EngineSheet` puts an idle sheet at the rest every layout works out, not only after its own frame changed, and leaves alone a sheet that something else moves. */
@@ -162,6 +219,7 @@ fun main(args: Array<String>) {
   if (args.isNotEmpty()) againstHeader(args[0])
   if (args.size > 1) againstSheet(args[1])
   if (args.size > 2) againstStack(args[2])
+  landscapeChromeAndIme(if (args.size > 3) args[3] else null)
   if (failures > 0) {
     System.err.println("$failures of $checks checks failed")
     exitProcess(1)

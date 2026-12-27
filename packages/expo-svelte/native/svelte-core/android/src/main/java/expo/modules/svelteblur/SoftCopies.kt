@@ -20,6 +20,10 @@ internal object SoftCopies {
 
   private val copies = WeakHashMap<Bitmap, Copy>()
 
+  fun clear() {
+    copies.clear()
+  }
+
   /** The copy of [source] at [scale]; made the first time it is asked for. */
   fun copy(source: Bitmap, scale: Float): Copy {
     val known = copies[source]

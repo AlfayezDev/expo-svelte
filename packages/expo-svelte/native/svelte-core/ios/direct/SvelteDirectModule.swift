@@ -106,6 +106,17 @@ public final class SvelteDirectModule: Module {
     Function("holdMounts") { DirectMountingManager.shared.holdMounts() }
     Function("releaseMounts") { DirectMountingManager.shared.releaseMounts() }
 
+    Function("setDirection") { (rtl: Bool) in
+      let apply = {
+        DirectMountingManager.shared.applyDirection(rtl: rtl)
+      }
+      if Thread.isMainThread {
+        apply()
+      } else {
+        DispatchQueue.main.async(execute: apply)
+      }
+    }
+
     Function("dispatchCommand") { (tag: Int, name: String, args: [Any]) -> Bool in
       DirectMountingManager.shared.dispatchCommand(tag: Int32(tag), name: name, args: args)
       return true

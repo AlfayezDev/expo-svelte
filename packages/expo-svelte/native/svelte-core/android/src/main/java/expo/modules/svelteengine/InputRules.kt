@@ -244,4 +244,30 @@ object InputRules {
 
   /** `TextAttributes.effectiveMaxFontSizeMultiplier`: the prop, or 0 (no cap) when it is not set. */
   fun maxFontScale(maxFontSizeMultiplier: Float): Float = if (maxFontSizeMultiplier.isNaN()) 0f else maxFontSizeMultiplier
+
+  const val IME_ACTION_NONE = 0x00000001
+  const val IME_ACTION_GO = 0x00000002
+  const val IME_ACTION_SEARCH = 0x00000003
+  const val IME_ACTION_SEND = 0x00000004
+  const val IME_ACTION_NEXT = 0x00000005
+  const val IME_ACTION_DONE = 0x00000006
+  const val IME_ACTION_PREVIOUS = 0x00000007
+  const val IME_FLAG_NO_EXTRACT_UI = 0x10000000
+
+  /**
+   * Android `imeOptions` for a `returnKey` code: always includes `IME_FLAG_NO_EXTRACT_UI` so landscape keyboards
+   * never replace the app with Android's fullscreen extract editor (#204).
+   */
+  fun imeOptions(returnKey: Int): Int {
+    val action = when (returnKey) {
+      1 -> IME_ACTION_GO
+      2 -> IME_ACTION_NEXT
+      3 -> IME_ACTION_NONE
+      4 -> IME_ACTION_PREVIOUS
+      5 -> IME_ACTION_SEARCH
+      6 -> IME_ACTION_SEND
+      else -> IME_ACTION_DONE
+    }
+    return action or IME_FLAG_NO_EXTRACT_UI
+  }
 }

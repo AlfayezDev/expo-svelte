@@ -91,10 +91,11 @@ export default manager;`;
 const entry = `import Fixture from ${JSON.stringify(resolve(import.meta.dirname, "fixtures/direction-fixture.svelte"))};
   import renderer, { NativeNode } from ${JSON.stringify(src("renderer.ts"))};
   import { mergeHostProps } from ${JSON.stringify(src("native-props.ts"))};
-  import { addDirectionListener, direction, getDirection, installDirectionBridge, setDirection } from ${JSON.stringify(src("direction.ts"))};
+  import { addDirectionListener, direction, getDirection, getExplicitDirectionRtl, installDirectionBridge, setDirection } from ${JSON.stringify(src("direction.ts"))};
+  import { createDirectRuntime } from ${JSON.stringify(src("runtime/direct-runtime.ts"))};
   import { state } from "direction-test-state";
   import { mount, tick, unmount } from "svelte";
-  export { Fixture, renderer, NativeNode, mergeHostProps, addDirectionListener, direction, getDirection, installDirectionBridge, setDirection, state, mount, tick, unmount };`;
+  export { Fixture, renderer, NativeNode, mergeHostProps, addDirectionListener, direction, getDirection, getExplicitDirectionRtl, installDirectionBridge, setDirection, createDirectRuntime, state, mount, tick, unmount };`;
 
 type Loaded = {
   Fixture: unknown;
@@ -104,8 +105,10 @@ type Loaded = {
   addDirectionListener: (fn: (event: { direction: Dir }) => void) => { remove(): void };
   direction: { current: Dir };
   getDirection: () => Dir;
+  getExplicitDirectionRtl: () => boolean | null;
   installDirectionBridge: (scope?: Record<string, unknown>) => void;
   setDirection: (next: Dir) => void;
+  createDirectRuntime: typeof import("../../src/runtime/direct-runtime.ts").createDirectRuntime;
   state: State;
   mount: (...args: unknown[]) => unknown;
   tick: () => Promise<void>;
@@ -225,5 +228,68 @@ describe("live layout direction (expo-svelte)", () => {
     m.state.flushNativeEvents();
     expect(seen).toEqual(["rtl", "ltr", "rtl"]);
     sub.remove();
+  });
+
+  test("#203: pre-startSurface setDirection('ltr') survives stale queued surfaceConfig { rtl: true } and calls engineMod.setDirection", async () => {
+    const m = await load();
+    expect(m.getExplicitDirectionRtl()).toBeNull();
+    // Simulate cold launch where UserDefaults still had RTL=true, and JS explicitly switches to LTR before startSurface().
+    m.state.dir = "rtl";
+    m.setDirection("ltr");
+    expect(m.getExplicitDirectionRtl()).toBe(false);
+
+    const engineDirCalls: boolean[] = [];
+    const committedRtl: boolean[] = [];
+    const queuedEvents: Array<{ tag: number; name: string; payload: Record<string, unknown> }> = [
+      // Pre-JS native didMoveToWindow queued stale rtl: true from UserDefaults RCTI18nUtil.
+      { tag: 1, name: "surfaceConfig", payload: { widthDp: 384, heightDp: 832, rtl: true } },
+    ];
+
+    const runtime = m.createDirectRuntime({
+      jsi: {
+        loadStyleAtomPool: () => 0,
+        submitBatch: (cmds: Int32Array) => {
+          // CmdOp.CreateSurface (1) and CmdOp.SetSurfaceConfig (3) both carry rtl (0 | 1) at index 6.
+          if (cmds.length >= 7 && (cmds[0] === 1 || cmds[0] === 3)) {
+            committedRtl.push(cmds[6] !== 0);
+          }
+          return { status: 0 };
+        },
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: 384, height: 832 }),
+        drainEvents: () => queuedEvents.splice(0),
+      },
+      engineModule: {
+        setDirection: (rtl: boolean) => engineDirCalls.push(rtl),
+      },
+      // Simulate readWindowConfig reading stale rtl: true before UserDefaults flushed.
+      readWindowConfig: () => ({ widthDp: 390, heightDp: 844, density: 2, fontScale: 1, rtl: true }),
+    });
+
+    runtime.startSurface(1, m.Fixture as never, { readers: 1 });
+    await m.tick();
+    await Promise.resolve();
+
+    // Must have forced rtl=false at startSurface(), invoked engineMod.setDirection(false), and ignored stale rtl:true while accepting 384x832!
+    expect(engineDirCalls).toEqual([false]);
+    expect(committedRtl).toEqual([false, false]);
+
+    // Switching to RTL after startSurface() invokes engineMod.setDirection(true) and updates surface.
+    m.setDirection("rtl");
+    await m.tick();
+    await Promise.resolve();
+    expect(engineDirCalls).toEqual([false, true]);
+    expect(committedRtl.at(-1)).toBe(true);
+
+    // Negative/mutation check: without explicitDirectionRtl guard, a stale surfaceConfig { rtl: true } would flip LTR back to true.
+    m.setDirection("ltr");
+    await m.tick();
+    await Promise.resolve();
+    expect(committedRtl.at(-1)).toBe(false);
+    runtime.handleDirectEvent(1, "surfaceConfig", { widthDp: 384, heightDp: 832, rtl: true });
+    await m.tick();
+    await Promise.resolve();
+    expect(committedRtl.at(-1)).toBe(false);
+
+    runtime.dispose();
   });
 });

@@ -74,7 +74,12 @@ export function keyboardOverlap(args: { viewY: number; viewHeight: number; rootH
   if (args.keyboardHeight <= 0) return 0;
   const keyboardY = args.rootHeight - args.keyboardHeight - (args.offset ?? 0);
   const shrunk = args.behavior === "height" ? args.previous ?? 0 : 0;
-  return Math.max(shrunk + args.viewY + args.viewHeight - keyboardY, 0);
+  const raw = Math.max(shrunk + args.viewY + args.viewHeight - keyboardY, 0);
+  if (args.behavior === "padding" || args.behavior === undefined) {
+    const maxPadding = Math.max(0, args.keyboardHeight + Math.max(0, args.offset ?? 0));
+    return Math.min(raw, maxPadding);
+  }
+  return raw;
 }
 
 /**

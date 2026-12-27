@@ -481,13 +481,19 @@ CoreStatus DirectEngineCore::setSurfaceConfig(
   const int32_t idx = arena_.findSurfaceIndex(surfaceId);
   if (idx < 0) return CoreStatus::SurfaceNotFound;
   auto *surf = arena_.surfaceAt(static_cast<uint32_t>(idx));
-  const bool densityChanged = density > 0.f && surf->density != density;
-  const bool fontScaleChanged = fontScale > 0.f && surf->fontScale != fontScale;
+  const float safeW = std::isfinite(widthDp) ? std::clamp(widthDp, 0.f, 1e6f) : 0.f;
+  const float safeH = std::isfinite(heightDp) ? std::clamp(heightDp, 0.f, 1e6f) : 0.f;
+  const bool hasDensity = (dstMutant_ == 35) ? (density > 0.f) : (std::isfinite(density) && density > 0.f);
+  const float safeDensity = (dstMutant_ == 35) ? density : (hasDensity ? std::clamp(density, 0.1f, 32.f) : surf->density);
+  const bool hasFontScale = (dstMutant_ == 35) ? (fontScale > 0.f) : (std::isfinite(fontScale) && fontScale > 0.f);
+  const float safeFontScale = (dstMutant_ == 35) ? fontScale : (hasFontScale ? std::clamp(fontScale, 0.1f, 16.f) : surf->fontScale);
+  const bool densityChanged = hasDensity && surf->density != safeDensity;
+  const bool fontScaleChanged = hasFontScale && surf->fontScale != safeFontScale;
   const bool rtlChanged = surf->rtl != rtl;
-  surf->widthDp = widthDp;
-  surf->heightDp = heightDp;
-  if (density > 0.f) surf->density = density;
-  if (fontScale > 0.f) surf->fontScale = fontScale;
+  surf->widthDp = (dstMutant_ == 35) ? widthDp : safeW;
+  surf->heightDp = (dstMutant_ == 35) ? heightDp : safeH;
+  if (hasDensity) surf->density = safeDensity;
+  if (hasFontScale) surf->fontScale = safeFontScale;
   surf->rtl = rtl;
   surfaceLayoutConfigDirty_[idx] = true;
   markSurfaceStructuralDirty(static_cast<uint8_t>(idx));
@@ -1091,8 +1097,8 @@ CoreStatus DirectEngineCore::setModalSize(int32_t tag, float widthDp, float heig
   uint16_t slot = 0;
   if (!arena_.resolveTag(tag, slot)) return CoreStatus::StaleGeneration;
   if (arena_.kindOf(slot) != kModal) return CoreStatus::InvalidKind;
-  const float w = sanitizeFloat(widthDp);
-  const float h = sanitizeFloat(heightDp);
+  const float w = (std::isfinite(widthDp) && widthDp >= 0.f) ? std::clamp(widthDp, 0.f, 1e6f) : 0.f;
+  const float h = (std::isfinite(heightDp) && heightDp >= 0.f) ? std::clamp(heightDp, 0.f, 1e6f) : 0.f;
   auto &ms = ensureModalState(slot);
   if (ms.widthDp != w || ms.heightDp != h) {
     ms.widthDp = w;

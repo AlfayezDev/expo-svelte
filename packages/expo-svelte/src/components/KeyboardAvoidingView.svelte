@@ -26,21 +26,35 @@
   let frame = $state<{ y: number; height: number } | null>(null);
   // The height the view has when nothing is taken off it (`height` takes the keyboard's overlap off it); read by the style.
   let initialHeight = $state(0);
-  // What the last measurement was taken against: the window's height, and how much of the view's height was taken off it (`applied`). A window that has changed size since says that the frame is old.
+  // What the last measurement was taken against: the window's dimensions, and how much of the view's height was taken off it (`applied`). A window that has changed size since says that the frame is old.
   let rootAtFrame = 0;
+  let widthAtFrame = 0;
   let shrunkAtFrame = 0;
   let bottom = $state(0);
 
   function measure() {
     handle?.measureInWindow((_x, y, _width, height) => {
       const avoiding = untrack(() => applied);
+      const curRootW = insets.frame.width;
+      const curRootH = insets.frame.height;
+      const frameResized = rootAtFrame !== 0 && (rootAtFrame !== curRootH || widthAtFrame !== curRootW);
       // The height the view has when nothing is taken off it: the one measured while it is not avoiding the keyboard, so a view resized while the keyboard is closed
-      // (the window, a split screen) shrinks from its new height the next time the keyboard opens, not from the first one it had.
-      if (!untrack(() => initialHeight) || avoiding === 0) initialHeight = height;
-      const changed = !frame || frame.y !== y || frame.height !== height;
-      if (changed) frame = { y, height };
+      // (the window, a split screen) or rotated shrinks from its new height the next time the keyboard opens, not from the first one it had.
+      if (!untrack(() => initialHeight) || avoiding === 0 || (frameResized && behavior !== "height")) initialHeight = height;
+      const isPaddingMode = behavior === "padding" || behavior === undefined;
+      const baseline = untrack(() => initialHeight);
+      const effectiveHeight =
+        isPaddingMode && avoiding > 0 && !frameResized && baseline > 0 && height > baseline
+          ? Math.max(baseline, height - avoiding)
+          : height;
+      const changed = !frame || frame.y !== y || frame.height !== effectiveHeight;
+      if (changed) frame = { y, height: effectiveHeight };
       // A view with a height of its own that is measured again says nothing of the window it was measured in; one that is not avoiding does.
-      if (changed || avoiding === 0) { rootAtFrame = insets.frame.height; shrunkAtFrame = avoiding; }
+      if (changed || avoiding === 0 || frameResized) {
+        rootAtFrame = curRootH;
+        widthAtFrame = curRootW;
+        shrunkAtFrame = avoiding;
+      }
     });
   }
   function layout(event: Parameters<NonNullable<KeyboardAvoidingViewProps["onLayout"]>>[0]) {
@@ -64,8 +78,19 @@
     if (driven) return;
     const keyboard = insets.keyboardVisible ? insets.keyboardHeight : 0;
     if (keyboard === 0) { bottom = 0; return; }
-    if (!frame) { measure(); return; }
     const root = insets.frame.height;
+    const rootW = insets.frame.width;
+    if (frame && behavior !== "height" && rootAtFrame !== 0 && (root !== rootAtFrame || rootW !== widthAtFrame)) {
+      frame = null;
+      initialHeight = 0;
+      rootAtFrame = 0;
+      widthAtFrame = 0;
+      shrunkAtFrame = 0;
+      bottom = 0;
+      measure();
+      return;
+    }
+    if (!frame) { measure(); return; }
     // The window changed size with the keyboard open and the view is not measured again yet (a view with a height of its own is not laid out again by the window): a view that reached the bottom
     // of the window (or the bars at it) is taken to reach it still, as far from it as it was, so it asks for its new height at once. Taking the height off it first (a request with none of the
     // avoidance until the layout says what the view would be) leaves the view, for that layout, under the keyboard. A view that was not at the bottom of the window is measured as it is.

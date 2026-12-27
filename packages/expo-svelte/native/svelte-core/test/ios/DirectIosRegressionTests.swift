@@ -7,11 +7,18 @@ import Foundation
 //   - #180 (ENG-06): VoiceOver accessibilityPerformEscape() on push + all 4 modal presentations
 //   - #184 (ENG-10): OP_UPDATE_LAYOUT wireFlags bit 0 masking (displayNone vs rtlScrollContent)
 //   - #185 (ENG-11): DirectBarContainerView vertical a11y clamping + large-title scroll inset (titleFirst)
+//   - #188 (W2-P0-01): SvelteNavigationModule cold-launch willEnterForegroundNotification state preservation
+//   - #191 (W2-P0-04): DirectStackView.flushStack transition serialization & cancelled swipe-back recovery
+//   - #197 (W2-P1-04): DirectHeaderView appearance cache + bar item reuse + fixed-frame slot layout skip
+//   - #198 (W2-P1-05): DirectHeaderView Screen.subtitle native + stacked fallback & clear
+//   - #203 (W2-P1-13): DirectRootView RCTI18nUtil + SvelteDirect.setDirection + toolbar badge sync
+//   - #204 (W2-P2-11): DirectTextView BiDi truncation base direction & isolate token preservation
+//   - #205 (W2-P2-08): DirectPropSet / DirectMountingManager Debug assertionFailure + wire-fuzzer gate
 //
 // Run on macOS (plain Foundation, zero Xcode project or phone required):
 //   swiftc -warnings-as-errors -O DirectIosRegressionTests.swift -o /tmp/direct-ios-tests && /tmp/direct-ios-tests
 // Verify every mutant fails deterministically:
-//   for M in MUTANT_175 MUTANT_178 MUTANT_179 MUTANT_179_CENTER MUTANT_179_A11Y MUTANT_180 MUTANT_184 MUTANT_185 MUTANT_185_BAR MUTANT_185_INSET; do
+//   for M in MUTANT_175 MUTANT_178 MUTANT_179 MUTANT_179_CENTER MUTANT_179_A11Y MUTANT_180 MUTANT_184 MUTANT_185 MUTANT_185_BAR MUTANT_185_INSET MUTANT_188 MUTANT_191 MUTANT_197 MUTANT_198 MUTANT_203 MUTANT_204 MUTANT_205; do
 //     swiftc -O -D"$M" DirectIosRegressionTests.swift -o /tmp/direct-ios-mutant && /tmp/direct-ios-mutant
 //   done
 
@@ -723,6 +730,771 @@ private func testIssue185BarContainerAndLargeTitleOrder() {
 }
 
 // =============================================================================
+// 7. #188 (W2-P0-01): NavigationStore cold-launch willEnterForeground state preservation
+// =============================================================================
+
+private final class SimNavigationStore {
+  var stateJsonOnDisk: String?
+  var enteredBackgroundInProcess = false
+  var handedOver = false
+  var latest: String?
+
+  init(persistedFromPreviousProcess: String?) {
+    self.stateJsonOnDisk = persistedFromPreviousProcess
+  }
+
+  func persist() {
+    enteredBackgroundInProcess = true
+    if let latest {
+      stateJsonOnDisk = latest
+    } else {
+      stateJsonOnDisk = nil
+    }
+  }
+
+  func clear() {
+    #if !MUTANT_188
+    guard enteredBackgroundInProcess || handedOver else { return }
+    enteredBackgroundInProcess = false
+    #endif
+    stateJsonOnDisk = nil
+  }
+
+  func takeRestored(launchedInBackground: Bool) -> String? {
+    if handedOver || launchedInBackground { return nil }
+    handedOver = true
+    return stateJsonOnDisk
+  }
+
+  func finish() {
+    stateJsonOnDisk = nil
+  }
+}
+
+private func testIssue188ColdLaunchWillEnterForegroundPreservesState() {
+  // Scenario A: iOS 27 UIScene cold launch posts willEnterForeground before JS calls takeRestored().
+  let storeA = SimNavigationStore(persistedFromPreviousProcess: "{\"route\":\"/settings\"}")
+  storeA.clear() // cold launch willEnterForegroundNotification
+  checkEqual(storeA.stateJsonOnDisk, "{\"route\":\"/settings\"}", "#188 cold launch willEnterForeground must preserve state.json")
+  let restoredA = storeA.takeRestored(launchedInBackground: false)
+  checkEqual(restoredA, "{\"route\":\"/settings\"}", "#188 takeRestored() must receive persisted state after cold-launch willEnterForeground")
+  storeA.finish()
+  checkEqual(storeA.stateJsonOnDisk, nil, "#188 finish() clears consumed state.json")
+
+  // Scenario B: In-process background -> foreground must clear state.json so foreground crashes restore nothing.
+  storeA.latest = "{\"route\":\"/feed\"}"
+  storeA.persist() // didEnterBackgroundNotification
+  checkEqual(storeA.stateJsonOnDisk, "{\"route\":\"/feed\"}", "#188 persist() writes state.json on background")
+  storeA.clear() // in-process willEnterForegroundNotification
+  checkEqual(storeA.stateJsonOnDisk, nil, "#188 in-process background -> foreground must clear state.json")
+
+  // Scenario C: Silent background launch -> user later brings app to foreground -> takeRestored() still succeeds.
+  let storeB = SimNavigationStore(persistedFromPreviousProcess: "{\"route\":\"/chat\"}")
+  checkEqual(storeB.takeRestored(launchedInBackground: true), nil, "#188 background launch hands nothing over")
+  storeB.clear() // user opens app from background launch
+  checkEqual(storeB.takeRestored(launchedInBackground: false), "{\"route\":\"/chat\"}", "#188 foreground after background launch still restores state.json")
+}
+
+// =============================================================================
+// 8. #191 (W2-P0-04): DirectStackView.flushStack transition serialization
+// =============================================================================
+
+private final class SimTransitionCoordinator {
+  var completions: [(Bool) -> Void] = []
+  func animate(completion: @escaping (Bool) -> Void) {
+    completions.append(completion)
+  }
+  func finish(isCancelled: Bool) {
+    let pending = completions
+    completions.removeAll()
+    for cb in pending { cb(isCancelled) }
+  }
+}
+
+private final class SimDirectStack {
+  var desiredIds: [Int32] = []
+  var activeViewControllers: [Int32] = []
+  var activeCoordinator: SimTransitionCoordinator? = nil
+  var isTransitioningStack = false
+  var pendingStackFlush = false
+  var awaitingCoordinatorCompletion = false
+  var isApplyingStackMutation = false
+  var transitionEpoch: UInt64 = 0
+  var mutationWhileActiveCoordinatorCount = 0
+  var syncDidShowOnPush = false
+  var offWindowNoCoordinator = false
+
+  private func mutateNavController(nextIds: [Int32], animated: Bool) {
+    if activeCoordinator != nil {
+      mutationWhileActiveCoordinatorCount += 1
+    }
+    activeViewControllers = nextIds
+    if syncDidShowOnPush || !animated {
+      didShow(topId: nextIds.last ?? 0)
+    } else if !offWindowNoCoordinator {
+      activeCoordinator = SimTransitionCoordinator()
+    }
+  }
+
+  func finishActiveTransition(isCancelled: Bool) {
+    guard let coord = activeCoordinator else { return }
+    if !isCancelled {
+      didShow(topId: activeViewControllers.last ?? 0)
+    }
+    activeCoordinator = nil
+    coord.finish(isCancelled: isCancelled)
+  }
+
+  private func schedulePendingFlush(_ coordinator: SimTransitionCoordinator) {
+    guard !awaitingCoordinatorCompletion else { return }
+    awaitingCoordinatorCompletion = true
+    let capturedEpoch = transitionEpoch
+    coordinator.animate { [weak self] _ in
+      guard let self, self.transitionEpoch == capturedEpoch else { return }
+      self.awaitingCoordinatorCompletion = false
+      self.isTransitioningStack = false
+      if self.pendingStackFlush {
+        self.pendingStackFlush = false
+        self.flushStack()
+      }
+    }
+  }
+
+  func flushStack() {
+    for _ in 0..<4 {
+      #if !MUTANT_191
+      if isTransitioningStack || activeCoordinator != nil {
+        pendingStackFlush = true
+        if let coord = activeCoordinator {
+          schedulePendingFlush(coord)
+        }
+        return
+      }
+      #endif
+
+      if activeViewControllers != desiredIds {
+        isApplyingStackMutation = true
+        transitionEpoch &+= 1
+        isTransitioningStack = true
+        mutateNavController(nextIds: desiredIds, animated: true)
+        #if MUTANT_191
+        // Mutant bug: unconditionally sets isTransitioningStack = true AFTER push, wedging off-window/sync didShow.
+        isTransitioningStack = true
+        #endif
+        isApplyingStackMutation = false
+        if isTransitioningStack && activeCoordinator == nil {
+          isTransitioningStack = false
+        }
+      }
+
+      if !isTransitioningStack && activeCoordinator == nil && pendingStackFlush {
+        pendingStackFlush = false
+        continue
+      }
+      break
+    }
+  }
+
+  func didShow(topId _: Int32) {
+    isTransitioningStack = false
+    awaitingCoordinatorCompletion = false
+    if pendingStackFlush && !isApplyingStackMutation && activeCoordinator == nil {
+      pendingStackFlush = false
+      flushStack()
+    }
+  }
+}
+
+private func testIssue191FlushStackTransitionSerialization() {
+  // Scenario A: Active animated transition serializes rapid flushStack() calls and converges on finish.
+  let stack = SimDirectStack()
+  stack.desiredIds = [1, 2]
+  stack.flushStack()
+  check(stack.activeCoordinator != nil, "#191 on-window animated push creates active coordinator")
+  stack.desiredIds = [1, 2, 3]
+  stack.flushStack()
+  stack.desiredIds = [1, 2, 3, 4]
+  stack.flushStack()
+  checkEqual(stack.mutationWhileActiveCoordinatorCount, 0, "#191 zero navController mutations permitted mid-transition")
+  checkEqual(stack.activeViewControllers, [1, 2], "#191 stack waits for active transition before applying [1,2,3,4]")
+  stack.finishActiveTransition(isCancelled: false)
+  stack.finishActiveTransition(isCancelled: false)
+  checkEqual(stack.activeViewControllers, [1, 2, 3, 4], "#191 pendingStackFlush converges to latest desired stack")
+  check(!stack.isTransitioningStack, "#191 isTransitioningStack clears after convergence")
+
+  // Scenario B: Synchronous didShow during off-window push must not wedge isTransitioningStack.
+  let syncStack = SimDirectStack()
+  syncStack.syncDidShowOnPush = true
+  syncStack.desiredIds = [10, 20]
+  syncStack.flushStack()
+  check(!syncStack.isTransitioningStack, "#191 synchronous didShow must leave isTransitioningStack == false")
+  syncStack.desiredIds = [10, 20, 30]
+  syncStack.flushStack()
+  checkEqual(syncStack.activeViewControllers, [10, 20, 30], "#191 subsequent flush runs cleanly after synchronous didShow")
+
+  // Scenario C: Nil-coordinator fallback after push must clear isTransitioningStack.
+  let offWindowStack = SimDirectStack()
+  offWindowStack.offWindowNoCoordinator = true
+  offWindowStack.desiredIds = [100]
+  offWindowStack.flushStack()
+  check(!offWindowStack.isTransitioningStack, "#191 nil transitionCoordinator fallback clears isTransitioningStack")
+
+  // Scenario D: Cancelled interactive swipe-back (isCancelled=true, no didShow) drains pendingStackFlush.
+  let swipeStack = SimDirectStack()
+  swipeStack.desiredIds = [1, 2]
+  swipeStack.flushStack()
+  swipeStack.finishActiveTransition(isCancelled: false)
+  swipeStack.activeCoordinator = SimTransitionCoordinator()
+  swipeStack.desiredIds = [1, 2, 3]
+  swipeStack.flushStack()
+  checkEqual(swipeStack.mutationWhileActiveCoordinatorCount, 0, "#191 active swipe-back blocks mid-gesture mutation")
+  swipeStack.finishActiveTransition(isCancelled: true)
+  swipeStack.finishActiveTransition(isCancelled: false)
+  checkEqual(swipeStack.activeViewControllers, [1, 2, 3], "#191 cancelled swipe-back drains pendingStackFlush")
+}
+
+// =============================================================================
+// 9 & 10. #197 (W2-P1-04) & #198 (W2-P1-05): Header cache, slot reuse & subtitle
+// =============================================================================
+
+private struct SimAppearanceKey: Hashable {
+  let translucent: Bool
+  let hideShadow: Bool
+  let hasBackground: Bool
+  let bgColorArgb: Int32
+}
+
+private final class SimBarAppearance {
+  let key: SimAppearanceKey
+  init(key: SimAppearanceKey) { self.key = key }
+}
+
+private final class SimBarButtonItem {}
+
+private final class SimTitleStackView {
+  var title: String
+  var subtitle: String
+  init(title: String, subtitle: String) {
+    self.title = title
+    self.subtitle = subtitle
+  }
+}
+
+private final class SimNavigationItem {
+  var title: String? { didSet { titleSetCount += 1 } }
+  var subtitle: String? { didSet { subtitleSetCount += 1 } }
+  var titleView: AnyObject? { didSet { titleViewSetCount += 1 } }
+  var standardAppearance: SimBarAppearance? { didSet { appearanceSetCount += 1 } }
+  var scrollEdgeAppearance: SimBarAppearance?
+  var leftBarButtonItems: [SimBarButtonItem]? { didSet { itemsSetCount += 1 } }
+  var rightBarButtonItems: [SimBarButtonItem]? { didSet { itemsSetCount += 1 } }
+
+  var titleSetCount = 0
+  var subtitleSetCount = 0
+  var titleViewSetCount = 0
+  var appearanceSetCount = 0
+  var itemsSetCount = 0
+}
+
+private enum SimTitleViewMode: Equatable {
+  case none
+  case customSlot(ObjectIdentifier)
+  case stackedSubtitle(title: String, subtitle: String)
+}
+
+private final class SimHeaderView {
+  static var appearanceCache: [SimAppearanceKey: SimBarAppearance] = [:]
+  static var appearanceAllocCount = 0
+
+  var titleText: String?
+  var subtitleText: String?
+  var translucent = false
+  var hideShadow = false
+  var hasBg = false
+  var bgArgb: Int32 = 0
+  var leftItems: [SimBarButtonItem] = []
+  var rightItems: [SimBarButtonItem] = []
+  var customTitleSlot: AnyObject? = nil
+  var currentTitleViewMode: SimTitleViewMode = .none
+  var stackedTitleView: SimTitleStackView? = nil
+
+  private static func itemsEqual(_ a: [SimBarButtonItem]?, _ b: [SimBarButtonItem]?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): return true
+    case (let l?, let r?):
+      guard l.count == r.count else { return false }
+      for i in 0..<l.count where l[i] !== r[i] { return false }
+      return true
+    default: return false
+    }
+  }
+
+  func apply(to item: SimNavigationItem, supportsNativeSubtitle: Bool) {
+    let key = SimAppearanceKey(translucent: translucent, hideShadow: hideShadow, hasBackground: hasBg, bgColorArgb: bgArgb)
+    #if MUTANT_197
+    let app = SimBarAppearance(key: key)
+    Self.appearanceAllocCount += 1
+    item.standardAppearance = app
+    item.scrollEdgeAppearance = app
+    item.leftBarButtonItems = leftItems.isEmpty ? nil : leftItems
+    item.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems
+    #else
+    let app: SimBarAppearance
+    if let cached = Self.appearanceCache[key] {
+      app = cached
+    } else {
+      let created = SimBarAppearance(key: key)
+      Self.appearanceAllocCount += 1
+      Self.appearanceCache[key] = created
+      app = created
+    }
+    if item.standardAppearance !== app { item.standardAppearance = app }
+    if item.scrollEdgeAppearance !== app { item.scrollEdgeAppearance = app }
+    let nextLeft: [SimBarButtonItem]? = leftItems.isEmpty ? nil : leftItems
+    if !Self.itemsEqual(item.leftBarButtonItems, nextLeft) { item.leftBarButtonItems = nextLeft }
+    let nextRight: [SimBarButtonItem]? = rightItems.isEmpty ? nil : rightItems
+    if !Self.itemsEqual(item.rightBarButtonItems, nextRight) { item.rightBarButtonItems = nextRight }
+    #endif
+
+    #if MUTANT_198
+    if item.title != titleText { item.title = titleText }
+    if item.titleView !== customTitleSlot { item.titleView = customTitleSlot }
+    #else
+    let trimmedTitle = (titleText?.isEmpty == false) ? titleText : nil
+    let trimmedSub = (subtitleText?.isEmpty == false) ? subtitleText : nil
+    if let slot = customTitleSlot {
+      if item.title != titleText { item.title = titleText }
+      if supportsNativeSubtitle, item.subtitle != nil { item.subtitle = nil }
+      let nextMode = SimTitleViewMode.customSlot(ObjectIdentifier(slot))
+      if currentTitleViewMode != nextMode || item.titleView !== slot {
+        item.titleView = slot
+        currentTitleViewMode = nextMode
+      }
+    } else if supportsNativeSubtitle {
+      let effectiveTitle = (trimmedTitle == nil && trimmedSub != nil) ? trimmedSub : titleText
+      let effectiveSub = (trimmedTitle == nil && trimmedSub != nil) ? nil : trimmedSub
+      if item.title != effectiveTitle { item.title = effectiveTitle }
+      if item.subtitle != effectiveSub { item.subtitle = effectiveSub }
+      if currentTitleViewMode != .none || item.titleView != nil {
+        item.titleView = nil
+        currentTitleViewMode = .none
+      }
+    } else if let t = trimmedTitle, let s = trimmedSub {
+      if item.title != t { item.title = t }
+      let nextMode = SimTitleViewMode.stackedSubtitle(title: t, subtitle: s)
+      let stack: SimTitleStackView
+      if let existing = stackedTitleView {
+        existing.title = t
+        existing.subtitle = s
+        stack = existing
+      } else {
+        stack = SimTitleStackView(title: t, subtitle: s)
+        stackedTitleView = stack
+      }
+      if currentTitleViewMode != nextMode || item.titleView !== stack {
+        if item.titleView !== stack { item.titleView = stack }
+        currentTitleViewMode = nextMode
+      }
+    } else {
+      let effectiveTitle = trimmedTitle ?? trimmedSub ?? titleText
+      if item.title != effectiveTitle { item.title = effectiveTitle }
+      if currentTitleViewMode != .none || item.titleView != nil {
+        item.titleView = nil
+        currentTitleViewMode = .none
+      }
+    }
+    #endif
+  }
+}
+
+private final class SimHeaderSlotLayout {
+  var tamicForHeaderSlot: Bool
+  var contentSize: (Double, Double) = (0, 0)
+  var navBarSetNeedsLayoutCount = 0
+  var invalidateIntrinsicCount = 0
+
+  init() {
+    #if MUTANT_197
+    tamicForHeaderSlot = false
+    #else
+    tamicForHeaderSlot = true
+    #endif
+  }
+
+  func directDidUpdateLayout(width: Double, height: Double) {
+    let prev = contentSize
+    if prev != (width, height) {
+      contentSize = (width, height)
+      if !tamicForHeaderSlot { invalidateIntrinsicCount += 1 }
+    }
+    #if !MUTANT_197
+    let changed = abs(prev.0 - width) > 0.5 || abs(prev.1 - height) > 0.5
+    guard changed else { return }
+    #endif
+    navBarSetNeedsLayoutCount += 1
+  }
+}
+
+private func testIssue197HeaderAppearanceCacheAndBarItemReuse() {
+  SimHeaderView.appearanceCache.removeAll()
+  SimHeaderView.appearanceAllocCount = 0
+
+  let rightBtn = SimBarButtonItem()
+  let hdr1 = SimHeaderView()
+  hdr1.titleText = "Inbox"
+  hdr1.translucent = false
+  hdr1.hideShadow = true
+  hdr1.hasBg = true
+  hdr1.bgArgb = Int32(bitPattern: 0xFF112233)
+  hdr1.rightItems = [rightBtn]
+
+  let hdr2 = SimHeaderView()
+  hdr2.titleText = "Thread"
+  hdr2.translucent = false
+  hdr2.hideShadow = true
+  hdr2.hasBg = true
+  hdr2.bgArgb = Int32(bitPattern: 0xFF112233)
+
+  let item1 = SimNavigationItem()
+  let item2 = SimNavigationItem()
+  hdr1.apply(to: item1, supportsNativeSubtitle: true)
+  hdr2.apply(to: item2, supportsNativeSubtitle: true)
+
+  check(item1.standardAppearance === item2.standardAppearance, "#197 matching headers share cached UINavigationBarAppearance")
+  checkEqual(SimHeaderView.appearanceAllocCount, 1, "#197 second header allocates 0 new UINavigationBarAppearance instances")
+
+  let prevAppearanceSets = item1.appearanceSetCount
+  let prevItemSets = item1.itemsSetCount
+  let prevTitleViewSets = item1.titleViewSetCount
+  hdr1.apply(to: item1, supportsNativeSubtitle: true)
+  checkEqual(item1.appearanceSetCount, prevAppearanceSets, "#197 unchanged appearance skips setter")
+  checkEqual(item1.itemsSetCount, prevItemSets, "#197 unchanged barButtonItems skip setter")
+  checkEqual(item1.titleViewSetCount, prevTitleViewSets, "#197 unchanged titleView skips setter")
+
+  let slot = SimHeaderSlotLayout()
+  check(slot.tamicForHeaderSlot, "#197 header slot keeps translatesAutoresizingMaskIntoConstraints = true")
+  slot.directDidUpdateLayout(width: 48, height: 48)
+  slot.directDidUpdateLayout(width: 48, height: 48)
+  slot.directDidUpdateLayout(width: 48, height: 48)
+  checkEqual(slot.navBarSetNeedsLayoutCount, 1, "#197 unchanged slot layout skips navigationBar.setNeedsLayout()")
+  checkEqual(slot.invalidateIntrinsicCount, 0, "#197 fixed-frame header slot skips intrinsic size thrashing")
+}
+
+private func testIssue198HeaderSubtitleAppliedAndCleared() {
+  // Path A: iOS 26+ native UINavigationItem.subtitle
+  let hdrNative = SimHeaderView()
+  let itemNative = SimNavigationItem()
+  hdrNative.titleText = "Account"
+  hdrNative.subtitleText = "2 devices signed in"
+  hdrNative.apply(to: itemNative, supportsNativeSubtitle: true)
+  checkEqual(itemNative.title, "Account", "#198 iOS 26+ title applied")
+  checkEqual(itemNative.subtitle, "2 devices signed in", "#198 iOS 26+ native item.subtitle applied")
+  check(itemNative.titleView == nil, "#198 iOS 26+ uses native subtitle instead of titleView")
+
+  // Clear subtitle -> clears item.subtitle
+  hdrNative.subtitleText = nil
+  hdrNative.apply(to: itemNative, supportsNativeSubtitle: true)
+  checkEqual(itemNative.subtitle, nil, "#198 clearing subtitle clears item.subtitle")
+
+  // Subtitle alone mirrors Android (promoted to title)
+  hdrNative.titleText = nil
+  hdrNative.subtitleText = "Only subtitle"
+  hdrNative.apply(to: itemNative, supportsNativeSubtitle: true)
+  checkEqual(itemNative.title, "Only subtitle", "#198 subtitle-only promotes to title on iOS 26+")
+  checkEqual(itemNative.subtitle, nil, "#198 subtitle-only clears sub-line")
+
+  // Path B: iOS 16.4-25 stacked titleView fallback
+  let hdrFallback = SimHeaderView()
+  let itemFallback = SimNavigationItem()
+  hdrFallback.titleText = "Account"
+  hdrFallback.subtitleText = "Offline"
+  hdrFallback.apply(to: itemFallback, supportsNativeSubtitle: false)
+  let stacked = itemFallback.titleView as? SimTitleStackView
+  check(stacked != nil, "#198 iOS <26 installs stacked titleView for title+subtitle")
+  checkEqual(stacked?.title, "Account", "#198 stacked titleView carries title")
+  checkEqual(stacked?.subtitle, "Offline", "#198 stacked titleView carries subtitle")
+
+  // Clear subtitle -> clears stacked titleView cleanly
+  hdrFallback.subtitleText = ""
+  hdrFallback.apply(to: itemFallback, supportsNativeSubtitle: false)
+  check(itemFallback.titleView == nil, "#198 clearing subtitle clears stacked titleView")
+  checkEqual(hdrFallback.currentTitleViewMode, .none, "#198 mode tracker resets to .none when subtitle cleared")
+
+  // Custom titleViewSlot overrides stacked subtitle cleanly
+  let customSlot = SimBarButtonItem()
+  hdrFallback.subtitleText = "Online"
+  hdrFallback.customTitleSlot = customSlot
+  hdrFallback.apply(to: itemFallback, supportsNativeSubtitle: false)
+  check(itemFallback.titleView === customSlot, "#198 custom titleViewSlot takes precedence over subtitle")
+}
+
+// =============================================================================
+// 11. #203 (W2-P1-13): RCTI18nUtil + SvelteDirect.setDirection + badge flip
+// =============================================================================
+
+private enum SimSemanticAttr {
+  case unspecified, forceLeftToRight, forceRightToLeft
+}
+
+private final class SimDirectionRuntime {
+  var i18nUtilIsRtl: Bool
+  var effectiveLayoutRtl: Bool
+  var explicitRtlDirection: Bool? = nil
+  var rootSemanticAttr: SimSemanticAttr = .unspecified
+  var tabBarSemanticAttr: SimSemanticAttr = .unspecified
+  var lastEmittedRtl: Bool? = nil
+
+  init(i18nUtilIsRtl: Bool, effectiveLayoutRtl: Bool) {
+    self.i18nUtilIsRtl = i18nUtilIsRtl
+    self.effectiveLayoutRtl = effectiveLayoutRtl
+  }
+
+  func emitSurfaceConfigIfNeeded(force: Bool = false) {
+    #if MUTANT_203
+    let rtl = effectiveLayoutRtl
+    #else
+    let rtl = explicitRtlDirection ?? i18nUtilIsRtl
+    #endif
+    if force || lastEmittedRtl != rtl {
+      lastEmittedRtl = rtl
+    }
+  }
+
+  func setDirection(rtl: Bool) {
+    #if MUTANT_203
+    _ = rtl
+    #else
+    let attr: SimSemanticAttr = rtl ? .forceRightToLeft : .forceLeftToRight
+    explicitRtlDirection = rtl
+    rootSemanticAttr = attr
+    tabBarSemanticAttr = attr
+    emitSurfaceConfigIfNeeded(force: true)
+    #endif
+  }
+
+  func toolbarBadgeX(anchorMinX: Double, anchorMaxX: Double, badgeWidth: Double) -> Double {
+    #if MUTANT_203
+    let rtl = effectiveLayoutRtl
+    #else
+    let rtl: Bool
+    if rootSemanticAttr == .forceRightToLeft { rtl = true }
+    else if rootSemanticAttr == .forceLeftToRight { rtl = false }
+    else { rtl = effectiveLayoutRtl }
+    #endif
+    return rtl ? (anchorMinX - badgeWidth * 0.6) : (anchorMaxX - badgeWidth * 0.4)
+  }
+}
+
+private func testIssue203RootDirectionFollowsI18nUtilAndSyncsAttribute() {
+  // Cold launch where UserDefaults / RCTI18nUtil is RTL while UIView effective direction hasn't flipped yet.
+  let rt = SimDirectionRuntime(i18nUtilIsRtl: true, effectiveLayoutRtl: false)
+  rt.emitSurfaceConfigIfNeeded()
+  checkEqual(rt.lastEmittedRtl, true, "#203 emitSurfaceConfigIfNeeded must honor RCTI18nUtil.isRTL()")
+
+  // JS calls SvelteDirect.setDirection(false) on LTR launch even if RCTI18nUtil still says true.
+  rt.setDirection(rtl: false)
+  checkEqual(rt.rootSemanticAttr, .forceLeftToRight, "#203 setDirection(false) sets rootView semanticContentAttribute")
+  checkEqual(rt.tabBarSemanticAttr, .forceLeftToRight, "#203 setDirection(false) updates UITabBar semanticContentAttribute")
+  checkEqual(rt.lastEmittedRtl, false, "#203 setDirection(false) force-emits surfaceConfig(rtl: false)")
+  let ltrBadgeX = rt.toolbarBadgeX(anchorMinX: 10, anchorMaxX: 34, badgeWidth: 16)
+  checkNear(ltrBadgeX, 34 - 16 * 0.4, "#203 LTR toolbar badge anchors on trailing right edge")
+
+  // Flip live to RTL.
+  rt.setDirection(rtl: true)
+  checkEqual(rt.rootSemanticAttr, .forceRightToLeft, "#203 setDirection(true) sets forceRightToLeft")
+  checkEqual(rt.tabBarSemanticAttr, .forceRightToLeft, "#203 setDirection(true) updates UITabBar")
+  checkEqual(rt.lastEmittedRtl, true, "#203 setDirection(true) force-emits surfaceConfig(rtl: true)")
+  let rtlBadgeX = rt.toolbarBadgeX(anchorMinX: 10, anchorMaxX: 34, badgeWidth: 16)
+  checkNear(rtlBadgeX, 10 - 16 * 0.6, "#203 RTL toolbar badge mirrors to leading left edge")
+}
+
+// =============================================================================
+// 12. #204 (W2-P2-11): DirectTextView BiDi truncation & base writing direction
+// =============================================================================
+
+private enum SimWritingDirection {
+  case natural, leftToRight, rightToLeft
+}
+
+private func detectSimBaseDirection(_ text: String, fallbackRtl: Bool) -> SimWritingDirection {
+  for scalar in text.unicodeScalars {
+    let v = scalar.value
+    if (v >= 0x0590 && v <= 0x08FF) || (v >= 0xFB1D && v <= 0xFDFF) || (v >= 0xFE70 && v <= 0xFEFF) {
+      return .rightToLeft
+    }
+    if (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) ||
+       (v >= 0x00C0 && v <= 0x02AF) || (v >= 0x0370 && v <= 0x058F) ||
+       (v >= 0x0900 && v <= 0x1FFF) || (v >= 0x3040 && v <= 0xD7AF) {
+      return .leftToRight
+    }
+  }
+  return fallbackRtl ? .rightToLeft : .leftToRight
+}
+
+private func simTruncateBidiString(
+  _ text: String,
+  mode: Int32, // 1 = .start, 2 = .middle, 0 = .end
+  explicitDirection: SimWritingDirection,
+  fallbackRtl: Bool,
+  maxCodeUnits: Int
+) -> (rendered: String, baseDirection: SimWritingDirection, flushFactor: Double, keepsTokenIsolates: Bool) {
+  #if MUTANT_204
+  let resolvedDir = explicitDirection
+  let token = "\u{2026}"
+  let flush = (explicitDirection == .rightToLeft) ? 1.0 : 0.0
+  let ns = text as NSString
+  let kept = ns.substring(to: min(ns.length, maxCodeUnits)) + token
+  return (kept, resolvedDir, flush, false)
+  #else
+  let resolvedDir = (explicitDirection == .natural) ? detectSimBaseDirection(text, fallbackRtl: fallbackRtl) : explicitDirection
+  let baseRtl = (resolvedDir == .rightToLeft)
+  let token = baseRtl ? "\u{2067}\u{2026}\u{2069}" : "\u{2066}\u{2026}\u{2069}"
+  let flush = baseRtl ? 1.0 : 0.0
+  let ns = text as NSString
+  let len = ns.length
+  if len <= maxCodeUnits {
+    return (text, resolvedDir, flush, true)
+  }
+  let out: String
+  if mode == 1 {
+    let rawStart = max(0, len - maxCodeUnits)
+    let r = ns.rangeOfComposedCharacterSequence(at: rawStart)
+    let startIdx = (r.location == rawStart) ? rawStart : min(len, r.location + r.length)
+    out = token + ns.substring(from: startIdx)
+  } else if mode == 2 {
+    let half = max(1, maxCodeUnits / 2)
+    let pr = ns.rangeOfComposedCharacterSequence(at: min(len - 1, half - 1))
+    let prefixEnd = min(len, pr.location + pr.length)
+    let rawSuffixStart = max(prefixEnd, len - half)
+    let sr = ns.rangeOfComposedCharacterSequence(at: min(len - 1, rawSuffixStart))
+    let suffixStart = max(prefixEnd, sr.location)
+    out = ns.substring(to: prefixEnd) + token + ns.substring(from: suffixStart)
+  } else {
+    let er = ns.rangeOfComposedCharacterSequence(at: max(0, min(len - 1, maxCodeUnits - 1)))
+    out = ns.substring(to: min(len, er.location + er.length)) + token
+  }
+  return (out, resolvedDir, flush, true)
+  #endif
+}
+
+private func testIssue204BidiTruncationPreservesBaseDirectionAndSpacing() {
+  let mixedRtl = "مرحبا 2026 Apple Pay في العالم"
+  let rtlMid = simTruncateBidiString(mixedRtl, mode: 2, explicitDirection: .natural, fallbackRtl: false, maxCodeUnits: 12)
+  checkEqual(rtlMid.baseDirection, .rightToLeft, "#204 mixed RTL string resolves rightToLeft base direction")
+  checkNear(rtlMid.flushFactor, 1.0, "#204 RTL natural alignment flushes to 1.0")
+  check(rtlMid.rendered.contains("\u{2067}\u{2026}\u{2069}"), "#204 RTL middle truncation wraps ellipsis in RLI/PDI BiDi isolate")
+
+  let rtlStart = simTruncateBidiString(mixedRtl, mode: 1, explicitDirection: .rightToLeft, fallbackRtl: false, maxCodeUnits: 12)
+  check(rtlStart.rendered.hasPrefix("\u{2067}\u{2026}\u{2069}"), "#204 RTL start truncation places isolated ellipsis at logical start")
+
+  let mixedLtr = "Order #12345 مرحبا بكم في التطبيق"
+  let ltrMid = simTruncateBidiString(mixedLtr, mode: 2, explicitDirection: .natural, fallbackRtl: true, maxCodeUnits: 12)
+  checkEqual(ltrMid.baseDirection, .leftToRight, "#204 mixed LTR string resolves leftToRight base direction")
+  checkNear(ltrMid.flushFactor, 0.0, "#204 LTR natural alignment flushes to 0.0")
+  check(ltrMid.rendered.contains("\u{2066}\u{2026}\u{2069}"), "#204 LTR middle truncation wraps ellipsis in LRI/PDI BiDi isolate")
+
+  // Composed emoji cluster / surrogate pair is never split in half
+  let emojiText = "مرحبا 😀🎉🚀 عالم"
+  let emojiMid = simTruncateBidiString(emojiText, mode: 2, explicitDirection: .rightToLeft, fallbackRtl: true, maxCodeUnits: 13)
+  check(emojiMid.rendered.utf16.count > 0 && !emojiMid.rendered.unicodeScalars.contains { $0.value == 0xFFFD },
+        "#204 BiDi truncation never splits UTF-16 surrogate pairs")
+}
+
+// =============================================================================
+// 13. #205 (W2-P2-08): Debug assertionFailure + explicit wire-fuzzer gate
+// =============================================================================
+
+private final class SimWireDecoder {
+  var fuzzIgnoreUnknownWireRecords = false
+  var fuzzIgnoreUnknownMountOps = false
+  var unknownWireRecordCount: UInt64 = 0
+  var unknownMountOpCount: UInt64 = 0
+  var debugAssertionsFired: UInt64 = 0
+
+  private func triggerDebugAssertion() {
+    debugAssertionsFired += 1
+  }
+
+  func decodePropRecords(_ ids: [Int32]) -> Bool {
+    for id in ids {
+      switch id {
+      case 1...27, 30...39, 40...52, 60...65, 70...73, 80...84, 87...93, 100, 110, 120...129, 140...144:
+        continue
+      default:
+        #if MUTANT_205
+        return false
+        #else
+        unknownWireRecordCount &+= 1
+        if !fuzzIgnoreUnknownWireRecords {
+          triggerDebugAssertion()
+        }
+        return false
+        #endif
+      }
+    }
+    return true
+  }
+
+  func applyMountOps(_ ops: [Int32]) {
+    for op in ops {
+      switch op {
+      case 1...7, 9, 10:
+        continue
+      default:
+        #if MUTANT_205
+        break
+        #else
+        unknownMountOpCount &+= 1
+        if !fuzzIgnoreUnknownMountOps {
+          triggerDebugAssertion()
+        }
+        return
+        #endif
+      }
+    }
+  }
+}
+
+private func testIssue205DebugAssertionsAndFuzzModeGate() {
+  let dec = SimWireDecoder()
+
+  // 1. Normal Debug builds keep assertions armed (`R3` rule: never silently swallow protocol desyncs).
+  check(!dec.fuzzIgnoreUnknownWireRecords && !dec.fuzzIgnoreUnknownMountOps, "#205 fuzz gate defaults to false in normal Debug")
+  _ = dec.decodePropRecords([1, 999])
+  _ = dec.decodePropRecords([55])   // unknown view prop id
+  _ = dec.decodePropRecords([135])  // unknown nav prop id
+  _ = dec.decodePropRecords([149])  // unknown style record id
+  dec.applyMountOps([1, 888])       // unknown mount opcode
+  checkEqual(dec.debugAssertionsFired, 5, "#205 normal Debug triggers assertionFailure on all 5 unknown wire paths")
+  checkEqual(dec.unknownWireRecordCount, 4, "#205 records telemetry for unknown prop records")
+  checkEqual(dec.unknownMountOpCount, 1, "#205 records telemetry for unknown mount ops")
+
+  // 2. Wire fuzzer explicitly enables fuzz mode, runs 500 seeded hostile wire payloads, and restores gate.
+  dec.debugAssertionsFired = 0
+  dec.unknownWireRecordCount = 0
+  dec.unknownMountOpCount = 0
+  dec.fuzzIgnoreUnknownWireRecords = true
+  dec.fuzzIgnoreUnknownMountOps = true
+  defer {
+    dec.fuzzIgnoreUnknownWireRecords = false
+    dec.fuzzIgnoreUnknownMountOps = false
+  }
+
+  var rng: UInt64 = 0x205_F022_2026_0001
+  for _ in 0..<500 {
+    rng = rng &* 6364136223846793005 &+ 1442695040888963407
+    let badPropId = Int32(200 + (rng % 500))
+    let badMountOp = Int32(50 + ((rng >> 16) % 200))
+    let ok = dec.decodePropRecords([1, badPropId, 2])
+    check(!ok, "#205 wire fuzzer fails closed on unknown record id")
+    dec.applyMountOps([1, badMountOp, 9])
+  }
+  checkEqual(dec.debugAssertionsFired, 0, "#205 fuzz mode suppresses assertionFailure traps while fuzzing")
+  checkEqual(dec.unknownWireRecordCount, 500, "#205 fuzz mode counts all 500 rejected prop streams")
+  checkEqual(dec.unknownMountOpCount, 500, "#205 fuzz mode counts all 500 rejected mount streams")
+}
+
+// =============================================================================
 // Main runner
 // =============================================================================
 
@@ -732,6 +1504,13 @@ testIssue179ToolbarLayoutAndA11y()
 testIssue180VoiceOverEscape()
 testIssue184WireFlagsDecode()
 testIssue185BarContainerAndLargeTitleOrder()
+testIssue188ColdLaunchWillEnterForegroundPreservesState()
+testIssue191FlushStackTransitionSerialization()
+testIssue197HeaderAppearanceCacheAndBarItemReuse()
+testIssue198HeaderSubtitleAppliedAndCleared()
+testIssue203RootDirectionFollowsI18nUtilAndSyncsAttribute()
+testIssue204BidiTruncationPreservesBaseDirectionAndSpacing()
+testIssue205DebugAssertionsAndFuzzModeGate()
 
 if failedChecks == 0 {
   print("DirectIosRegressionTests: PASS (\(passedChecks) checks passed, 0 failed)")

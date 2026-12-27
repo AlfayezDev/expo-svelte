@@ -18,12 +18,16 @@ class CoreDecodedProps {
   var rot: Float = 0f
   var hasTransform: Boolean = false
   var textSeen: Boolean = false
+  var blurIntensity: Float = 0f
+  var blurTint: String? = null
+  var hasBlurConfig: Boolean = false
 
   fun reset() {
     bg = 0; hasBg = false
     opacity = 1f; hasOpacity = false
     tx = 0f; ty = 0f; sx = 1f; sy = 1f; rot = 0f; hasTransform = false
     textSeen = false
+    blurIntensity = 0f; blurTint = null; hasBlurConfig = false
   }
 }
 
@@ -40,6 +44,7 @@ object CoreWireDecoder {
     strings: Array<String>,
     out: CoreDecodedProps,
     skipStringBoundsCheck: Boolean = false,
+    skipBlurConfig: Boolean = false,
   ): Int {
     out.reset()
     if (nProps < 0 || startOffset < 0) return -1
@@ -154,6 +159,15 @@ object CoreWireDecoder {
           if (!validStr(ops[i + 12])) return -1
           i += 13
         }
+        91 -> {
+          if (skipBlurConfig) return -1
+          if (!need(2)) return -1
+          out.blurIntensity = Float.fromBits(ops[i++])
+          val tIdx = ops[i++]
+          if (!validStr(tIdx)) return -1
+          out.blurTint = if (tIdx >= 0) strings[tIdx] else null
+          out.hasBlurConfig = true
+        }
         92 -> {
           if (!need(2)) return -1
           if (!validStr(ops[i++])) return -1
@@ -244,6 +258,10 @@ interface ViewBackend {
   fun destroyView(slot: Int, kind: Int)
   fun onClearTouchTarget(slot: Int)
   fun onFirstMountApplied(surfaceId: Int)
+  fun isLeavingScreen(slot: Int): Boolean = false
+  fun isAttachedToWindow(slot: Int): Boolean = true
+  fun onScreenImmediateDelete(slot: Int) {}
+  fun onStackDestroy(slot: Int) {}
 }
 
 /** Optional foreign-slot lifecycle observer used by [SimViewBackend] in pure-JVM DST. */

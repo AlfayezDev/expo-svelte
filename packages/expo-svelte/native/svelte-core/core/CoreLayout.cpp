@@ -1251,8 +1251,8 @@ void DirectEngineCore::updateScrollOffset(int32_t tag, float offsetXDp, float of
   std::lock_guard<std::mutex> lock(scrollMutex_);
   if (slot < scrollOffsetTag_.size()) {
     scrollOffsetTag_[slot] = tag;
-    scrollOffsetX_[slot] = sanitizeFloat(offsetXDp);
-    scrollOffsetY_[slot] = sanitizeFloat(offsetYDp);
+    scrollOffsetX_[slot] = clampFinite(offsetXDp, -1e6f, 1e6f, 0.f);
+    scrollOffsetY_[slot] = clampFinite(offsetYDp, -1e6f, 1e6f, 0.f);
   }
 }
 
@@ -1270,8 +1270,8 @@ void DirectEngineCore::updateListItemOffsets(
     const uint16_t slot = slotOfTag(t);
     if (slot < cap) {
       listPlacedTag_[slot] = t;
-      listPlacedXDp_[slot] = sanitizeFloat(xDp[i]);
-      listPlacedYDp_[slot] = sanitizeFloat(yDp[i]);
+      listPlacedXDp_[slot] = clampFinite(xDp[i], -1e6f, 1e6f, 0.f);
+      listPlacedYDp_[slot] = clampFinite(yDp[i], -1e6f, 1e6f, 0.f);
     }
   }
 }
@@ -1282,10 +1282,10 @@ void DirectEngineCore::setAnimatedTransform(int32_t tag, float txDp, float tyDp,
   std::lock_guard<std::mutex> lock(scrollMutex_);
   if (slot < animTransformTag_.size()) {
     animTransformTag_[slot] = tag;
-    animTxDp_[slot] = sanitizeFloat(txDp);
-    animTyDp_[slot] = sanitizeFloat(tyDp);
-    animSx_[slot] = sanitizeFloat(sx);
-    animSy_[slot] = sanitizeFloat(sy);
+    animTxDp_[slot] = clampFinite(txDp, -1e6f, 1e6f, 0.f);
+    animTyDp_[slot] = clampFinite(tyDp, -1e6f, 1e6f, 0.f);
+    animSx_[slot] = clampFinite(sx, -1e4f, 1e4f, 1.f);
+    animSy_[slot] = clampFinite(sy, -1e4f, 1e4f, 1.f);
   }
 }
 
@@ -1337,16 +1337,16 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
   if (includeTransform) {
     const bool hasAnim = slot < animTransformTag_.size() && animTransformTag_[slot] == tag;
     const auto &p = props_[slot];
-    const float tx = hasAnim ? animTxDp_[slot] : p.txDp;
-    const float ty = hasAnim ? animTyDp_[slot] : p.tyDp;
-    const float sx = hasAnim ? animSx_[slot] : p.sx;
-    const float sy = hasAnim ? animSy_[slot] : p.sy;
+    const float tx = clampFinite(hasAnim ? animTxDp_[slot] : p.txDp, -1e6f, 1e6f, 0.f);
+    const float ty = clampFinite(hasAnim ? animTyDp_[slot] : p.tyDp, -1e6f, 1e6f, 0.f);
+    const float sx = clampFinite(hasAnim ? animSx_[slot] : p.sx, -1e4f, 1e4f, 1.f);
+    const float sy = clampFinite(hasAnim ? animSy_[slot] : p.sy, -1e4f, 1e4f, 1.f);
     const float cx = x + w * 0.5f;
     const float cy = y + h * 0.5f;
-    w *= std::abs(sx);
-    h *= std::abs(sy);
-    x = cx - w * 0.5f + tx;
-    y = cy - h * 0.5f + ty;
+    w = clampFinite(w * std::abs(sx), 0.f, 1e9f, 0.f);
+    h = clampFinite(h * std::abs(sy), 0.f, 1e9f, 0.f);
+    x = clampFinite(cx - w * 0.5f + tx, -1e9f, 1e9f, 0.f);
+    y = clampFinite(cy - h * 0.5f + ty, -1e9f, 1e9f, 0.f);
   }
 
   uint32_t cur = arena_.parentOf(slot);
@@ -1362,10 +1362,10 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
     if (includeTransform) {
       const int32_t pTag = arena_.tagOf(ps);
       const bool hasAnim = ps < animTransformTag_.size() && animTransformTag_[ps] == pTag;
-      const float pTx = hasAnim ? animTxDp_[ps] : props_[ps].txDp;
-      const float pTy = hasAnim ? animTyDp_[ps] : props_[ps].tyDp;
-      const float pSx = hasAnim ? animSx_[ps] : props_[ps].sx;
-      const float pSy = hasAnim ? animSy_[ps] : props_[ps].sy;
+      const float pTx = clampFinite(hasAnim ? animTxDp_[ps] : props_[ps].txDp, -1e6f, 1e6f, 0.f);
+      const float pTy = clampFinite(hasAnim ? animTyDp_[ps] : props_[ps].tyDp, -1e6f, 1e6f, 0.f);
+      const float pSx = clampFinite(hasAnim ? animSx_[ps] : props_[ps].sx, -1e4f, 1e4f, 1.f);
+      const float pSy = clampFinite(hasAnim ? animSy_[ps] : props_[ps].sy, -1e4f, 1e4f, 1.f);
       if (pSx != 1.f || pSy != 1.f) {
         const float pw = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetWidth(ygNodes_[ps])) : 0.f;
         const float ph = ygNodes_[ps] ? sanitizeFloat(YGNodeLayoutGetHeight(ygNodes_[ps])) : 0.f;
@@ -1373,13 +1373,13 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
         const float pcy = ph * 0.5f;
         const float absSx = std::abs(pSx);
         const float absSy = std::abs(pSy);
-        x = pcx + (x - pcx) * pSx - (pSx < 0.f ? w * absSx : 0.f);
-        y = pcy + (y - pcy) * pSy - (pSy < 0.f ? h * absSy : 0.f);
-        w *= absSx;
-        h *= absSy;
+        x = clampFinite(pcx + (x - pcx) * pSx - (pSx < 0.f ? w * absSx : 0.f), -1e9f, 1e9f, 0.f);
+        y = clampFinite(pcy + (y - pcy) * pSy - (pSy < 0.f ? h * absSy : 0.f), -1e9f, 1e9f, 0.f);
+        w = clampFinite(w * absSx, 0.f, 1e9f, 0.f);
+        h = clampFinite(h * absSy, 0.f, 1e9f, 0.f);
       }
-      x += pTx;
-      y += pTy;
+      x = clampFinite(x + pTx, -1e9f, 1e9f, 0.f);
+      y = clampFinite(y + pTy, -1e9f, 1e9f, 0.f);
     }
     if (ygNodes_[ps] != nullptr) {
       const int32_t pTag = arena_.tagOf(ps);
@@ -1395,7 +1395,7 @@ bool DirectEngineCore::getBoundingClientRect(int32_t tag, bool includeTransform,
     ++hops;
   }
 
-  outRect = LayoutRect{x, y, w, h};
+  outRect = LayoutRect{sanitizeFloat(x), sanitizeFloat(y), sanitizeFloat(w), sanitizeFloat(h)};
   return true;
 }
 

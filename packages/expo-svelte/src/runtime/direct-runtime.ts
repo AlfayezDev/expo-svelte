@@ -24,7 +24,7 @@ import {
   type ForeignSlotAdapter,
   type GlobalDirectEngineJsi,
 } from "../direct/index.ts";
-import { addDirectionListener, getDirection } from "../direction.ts";
+import { addDirectionListener, getDirection, getExplicitDirectionRtl } from "../direction.ts";
 import { mergeHostProps } from "../native-props.ts";
 import renderer, {
   InstantAnimation,
@@ -55,6 +55,8 @@ export interface DirectEngineModuleLike {
   setNativeProps?(tag: number, props: Record<string, unknown>): void;
   /** Android: the mode the native header, tab bar, toolbar and system bars draw in. */
   setColorScheme?(dark: boolean): boolean;
+  /** Updates native root semantic direction (`DirectRootView.semanticContentAttribute`, `DirectTabBar`, etc.). */
+  setDirection?(rtl: boolean): void;
 }
 
 export interface DirectRuntimeOptions {
@@ -372,6 +374,8 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
 
     platformStyle: options.platformStyle,
 
+    onBeforeFlush: () => drainPendingEvents(),
+
     untrack,
   };
 
@@ -541,7 +545,12 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
       if (typeof payload.heightDp === "number" && payload.heightDp > 0) patch.heightDp = payload.heightDp;
       if (typeof payload.density === "number" && payload.density > 0) patch.density = payload.density;
       if (typeof payload.fontScale === "number" && payload.fontScale > 0) patch.fontScale = payload.fontScale;
-      if (typeof payload.rtl === "boolean") patch.rtl = payload.rtl;
+      if (typeof payload.rtl === "boolean") {
+        const explicitRtl = getExplicitDirectionRtl();
+        if (explicitRtl === null || payload.rtl === explicitRtl) {
+          patch.rtl = payload.rtl;
+        }
+      }
       host.setSurfaceConfig(tag, patch);
       return true;
     }
@@ -593,14 +602,20 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   };
 
   const EMPTY_EVENT_PAYLOAD: Record<string, unknown> = Object.freeze({});
+  let drainingEvents = false;
   const drainPendingEvents = (): void => {
-    if (!drainEventsFn) return;
-    const batch = drainEventsFn();
-    for (let i = 0; i < batch.length; i++) {
-      const ev = batch[i]!;
-      if (typeof ev.tag === "number" && typeof ev.name === "string") {
-        handleDirectEvent(ev.tag, ev.name, ev.payload ?? EMPTY_EVENT_PAYLOAD);
+    if (!drainEventsFn || drainingEvents) return;
+    drainingEvents = true;
+    try {
+      const batch = drainEventsFn();
+      for (let i = 0; i < batch.length; i++) {
+        const ev = batch[i]!;
+        if (typeof ev.tag === "number" && typeof ev.name === "string") {
+          handleDirectEvent(ev.tag, ev.name, ev.payload ?? EMPTY_EVENT_PAYLOAD);
+        }
       }
+    } finally {
+      drainingEvents = false;
     }
   };
 
@@ -612,7 +627,9 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
   });
 
   const dirSub = addDirectionListener((ev) => {
-    host.setDirection(ev.direction === "rtl");
+    const rtl = ev.direction === "rtl";
+    engineMod?.setDirection?.(rtl);
+    host.setDirection(rtl);
   });
 
   let transitionHoldActive = false;
@@ -692,7 +709,10 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
         surfaces.delete(rootTag);
         throw error;
       }
-      const config = (options.readWindowConfig ?? defaultReadWindowConfig)();
+      const explicitRtl = getExplicitDirectionRtl();
+      const rawConfig = (options.readWindowConfig ?? defaultReadWindowConfig)();
+      const config = explicitRtl !== null && rawConfig.rtl !== explicitRtl ? { ...rawConfig, rtl: explicitRtl } : rawConfig;
+      engineMod?.setDirection?.(config.rtl);
       host.startSurface(rootTag, rootNode, config);
       drainPendingEvents();
       return instance;

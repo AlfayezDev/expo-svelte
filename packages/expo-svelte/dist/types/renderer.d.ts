@@ -303,6 +303,10 @@ export declare class NativeNode {
     /** Drops the cached snapshot and reports the change to the host. */
     invalidate(reason?: Invalidation): void;
 }
+/** Attaches a caller-owned portal `<native-view>` layer node directly into `<PortalHost>`'s overlay container. */
+export declare function attachPortalLayer(overlay: NativeNode, layerNode: NativeNode, anchor: NativeNode | null): void;
+/** Detaches a caller-owned portal `<native-view>` layer node from `<PortalHost>`'s overlay container. */
+export declare function detachPortalLayer(layerNode: NativeNode): void;
 declare const renderer: import("svelte/renderer").Renderer<{
     fragment: NativeNode;
     element: NativeNode;

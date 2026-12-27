@@ -154,7 +154,7 @@ export const NAV_TAG_NAMES = new Set([
   "native-toolbar-center",
 ]);
 
-export const TRANSPARENT_TAGS = new Set(["native-slot", "native-anchor"]);
+export const TRANSPARENT_TAGS = new Set(["native-slot", "native-anchor", "portal-anchor"]);
 
 export const KIND_BY_TAG: Readonly<Record<string, KindValue>> = {
   "native-view": Kind.View,

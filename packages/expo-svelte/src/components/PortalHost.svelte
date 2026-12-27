@@ -2,7 +2,15 @@
   import { onDestroy, type Snippet } from "svelte";
   import type {} from "../elements.d.ts";
   import { createNativeProps } from "../native-props.ts";
-  import { getPortalEntries, isActivePortalHost, registerPortalHost, topModalPortalIndex, type PortalEntry } from "../portal.svelte.ts";
+  import {
+    getPortalEntries,
+    isActivePortalHost,
+    registerPortalHost,
+    setPortalHostOverlay,
+    topModalPortalIndex,
+    type PortalEntry,
+  } from "../portal.svelte.ts";
+  import type { NativeNode } from "../renderer.ts";
   import PortalScope from "./PortalScope.svelte";
 
   /**
@@ -63,15 +71,27 @@
       accessibilityElementsHidden: obscured,
     };
   }
+
+  function bindOverlay(node: NativeNode): { destroy(): void } {
+    setPortalHostOverlay(host.id, node);
+    return {
+      destroy() {
+        setPortalHostOverlay(host.id, null);
+      },
+    };
+  }
 </script>
 
 {#if children}
   <native-view nativeProps={contentProps}>{@render children()}</native-view>
 {/if}
 {#if entries.length > 0}
-  <native-view nativeProps={overlayProps}>
+  <native-view nativeProps={overlayProps} use:bindOverlay>
+    <portal-anchor></portal-anchor>
     {#each entries as entry, index (entry.id)}
-      <native-view nativeProps={layerProps(entry, index, topModal)}><PortalScope contexts={entry.contexts} children={entry.children} /></native-view>
+      {#if entry.children !== undefined}
+        <native-view nativeProps={layerProps(entry, index, topModal)}><PortalScope contexts={entry.contexts} children={entry.children} /></native-view>
+      {/if}
     {/each}
   </native-view>
 {/if}

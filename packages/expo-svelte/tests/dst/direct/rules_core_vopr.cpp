@@ -858,7 +858,11 @@ void testTextFormatBindings() {
   const int32_t n3 = g.collectDirtyTextWrites(writes, 8);
   assert(n3 == 1 && writes[0].targetTag == 5004 && std::strcmp(writes[0].utf8, "$9,876 USD") == 0);
 
-  // Unbind via wire + releaseOwnedByTag cleanup:
+  // Unbind via wire + collectTagTextWrites + hostile 1e30f/NaN clamp + releaseOwnedByTag cleanup:
+  assert(g.setValue(1, 1e30f));
+  DirtyTextWrite tagW{};
+  assert(g.collectTagTextWrites(5001, &tagW, 1) == 1);
+  assert(tagW.len > 0u && tagW.len < kMaxFormattedTextBytes && std::strlen(tagW.utf8) == tagW.len);
   const int32_t unbindWire[] = {kCmdUnbindTextFormat, 20};
   (void)g.applyBatch(unbindWire, 2, nullptr, 0);
   assert(g.telemetry().textBindingsUsed == 3u);
@@ -1263,9 +1267,240 @@ void testGestureParityAndTwoFingerSlop() {
   std::printf("PASS  rules:gesture-parity-two-finger (#176 simulWithNative + Rotation + 2-step Pinch slop 2.21 + wrap + 0-slop mutant caught)\n");
 }
 
+void runRulesHostileFloatSeed(uint64_t seed, int opsCount) {
+  using namespace motion;
+  using namespace list;
+  using namespace gesture;
+  using namespace swipe;
+
+  const float nanF = std::numeric_limits<float>::quiet_NaN();
+  const float posInf = std::numeric_limits<float>::infinity();
+  const float negInf = -std::numeric_limits<float>::infinity();
+  const float hostile[8] = {nanF, posInf, negInf, -0.0f, 1e30f, -1e30f, 0.f, 123.5f};
+  SplitMix64 rng(seed);
+  auto pickFloat = [&]() noexcept -> float {
+    if ((rng.next() & 3u) != 0u) return hostile[rng.range(0, 5)];
+    return (rng.unit() - 0.5f) * 500.f;
+  };
+
+  GraphState g;
+  for (int32_t id = 1; id <= 16; ++id) (void)g.createValue(id, pickFloat());
+  AnchorState ls;
+  ls.totalCount = 60;
+  SpecStore gs;
+  int32_t seq = 1;
+
+  for (int step = 0; step < opsCount; ++step) {
+    const int32_t kind = rng.range(0, 12);
+    const int32_t id = rng.range(1, 24);
+    const int32_t tag = 0x40020000 + rng.range(1, 16) * 2;
+    if (kind == 0) {
+      (void)g.setValue(id, pickFloat());
+    } else if (kind == 1) {
+      (void)g.startTiming(id, seq++, pickFloat(), pickFloat(), rng.range(0, 4),
+                          pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat());
+    } else if (kind == 2) {
+      (void)g.startSpring(id, seq++, pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+                          pickFloat(), (rng.next() & 1u) != 0u, pickFloat(), pickFloat());
+    } else if (kind == 3) {
+      (void)g.startDecay(id, seq++, pickFloat(), pickFloat(), pickFloat(), pickFloat());
+    } else if (kind == 4) {
+      (void)g.enqueueSequenceTiming(id, seq++, pickFloat(), pickFloat(), rng.range(0, 4),
+                                    pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat());
+      (void)g.enqueueSequenceSpring(id, seq++, pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+                                    (rng.next() & 1u) != 0u, pickFloat(), pickFloat());
+    } else if (kind == 5 && id > 16) {
+      const float ins[2] = {pickFloat(), pickFloat()};
+      const float outs[2] = {pickFloat(), pickFloat()};
+      (void)g.defineDerived(id, rng.range(kOpInterp, kOpScrollThreshold),
+                            rng.range(1, 16), rng.range(1, 16),
+                            pickFloat(), pickFloat(), 2, rng.range(0, 2), ins, outs);
+    } else if (kind == 6) {
+      const float ins[2] = {pickFloat(), pickFloat()};
+      const float outs[2] = {pickFloat(), pickFloat()};
+      const int32_t cols[2] = {0x11223344, static_cast<int32_t>(0xAABBCCDDu)};
+      (void)g.bindProp(rng.range(1, 16), tag, rng.range(1, 21), rng.range(1, 24),
+                       2, rng.range(0, 2), ins, outs, cols);
+    } else if (kind == 7) {
+      const float ops[2] = {pickFloat(), pickFloat()};
+      const float txs[10] = {pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+                             pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat()};
+      const float rads[2] = {pickFloat(), pickFloat()};
+      const int32_t bgs[2] = {0x11000000, static_cast<int32_t>(0xFFFF0000u)};
+      (void)g.startKeyframeTrack(rng.range(1, 8), tag, pickFloat(), pickFloat(),
+                                 rng.range(0, 3), rng.range(0, 4), kTrackAll, 2,
+                                 ops, txs, rads, bgs, bgs);
+    } else if (kind == 8) {
+      (void)g.bindTextFormat(rng.range(1, 8), tag, rng.range(1, 16),
+                             static_cast<uint8_t>(rng.range(0, 6)),
+                             static_cast<uint8_t>(rng.range(0, 31)),
+                             ',', '.', pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+                             "$", 1, "x", 1);
+    } else if (kind == 9) {
+      ls.padStart = pickFloat();
+      ls.padEnd = pickFloat();
+      ls.keyboardInset = pickFloat();
+      ls.estimatedItem = pickFloat();
+      ls.pendingJumpIndex = rng.range(-1, 59);
+      ls.pendingJumpAlign = pickFloat();
+      ls.updatePadStart(pickFloat());
+      MountedItem items[6]{};
+      items[0] = {0, kRoleHeader, -1, 0ULL, pickFloat()};
+      for (int i = 1; i <= 4; ++i) {
+        items[i] = {i, kRoleRow, i - 1, static_cast<uint64_t>(i + 100), pickFloat()};
+      }
+      items[5] = {5, kRoleFooter, -1, 0ULL, pickFloat()};
+      const LayoutResult lr = ls.layout(pickFloat(), items, 6, pickFloat(), pickFloat(), pickFloat());
+      assert(std::isfinite(lr.scrollOffset) && std::isfinite(lr.contentExtent) && std::isfinite(lr.consumedDelta));
+      assert(std::isfinite(ls.anchorOffset) && std::isfinite(ls.lastScrollOffset));
+      for (int32_t pi = 0; pi < lr.placedCount; ++pi) {
+        assert(std::isfinite(lr.placed[pi].start) && std::isfinite(lr.placed[pi].end));
+      }
+      (void)ls.stateDigest64();
+    } else if (kind == 10) {
+      const float pFloats[20] = {
+          pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+          pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+          pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+          pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat(),
+      };
+      const int32_t pInts[10] = {kCmdUpsertPan, rng.range(1, 16), tag, kFlagEnabled, 1,
+                                 1, rng.range(0, 2), 2, rng.range(0, 2), 3};
+      (void)gs.applyBatch(pInts, 10, pFloats, 20);
+      assert(std::isfinite(mapPanDrive(pickFloat(), pickFloat(), rng.range(0, 2),
+                                       pickFloat(), pickFloat(), pickFloat(), pickFloat(), pickFloat())));
+      assert(std::isfinite(clampPinchScale(pickFloat(), pickFloat(), pickFloat(), pickFloat())));
+      assert(std::isfinite(wrapAngleDeltaDeg(pickFloat())));
+    } else {
+      const SpringStep sp = stepSpring(pickFloat(), pickFloat(), pickFloat(), pickFloat());
+      assert(std::isfinite(sp.pos) && std::isfinite(sp.vel));
+    }
+
+    (void)g.step(pickFloat());
+    (void)g.collectDirtyTags();
+    DirtyTextWrite dw[8]{};
+    const int32_t nw = g.collectDirtyTextWrites(dw, 8);
+    for (int32_t wi = 0; wi < nw; ++wi) assert(dw[wi].len < kMaxFormattedTextBytes);
+    TrackSample ts{};
+    g.evaluateTagTracks(tag, ts);
+    assert(std::isfinite(ts.opacity) && std::isfinite(ts.txDp) && std::isfinite(ts.tyDp) &&
+           std::isfinite(ts.sx) && std::isfinite(ts.sy) && std::isfinite(ts.rotDeg) &&
+           std::isfinite(ts.radiusDp));
+    g.clearFinishes();
+    for (int32_t ni = 1; ni <= 24; ++ni) {
+      assert(std::isfinite(g.readValue(ni)));
+    }
+    if ((step % 100) == 0) g.assertInvariants();
+  }
+  g.assertInvariants();
+  (void)g.stateDigest64();
+}
+
+void testIssue199HostileFloatF1AndF3() {
+  using namespace motion;
+  using namespace list;
+  const float nanF = std::numeric_limits<float>::quiet_NaN();
+  const float posInf = std::numeric_limits<float>::infinity();
+  const float negInf = -std::numeric_limits<float>::infinity();
+
+  // F1: clampf, blendArgb, step(NaN) on kAnimTiming/kAnimSpring/kAnimDecay, startDecay(decel=NaN)
+  assert(clampf(nanF, 0.f, 1.f) == 0.f);
+  assert(clampf(negInf, -5.f, 5.f) == -5.f);
+  assert(clampf(posInf, -5.f, 5.f) == 5.f);
+  assert(clampf(1e30f, -5.f, 5.f) == 5.f);
+  (void)blendArgb(static_cast<int32_t>(0xFF112233u), static_cast<int32_t>(0xFF445566u), nanF);
+  (void)blendArgb(static_cast<int32_t>(0xFF112233u), static_cast<int32_t>(0xFF445566u), posInf);
+  (void)blendArgb(static_cast<int32_t>(0xFF112233u), static_cast<int32_t>(0xFF445566u), 1e30f);
+
+  {
+    GraphState g;
+    assert(g.createValue(1, 10.f));
+    assert(g.createValue(2, 20.f));
+    assert(g.createValue(3, 30.f));
+    assert(g.startTiming(1, 1, 100.f, nanF, kEaseBezier, posInf, nanF, posInf, negInf, 1e30f));
+    assert(g.startSpring(2, 2, 200.f, nanF, posInf, 1e30f, nanF, false, posInf, 1e30f));
+    assert(g.startDecay(3, 3, 500.f, nanF, nanF, posInf));
+    (void)g.step(nanF);
+    (void)g.step(posInf);
+    (void)g.step(1e30f);
+    (void)g.step(1.f / 60.f);
+    assert(std::isfinite(g.readValue(1)));
+    assert(std::isfinite(g.readValue(2)));
+    assert(std::isfinite(g.readValue(3)));
+    // Timing & Decay must not stay poisoned by NaN/Inf duration or decel.
+    for (int i = 0; i < 120; ++i) (void)g.step(0.05f);
+    assert(std::isfinite(g.readValue(1)) && std::isfinite(g.readValue(2)) && std::isfinite(g.readValue(3)));
+    assert(g.nodes[1].animKind == kAnimNone);
+    assert(g.nodes[3].animKind == kAnimNone);
+  }
+
+  // F3: ListAnchorCore hostile sizes/params + bit-exact stateDigest64(pendingJumpAlign)
+  {
+    AnchorState a1, a2;
+    a1.totalCount = a2.totalCount = 10;
+    a1.pendingJumpIndex = a2.pendingJumpIndex = 2;
+    a1.pendingJumpAlign = 0.25f;
+    a2.pendingJumpAlign = 0.75f;
+    assert(a1.stateDigest64() != a2.stateDigest64());  // Must hash float bits, not static_cast<uint32_t>(0.25/0.75)==0!
+
+    AnchorState ls;
+    ls.totalCount = 10;
+    ls.estimatedItem = 1e30f;
+    ls.padStart = nanF;
+    ls.padEnd = posInf;
+    ls.keyboardInset = negInf;
+    ls.pendingJumpIndex = 1;
+    ls.pendingJumpAlign = 1e30f;
+    MountedItem items[4] = {
+        {0, kRoleHeader, -1, 0ULL, nanF},
+        {1, kRoleRow, 0, 101ULL, posInf},
+        {2, kRoleRow, 1, 102ULL, 1e30f},
+        {3, kRoleFooter, -1, 0ULL, negInf},
+    };
+    const LayoutResult lr = ls.layout(nanF, items, 4, posInf, negInf, nanF);
+    assert(std::isfinite(lr.scrollOffset) && std::isfinite(lr.contentExtent) && std::isfinite(lr.consumedDelta));
+    for (int32_t i = 0; i < lr.placedCount; ++i) {
+      assert(std::isfinite(lr.placed[i].start) && std::isfinite(lr.placed[i].end));
+    }
+    ls.pendingJumpAlign = nanF;
+    (void)ls.stateDigest64();
+    ls.pendingJumpAlign = 1e30f;
+    (void)ls.stateDigest64();
+  }
+
+  // Pinned regression seeds + 100-seed x 2000-op hostile-float swarm
+  static constexpr uint64_t kPinnedSeeds[3] = {
+      0xfa22202600000001ULL,
+      0xfa2220260000000dULL,
+      0xfa2220260000002aULL,
+  };
+  for (uint64_t ps : kPinnedSeeds) {
+    runRulesHostileFloatSeed(ps, 2000);
+  }
+  for (uint64_t s = 0; s < 100; ++s) {
+    runRulesHostileFloatSeed(0xfa22202610000000ULL + s, 2000);
+  }
+  std::printf("PASS  rules:hostile-float-ubsan (#199 F1+F3 + 3 pinned seeds + 100x2000 hostile-float swarm, 0 UBSan/non-finite hits)\n");
+}
+
+void testRulesHostileFloatMutant35() {
+  using namespace motion;
+  GraphState g;
+  g.setDstMutant(35);
+  assert(g.createValue(1, 0.f));
+  assert(g.startSpring(1, 1, 100.f, 380.f, 36.f, 1.f));
+  // With mutant 35 bypassing NaN clampf, step(NaN) deterministically triggers UBSan float-cast-overflow or NaN poison.
+  (void)g.step(std::numeric_limits<float>::quiet_NaN());
+  assert(std::isfinite(g.readValue(1)));
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc > 1 && std::strcmp(argv[1], "--mutant-float") == 0) {
+    testRulesHostileFloatMutant35();
+    return 0;
+  }
   testMotionGraphCore();
   testMotionTracksFlipAndScrollOps();
   testGestureArenaCore();
@@ -1277,5 +1512,6 @@ int main() {
   testOcclusionAndDemandPools();
   testRulesBoundaryAndEdgeInvariants();
   testGestureParityAndTwoFingerSlop();
+  testIssue199HostileFloatF1AndF3();
   return 0;
 }

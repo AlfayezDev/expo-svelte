@@ -577,6 +577,31 @@ export function createFabricIslandDriver(
     stopForeignSurface(_foreignSurfaceId: number, rootTag: number): void {
       const island = islandsByRootTag.get(rootTag);
       if (!island) return;
+      // Flush `player: null` onto ExpoVideo before holder adoption release & Fabric `completeRoot()` teardown
+      // (`host.ts` skips `setNativeProps` on `Kind.Foreign` and `onDestroy` state updates do not flush before `completeRoot()`).
+      if (island.viewName.includes("ExpoVideo") && island.rootState?.fabricNode && island.holderNode && island.rootState.rnProps.player != null) {
+        island.rawProps = { ...island.rootState.rnProps, player: null };
+        if (island.dirty) {
+          rebuildIsland(island);
+        } else {
+          const config = viewConfigFor(island.viewName, platform);
+          const nextProps = { ...island.rootState.rnProps, player: null };
+          const diff = diffPayload(island.rootState.rnProps, nextProps, config);
+          if (diff !== null) {
+            const updatedNode = binding.cloneNodeWithNewChildrenAndProps(island.rootState.fabricNode, diff);
+            for (const ch of island.rootState.children) {
+              const chState = island.descendants.get(ch);
+              if (chState?.fabricNode) binding.appendChild(updatedNode, chState.fabricNode);
+            }
+            island.rootState.fabricNode = updatedNode;
+            island.rootState.rnProps = nextProps;
+            const nextHolder = binding.cloneNodeWithNewChildren(island.holderNode);
+            binding.appendChild(nextHolder, updatedNode);
+            island.holderNode = nextHolder;
+          }
+        }
+        commitSurface(island.hostSurfaceId);
+      }
       engineModule?.prepareForeignUnmount?.(island.slotTag);
       islandsByRootTag.delete(rootTag);
       const surfSet = islandsBySurface.get(island.hostSurfaceId);

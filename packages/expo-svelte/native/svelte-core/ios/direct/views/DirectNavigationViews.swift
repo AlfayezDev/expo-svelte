@@ -36,9 +36,12 @@ internal final class DirectBarContainerView: UIView {
   var contentSize: CGSize = .zero {
     didSet {
       if oldValue != contentSize {
-        invalidateIntrinsicContentSize()
-        if translatesAutoresizingMaskIntoConstraints && bounds.size == .zero {
-          bounds = CGRect(origin: .zero, size: contentSize)
+        if translatesAutoresizingMaskIntoConstraints {
+          if bounds.size != contentSize {
+            bounds = CGRect(origin: .zero, size: contentSize)
+          }
+        } else {
+          invalidateIntrinsicContentSize()
         }
         setNeedsLayout()
       }
@@ -190,6 +193,11 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
   private var presentedModal: DirectScreenView?
   private var needsSync = false
   private var installedInParentVC = false
+  private var isTransitioningStack = false
+  private var pendingStackFlush = false
+  private var awaitingCoordinatorCompletion = false
+  private var isApplyingStackMutation = false
+  private var transitionEpoch: UInt64 = 0
 
   public init(tag: Int32) {
     self.directState = DirectNodeState(tag: tag, kind: .stack)
@@ -237,6 +245,10 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
   }
 
   public func directWillUnmount() {
+    pendingStackFlush = false
+    isTransitioningStack = false
+    awaitingCoordinatorCompletion = false
+    transitionEpoch &+= 1
     if let modal = presentedModal {
       presentedModal = nil
       modal.dismissPresentation(animated: false) {}
@@ -254,107 +266,191 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     navController.didMove(toParent: parentVC)
     navController.interactivePopGestureRecognizer?.delegate = self
     installedInParentVC = true
+    let rootAttr = DirectMountingManager.shared.rootView.semanticContentAttribute
+    if rootAttr != .unspecified {
+      applyDirection(rootAttr)
+    }
+  }
+
+  public func applyDirection(_ attr: UISemanticContentAttribute) {
+    if navController.view.semanticContentAttribute != attr {
+      navController.view.semanticContentAttribute = attr
+    }
+    if navController.navigationBar.semanticContentAttribute != attr {
+      navController.navigationBar.semanticContentAttribute = attr
+    }
+    if navController.toolbar.semanticContentAttribute != attr {
+      navController.toolbar.semanticContentAttribute = attr
+    }
+    navController.navigationBar.setNeedsLayout()
+    navController.toolbar.setNeedsLayout()
+  }
+
+  private func schedulePendingFlushAfterCoordinator(_ coordinator: UIViewControllerTransitionCoordinator) {
+    guard !awaitingCoordinatorCompletion else { return }
+    awaitingCoordinatorCompletion = true
+    let capturedEpoch = transitionEpoch
+    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+      guard let self, !self.directState.exiting, self.transitionEpoch == capturedEpoch else { return }
+      self.awaitingCoordinatorCompletion = false
+      self.isTransitioningStack = false
+      guard self.pendingStackFlush else { return }
+      if self.navController.transitionCoordinator != nil {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.directState.exiting, self.pendingStackFlush else { return }
+          self.pendingStackFlush = false
+          self.flushStack()
+        }
+      } else {
+        self.pendingStackFlush = false
+        self.flushStack()
+      }
+    }
   }
 
   public func flushStack() {
-    needsSync = false
-    attachNavControllerToParentIfNeeded()
+    for _ in 0..<4 {
+      needsSync = false
+      attachNavControllerToParentIfNeeded()
 
-    var desiredPush: [DirectScreenView] = []
-    var desiredModal: DirectScreenView? = nil
-    for s in screens where s.activityState != 0 && !s.dismissedByNative {
-      if s.presentation == 0 {
-        desiredPush.append(s)
-      } else {
-        desiredModal = s
-      }
-    }
-
-    // Reconcile pushed stack via C++20 `SvelteNavPlannerBridge.planStack` (`SvelteScreensCore.h`).
-    let desiredIds = desiredPush.map { NSNumber(value: $0.directState.tag) }
-    let currentIds = navController.viewControllers.compactMap { ($0 as? DirectScreenController)?.screenView?.directState.tag }
-      .map { NSNumber(value: $0) }
-    let staged = NSMutableArray()
-    let step = SvelteNavPlannerBridge.planStackCurrent(currentIds, desired: desiredIds, outStaged: staged)
-
-    let screenByTag = Dictionary(uniqueKeysWithValues: screens.map { ($0.directState.tag, $0) })
-    let controllersFor: ([NSNumber]) -> [UIViewController] = { ids in
-      ids.compactMap { id in
-        let s = screenByTag[id.int32Value]
-        s?.applyChromeToController()
-        return s?.controller
-      }
-    }
-
-    switch step {
-    case .replace:
-      let vcs = controllersFor(staged as? [NSNumber] ?? [])
-      if !vcs.isEmpty {
-        navController.setViewControllers(vcs, animated: false)
-      }
-    case .push:
-      let baseVcs = controllersFor(staged as? [NSNumber] ?? [])
-      if let top = desiredPush.last {
-        top.applyChromeToController()
-        let animated = (top.animation != 1)
-        if !baseVcs.isEmpty && baseVcs != navController.viewControllers {
-          navController.setViewControllers(baseVcs, animated: false)
+      // Serialize UINavigationController mutations against in-flight transitions and interactive
+      // swipe-back gestures so UIKit never enters `CA::Layer::ensure_transaction_recursively` (#191).
+      if isTransitioningStack || navController.transitionCoordinator != nil {
+        pendingStackFlush = true
+        if let coordinator = navController.transitionCoordinator {
+          schedulePendingFlushAfterCoordinator(coordinator)
         }
-        if !navController.viewControllers.contains(top.controller) {
-          navController.pushViewController(top.controller, animated: animated)
+        return
+      }
+
+      var desiredPush: [DirectScreenView] = []
+      var desiredModal: DirectScreenView? = nil
+      for s in screens where s.activityState != 0 && !s.dismissedByNative {
+        if s.presentation == 0 {
+          desiredPush.append(s)
+        } else {
+          desiredModal = s
         }
       }
-    case .pop:
-      let stagedVcs = controllersFor(staged as? [NSNumber] ?? [])
-      let leaving = navController.topViewController as? DirectScreenController
-      let animated = (leaving?.screenView?.animation != 1)
-      if stagedVcs.count >= 2 {
-        if stagedVcs != navController.viewControllers {
+
+      // Reconcile pushed stack via C++20 `SvelteNavPlannerBridge.planStack` (`SvelteScreensCore.h`).
+      let desiredIds = desiredPush.map { NSNumber(value: $0.directState.tag) }
+      let currentIds = navController.viewControllers.compactMap { ($0 as? DirectScreenController)?.screenView?.directState.tag }
+        .map { NSNumber(value: $0) }
+      let staged = NSMutableArray()
+      let step = SvelteNavPlannerBridge.planStackCurrent(currentIds, desired: desiredIds, outStaged: staged)
+
+      let screenByTag = Dictionary(uniqueKeysWithValues: screens.map { ($0.directState.tag, $0) })
+      let controllersFor: ([NSNumber]) -> [UIViewController] = { ids in
+        ids.compactMap { id in
+          let s = screenByTag[id.int32Value]
+          s?.applyChromeToController()
+          return s?.controller
+        }
+      }
+
+      var performedNavOp = false
+      isApplyingStackMutation = true
+      switch step {
+      case .replace:
+        let vcs = controllersFor(staged as? [NSNumber] ?? [])
+        if !vcs.isEmpty {
+          transitionEpoch &+= 1
+          isTransitioningStack = true
+          performedNavOp = true
+          navController.setViewControllers(vcs, animated: false)
+        }
+      case .push:
+        let baseVcs = controllersFor(staged as? [NSNumber] ?? [])
+        if let top = desiredPush.last {
+          top.applyChromeToController()
+          let animated = (top.animation != 1)
+          if !baseVcs.isEmpty && baseVcs != navController.viewControllers {
+            transitionEpoch &+= 1
+            isTransitioningStack = true
+            performedNavOp = true
+            navController.setViewControllers(baseVcs, animated: false)
+          }
+          if !navController.viewControllers.contains(top.controller) {
+            transitionEpoch &+= 1
+            isTransitioningStack = true
+            performedNavOp = true
+            navController.pushViewController(top.controller, animated: animated)
+          }
+        }
+      case .pop:
+        let stagedVcs = controllersFor(staged as? [NSNumber] ?? [])
+        let leaving = navController.topViewController as? DirectScreenController
+        let animated = (leaving?.screenView?.animation != 1)
+        if stagedVcs.count >= 2 {
+          if stagedVcs != navController.viewControllers {
+            transitionEpoch &+= 1
+            isTransitioningStack = true
+            performedNavOp = true
+            navController.setViewControllers(stagedVcs, animated: false)
+          }
+          transitionEpoch &+= 1
+          isTransitioningStack = true
+          performedNavOp = true
+          navController.popViewController(animated: animated)
+        } else if !stagedVcs.isEmpty {
+          transitionEpoch &+= 1
+          isTransitioningStack = true
+          performedNavOp = true
           navController.setViewControllers(stagedVcs, animated: false)
         }
-        navController.popViewController(animated: animated)
-      } else if !stagedVcs.isEmpty {
-        navController.setViewControllers(stagedVcs, animated: false)
+      case .none:
+        for s in desiredPush { s.applyChromeToController() }
+      @unknown default:
+        break
       }
-    case .none:
-      for s in desiredPush { s.applyChromeToController() }
-    @unknown default:
-      break
-    }
+      isApplyingStackMutation = false
+      // Off-window or non-animated calls may return with no transitionCoordinator (with or without
+      // a synchronous `didShow`); never leave `isTransitioningStack` wedged at `true`.
+      if performedNavOp && isTransitioningStack && navController.transitionCoordinator == nil {
+        isTransitioningStack = false
+      }
 
-    // Reconcile modal/sheet presentation
-    if let modal = desiredModal, modal !== presentedModal {
-      if let prev = presentedModal {
-        prev.dismissPresentation(animated: false) { [weak self] in
-          self?.presentScreenModal(modal)
-        }
-      } else {
-        presentScreenModal(modal)
-      }
-    } else if desiredModal == nil, let prev = presentedModal {
-      presentedModal = nil
-      prev.dismissPresentation(animated: prev.animation != 1) {
-        prev.emitExitedOnce()
-      }
-    } else if let modal = presentedModal {
-      modal.applyChromeToController()
-      modal.updateSheetConfiguration()
-    }
-
-    // Notify any screens transitioned to `activityState == 0` that are already off-stack.
-    // Defer exit emission until any active UINavigationController transition finishes so JS
-    // teardown never races with UIKit's deferred fromView removal.
-    for s in screens where s.activityState == 0 {
-      let stillInNav = navController.viewControllers.contains(s.controller)
-      if !stillInNav && s !== presentedModal {
-        if let coordinator = navController.transitionCoordinator {
-          coordinator.animate(alongsideTransition: nil) { [weak s] _ in
-            s?.emitExitedOnce()
+      // Reconcile modal/sheet presentation
+      if let modal = desiredModal, modal !== presentedModal {
+        if let prev = presentedModal {
+          prev.dismissPresentation(animated: false) { [weak self] in
+            self?.presentScreenModal(modal)
           }
         } else {
-          s.emitExitedOnce()
+          presentScreenModal(modal)
+        }
+      } else if desiredModal == nil, let prev = presentedModal {
+        presentedModal = nil
+        prev.dismissPresentation(animated: prev.animation != 1) {
+          prev.emitExitedOnce()
+        }
+      } else if let modal = presentedModal {
+        modal.applyChromeToController()
+        modal.updateSheetConfiguration()
+      }
+
+      // Notify any screens transitioned to `activityState == 0` that are already off-stack.
+      // Defer exit emission until any active UINavigationController transition finishes so JS
+      // teardown never races with UIKit's deferred fromView removal.
+      for s in screens where s.activityState == 0 {
+        let stillInNav = navController.viewControllers.contains(s.controller)
+        if !stillInNav && s !== presentedModal {
+          if let coordinator = navController.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { [weak s] _ in
+              s?.emitExitedOnce()
+            }
+          } else {
+            s.emitExitedOnce()
+          }
         }
       }
+
+      if !isTransitioningStack && navController.transitionCoordinator == nil && pendingStackFlush {
+        pendingStackFlush = false
+        continue
+      }
+      break
     }
   }
 
@@ -453,6 +549,20 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     }
     activeTopTag = shownTag
     shownPushIds = visibleIds
+    isTransitioningStack = false
+    awaitingCoordinatorCompletion = false
+    if pendingStackFlush && !isApplyingStackMutation && !directState.exiting {
+      if navigationController.transitionCoordinator == nil {
+        pendingStackFlush = false
+        flushStack()
+      } else {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.directState.exiting, self.pendingStackFlush else { return }
+          self.pendingStackFlush = false
+          self.flushStack()
+        }
+      }
+    }
   }
 
   public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -489,7 +599,13 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     guard navController.viewControllers.count > 1,
           navController.topViewController === screen.controller,
           screen.backDismissal else { return false }
+    guard !isTransitioningStack && navController.transitionCoordinator == nil else { return false }
+    transitionEpoch &+= 1
+    isTransitioningStack = true
     navController.popViewController(animated: screen.animation != 1)
+    if isTransitioningStack && navController.transitionCoordinator == nil {
+      isTransitioningStack = false
+    }
     return true
   }
 }
@@ -756,6 +872,10 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     if headerView != nil {
       let nav = modalNavWrapper ?? DirectNavController(rootViewController: controller)
       modalNavWrapper = nav
+      let rootAttr = DirectMountingManager.shared.rootView.semanticContentAttribute
+      if rootAttr != .unspecified {
+        applyDirection(rootAttr)
+      }
       applyBarConfiguration(to: nav, animated: false)
       target = nav
     } else {
@@ -773,6 +893,16 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     }
     target.isModalInPresentation = !dismissible
     target.presentationController?.delegate = self
+  }
+
+  public func applyDirection(_ attr: UISemanticContentAttribute) {
+    if let nav = modalNavWrapper {
+      if nav.view.semanticContentAttribute != attr { nav.view.semanticContentAttribute = attr }
+      if nav.navigationBar.semanticContentAttribute != attr { nav.navigationBar.semanticContentAttribute = attr }
+      if nav.toolbar.semanticContentAttribute != attr { nav.toolbar.semanticContentAttribute = attr }
+      nav.navigationBar.setNeedsLayout()
+      nav.toolbar.setNeedsLayout()
+    }
   }
 
   public func updateSheetConfiguration() {
@@ -844,6 +974,21 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
 // MARK: - Kinds 12 & 13: DirectHeaderView & DirectHeaderSlotView
 
 public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate, UISearchResultsUpdating {
+  private struct NavBarAppearanceKey: Hashable {
+    let translucent: Bool
+    let hideShadow: Bool
+    let hasBackground: Bool
+    let bgColorArgb: Int32
+  }
+
+  private enum TitleViewMode: Equatable {
+    case none
+    case customSlot(ObjectIdentifier)
+    case stackedSubtitle(title: String, subtitle: String)
+  }
+
+  private static var appearanceCache: [NavBarAppearanceKey: UINavigationBarAppearance] = [:]
+
   public let directState: DirectNodeState
   public weak var screen: DirectScreenView?
 
@@ -851,7 +996,11 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   private var subtitleText: String?
   private var backTitleText: String?
   private var headerFlags: Int32 = 0
+  private var hasTintColor = false
+  private var tintColorArgb: Int32 = 0
   private var tintColorValue: UIColor?
+  private var hasBgColor = false
+  private var bgColorArgb: Int32 = 0
   private var bgColorValue: UIColor?
   private var slots: [DirectHeaderSlotView] = []
   private var searchController: UISearchController?
@@ -860,6 +1009,10 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   private var lastReportedHeight: CGFloat = -1
   private var chromeDirty = true
   private weak var lastAppliedVC: UIViewController?
+  private var currentTitleViewMode: TitleViewMode = .none
+  private var stackedTitleContainer: UIStackView?
+  private var stackedTitleLabel: UILabel?
+  private var stackedSubtitleLabel: UILabel?
 
   public var prefersLargeTitle: Bool { (headerFlags & 1) != 0 }
   public var isTranslucent: Bool { (headerFlags & 2) != 0 }
@@ -885,13 +1038,27 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   public func applyHeaderProps(from props: DirectPropSet) {
     let n = props.nav
     if n.headerSeen {
-      headerFlags = n.headerFlags
-      titleText = n.title
-      subtitleText = n.subtitle
-      backTitleText = n.backTitle
-      tintColorValue = n.hasTint ? uiColorFromArgb(n.tint) : nil
-      bgColorValue = n.hasBackground ? uiColorFromArgb(n.background) : nil
-      chromeDirty = true
+      let changed = headerFlags != n.headerFlags ||
+        titleText != n.title ||
+        subtitleText != n.subtitle ||
+        backTitleText != n.backTitle ||
+        hasTintColor != n.hasTint ||
+        tintColorArgb != n.tint ||
+        hasBgColor != n.hasBackground ||
+        bgColorArgb != n.background
+      if changed {
+        headerFlags = n.headerFlags
+        titleText = n.title
+        subtitleText = n.subtitle
+        backTitleText = n.backTitle
+        hasTintColor = n.hasTint
+        tintColorArgb = n.tint
+        tintColorValue = n.hasTint ? uiColorFromArgb(n.tint) : nil
+        hasBgColor = n.hasBackground
+        bgColorArgb = n.background
+        bgColorValue = n.hasBackground ? uiColorFromArgb(n.background) : nil
+        chromeDirty = true
+      }
     }
     screen?.applyChromeToController()
   }
@@ -910,25 +1077,113 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     screen?.applyChromeToController()
   }
 
+  private static func barButtonItemsEqual(_ a: [UIBarButtonItem]?, _ b: [UIBarButtonItem]?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): return true
+    case (let lhs?, let rhs?):
+      guard lhs.count == rhs.count else { return false }
+      for i in 0..<lhs.count where lhs[i] !== rhs[i] { return false }
+      return true
+    default:
+      return false
+    }
+  }
+
+  private func ensureStackedTitleView(title: String, subtitle: String) -> UIStackView {
+    if let stack = stackedTitleContainer, let tLbl = stackedTitleLabel, let sLbl = stackedSubtitleLabel {
+      if tLbl.text != title { tLbl.text = title }
+      if sLbl.text != subtitle { sLbl.text = subtitle }
+      return stack
+    }
+    let tLbl = UILabel()
+    tLbl.font = UIFont.preferredFont(forTextStyle: .headline)
+    tLbl.adjustsFontForContentSizeCategory = true
+    tLbl.textColor = .label
+    tLbl.textAlignment = .center
+    tLbl.lineBreakMode = .byTruncatingTail
+    tLbl.text = title
+
+    let sLbl = UILabel()
+    sLbl.font = UIFont.preferredFont(forTextStyle: .caption1)
+    sLbl.adjustsFontForContentSizeCategory = true
+    sLbl.textColor = .secondaryLabel
+    sLbl.textAlignment = .center
+    sLbl.lineBreakMode = .byTruncatingTail
+    sLbl.text = subtitle
+
+    let stack = UIStackView(arrangedSubviews: [tLbl, sLbl])
+    stack.axis = .vertical
+    stack.alignment = .center
+    stack.spacing = 0
+    stack.isAccessibilityElement = false
+    stackedTitleLabel = tLbl
+    stackedSubtitleLabel = sLbl
+    stackedTitleContainer = stack
+    return stack
+  }
+
+  private func applyNativeSubtitleIfAvailable(to item: UINavigationItem, title: String?, subtitle: String?) -> Bool {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      let effectiveTitle = (title == nil && subtitle != nil) ? subtitle : titleText
+      let effectiveSub = (title == nil && subtitle != nil) ? nil : subtitle
+      if item.title != effectiveTitle { item.title = effectiveTitle }
+      if item.subtitle != effectiveSub { item.subtitle = effectiveSub }
+      if currentTitleViewMode != .none || item.titleView != nil {
+        item.titleView = nil
+        currentTitleViewMode = .none
+      }
+      return true
+    }
+    #endif
+    return false
+  }
+
   public func apply(to vc: UIViewController) {
     guard chromeDirty || lastAppliedVC !== vc else { return }
+    let vcChanged = (lastAppliedVC !== vc)
     chromeDirty = false
     lastAppliedVC = vc
+    if vcChanged {
+      currentTitleViewMode = .none
+    }
     let item = vc.navigationItem
-    item.title = titleText
-    if let back = backTitleText { item.backButtonTitle = back }
-    item.hidesBackButton = (headerFlags & 4) == 0
-    item.largeTitleDisplayMode = (headerFlags & 1) != 0 ? .always : .never
 
-    let appearance = UINavigationBarAppearance()
-    if (headerFlags & 2) != 0 { appearance.configureWithDefaultBackground() }
-    else { appearance.configureWithOpaqueBackground() }
-    if let bg = bgColorValue { appearance.backgroundColor = bg }
-    if (headerFlags & 8) != 0 { appearance.shadowColor = .clear }
-    item.standardAppearance = appearance
-    item.scrollEdgeAppearance = appearance
-    if let tint = tintColorValue {
-      vc.navigationController?.navigationBar.tintColor = tint
+    if let back = backTitleText {
+      if item.backButtonTitle != back { item.backButtonTitle = back }
+    } else if item.backButtonTitle != nil {
+      item.backButtonTitle = nil
+    }
+    let hidesBack = (headerFlags & 4) == 0
+    if item.hidesBackButton != hidesBack { item.hidesBackButton = hidesBack }
+    let largeMode: UINavigationItem.LargeTitleDisplayMode = (headerFlags & 1) != 0 ? .always : .never
+    if item.largeTitleDisplayMode != largeMode { item.largeTitleDisplayMode = largeMode }
+
+    let appearanceKey = NavBarAppearanceKey(
+      translucent: (headerFlags & 2) != 0,
+      hideShadow: (headerFlags & 8) != 0,
+      hasBackground: hasBgColor,
+      bgColorArgb: bgColorArgb
+    )
+    let appearance: UINavigationBarAppearance
+    if let cached = Self.appearanceCache[appearanceKey] {
+      appearance = cached
+    } else {
+      let created = UINavigationBarAppearance()
+      if appearanceKey.translucent { created.configureWithDefaultBackground() }
+      else { created.configureWithOpaqueBackground() }
+      if appearanceKey.hasBackground { created.backgroundColor = bgColorValue }
+      if appearanceKey.hideShadow { created.shadowColor = .clear }
+      if Self.appearanceCache.count >= 32 {
+        Self.appearanceCache.removeAll(keepingCapacity: true)
+      }
+      Self.appearanceCache[appearanceKey] = created
+      appearance = created
+    }
+    if item.standardAppearance !== appearance { item.standardAppearance = appearance }
+    if item.scrollEdgeAppearance !== appearance { item.scrollEdgeAppearance = appearance }
+    if let tint = tintColorValue, let bar = vc.navigationController?.navigationBar, bar.tintColor != tint {
+      bar.tintColor = tint
     }
 
     var leftItems: [UIBarButtonItem] = []
@@ -945,9 +1200,49 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
       default: break
       }
     }
-    item.leftBarButtonItems = leftItems.isEmpty ? nil : leftItems
-    item.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems
-    item.titleView = titleViewSlot
+    let nextLeft: [UIBarButtonItem]? = leftItems.isEmpty ? nil : leftItems
+    if !Self.barButtonItemsEqual(item.leftBarButtonItems, nextLeft) {
+      item.leftBarButtonItems = nextLeft
+    }
+    let nextRight: [UIBarButtonItem]? = rightItems.isEmpty ? nil : rightItems
+    if !Self.barButtonItemsEqual(item.rightBarButtonItems, nextRight) {
+      item.rightBarButtonItems = nextRight
+    }
+
+    let trimmedTitle = (titleText?.isEmpty == false) ? titleText : nil
+    let trimmedSub = (subtitleText?.isEmpty == false) ? subtitleText : nil
+    if let customSlot = titleViewSlot {
+      if item.title != titleText { item.title = titleText }
+      #if compiler(>=6.2)
+      if #available(iOS 26.0, *) {
+        if item.subtitle != nil { item.subtitle = nil }
+      }
+      #endif
+      let nextMode = TitleViewMode.customSlot(ObjectIdentifier(customSlot))
+      if currentTitleViewMode != nextMode || item.titleView !== customSlot {
+        item.titleView = customSlot
+        currentTitleViewMode = nextMode
+      }
+    } else if !applyNativeSubtitleIfAvailable(to: item, title: trimmedTitle, subtitle: trimmedSub) {
+      if let t = trimmedTitle, let s = trimmedSub {
+        if item.title != t { item.title = t }
+        let nextMode = TitleViewMode.stackedSubtitle(title: t, subtitle: s)
+        let stacked = ensureStackedTitleView(title: t, subtitle: s)
+        if currentTitleViewMode != nextMode || item.titleView !== stacked {
+          if item.titleView !== stacked {
+            item.titleView = stacked
+          }
+          currentTitleViewMode = nextMode
+        }
+      } else {
+        let effectiveTitle = trimmedTitle ?? trimmedSub ?? titleText
+        if item.title != effectiveTitle { item.title = effectiveTitle }
+        if currentTitleViewMode != .none || item.titleView != nil {
+          item.titleView = nil
+          currentTitleViewMode = .none
+        }
+      }
+    }
 
     if let searchSlot = activeSearchSlot {
       let sc = searchController ?? UISearchController(searchResultsController: nil)
@@ -957,9 +1252,9 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
       sc.searchBar.placeholder = searchSlot.searchPlaceholder
       searchSlotTag = searchSlot.directState.tag
       searchController = sc
-      item.searchController = sc
+      if item.searchController !== sc { item.searchController = sc }
     } else {
-      item.searchController = nil
+      if item.searchController != nil { item.searchController = nil }
       searchController = nil
     }
   }
@@ -1005,7 +1300,6 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     self.directState = DirectNodeState(tag: tag, kind: .headerSlot)
     super.init(frame: .zero)
     isHidden = true
-    barContainer.translatesAutoresizingMaskIntoConstraints = false
     barContainer.clampOverflowingLeafAccessibility = true
     barContainer.onContentLayoutChanged = { [weak self] in
       self?.toolbar?.syncCenterSlotLayout()
@@ -1020,18 +1314,32 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
 
   public func applySlotProps(from props: DirectPropSet) {
     let n = props.nav
-    if n.slotSeen { slotKind = n.slot }
-    if n.searchSeen { searchPlaceholder = n.placeholder }
+    var changed = false
+    if n.slotSeen && slotKind != n.slot {
+      slotKind = n.slot
+      changed = true
+    }
+    if n.searchSeen && searchPlaceholder != n.placeholder {
+      searchPlaceholder = n.placeholder
+      changed = true
+    }
     barContainer.clampOverflowingLeafAccessibility = (slotKind == 0 || slotKind == 1 || slotKind == 2)
-    header?.markChromeDirty()
-    header?.screen?.applyChromeToController()
+    if changed {
+      header?.markChromeDirty()
+      header?.screen?.applyChromeToController()
+    }
   }
 
   public func directDidUpdateLayout() {
     let prev = barContainer.contentSize
-    barContainer.contentSize = bounds.size
+    let next = bounds.size
+    let sizeChanged = abs(prev.width - next.width) > 0.5 || abs(prev.height - next.height) > 0.5
+    if prev != next {
+      barContainer.contentSize = next
+    }
+    guard sizeChanged else { return }
     toolbar?.syncCenterSlotLayout()
-    if (prev.width < 0.5 || prev.height < 0.5) && bounds.width > 0.5 && bounds.height > 0.5 {
+    if (prev.width < 0.5 || prev.height < 0.5) && next.width > 0.5 && next.height > 0.5 {
       header?.markChromeDirty()
       header?.screen?.applyChromeToController()
       toolbar?.screen?.applyChromeToController()
@@ -1127,6 +1435,20 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     parentVC.addChild(tabController)
     tabController.didMove(toParent: parentVC)
     installedInParentVC = true
+    let rootAttr = DirectMountingManager.shared.rootView.semanticContentAttribute
+    if rootAttr != .unspecified {
+      applyDirection(rootAttr)
+    }
+  }
+
+  public func applyDirection(_ attr: UISemanticContentAttribute) {
+    if tabController.view.semanticContentAttribute != attr {
+      tabController.view.semanticContentAttribute = attr
+    }
+    if tabController.tabBar.semanticContentAttribute != attr {
+      tabController.tabBar.semanticContentAttribute = attr
+    }
+    tabController.tabBar.setNeedsLayout()
   }
 
   public func syncTabs() {
@@ -1668,6 +1990,13 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
     SvelteDirectBridge.dispatchNavEvent(
       forTag: directState.tag, kind: 8, intArg: Int32(idx), f0: 0, f1: 0, key: item.itemKey ?? "")
   }
+
+  public func applyDirection(_ attr: UISemanticContentAttribute) {
+    for item in items {
+      item.applyDirection(attr)
+    }
+    screen?.controller.navigationController?.toolbar.setNeedsLayout()
+  }
 }
 
 @objc(SvelteToolbarButton)
@@ -1883,7 +2212,15 @@ private final class SvelteToolbarButton: UIControl {
           height: occ.height
         )
       }
-      let rtl = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+      let rootAttr = DirectMountingManager.shared.rootView.semanticContentAttribute
+      let rtl: Bool
+      if rootAttr == .forceRightToLeft {
+        rtl = true
+      } else if rootAttr == .forceLeftToRight {
+        rtl = false
+      } else {
+        rtl = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+      }
       let bx = rtl ? (anchor.minX - bw * 0.6) : (anchor.maxX - bw * 0.4)
       badge.frame = CGRect(
         x: Self.roundToPixel(bx),
@@ -2050,12 +2387,25 @@ public final class SvelteToolbarDirectItemView: UIView, DirectNodeView {
     }
     if buttonControl == nil {
       let btn = SvelteToolbarButton(frame: .zero)
+      let rootAttr = DirectMountingManager.shared.rootView.semanticContentAttribute
+      if rootAttr != .unspecified {
+        btn.semanticContentAttribute = rootAttr
+      }
       btn.addTarget(self, action: #selector(onTap), for: .touchUpInside)
       buttonControl = btn
       buttonBarItem = UIBarButtonItem(customView: btn)
     }
     syncButtonAppearance()
     return buttonBarItem!
+  }
+
+  public func applyDirection(_ attr: UISemanticContentAttribute) {
+    if let btn = buttonControl {
+      if btn.semanticContentAttribute != attr {
+        btn.semanticContentAttribute = attr
+      }
+      btn.setNeedsLayout()
+    }
   }
 
   @objc private func onTap() {

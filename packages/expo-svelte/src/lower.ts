@@ -76,8 +76,8 @@ function mustStayComponent(node: Node, primitive: string): boolean {
       if (!isStatic) return true;
     }
   }
-  // Snippets declared inside a component tag become props; on a host tag they would be dropped.
-  return (node.fragment?.nodes ?? []).some((child: Node) => child.type === "SnippetBlock");
+  // Snippets and `{@const}` tags declared as direct children become props/component-scoped locals; on a host element they would fail or be dropped.
+  return (node.fragment?.nodes ?? []).some((child: Node) => child.type === "SnippetBlock" || child.type === "ConstTag");
 }
 
 /** The source of a `class` attribute's value as one expression: `{expr}` as it is, a quoted value (with `{expr}` parts) as a template literal (its text cannot hold a `{`). */

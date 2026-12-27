@@ -63,15 +63,15 @@ class SvelteEngineModule : Module() {
         engineExtra = { launch?.takeIf { it.hasExtra("svelteEngine") }?.getBooleanExtra("svelteEngine", true) },
         query = { name -> launch?.data?.takeIf { it.isHierarchical }?.getQueryParameter(name) },
       )
-      if (LabSwitches.allowed(reactContext.packageName, debuggable) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        // When `native-qa` sets an explicit per-app locale (`cmd locale set-app-locales <pkg> --locales ar-SA|en-US`),
-        // clear any stale `I18nUtil.allowRTL(false)`/`forceRTL` left in SharedPreferences by earlier in-app direction
-        // toggles on a shared phone that cannot be `pm clear`'d.
-        val appLocales = reactContext.getSystemService(LocaleManager::class.java)?.applicationLocales
-        if (appLocales != null && !appLocales.isEmpty) {
-          I18nUtil.instance.allowRTL(reactContext, true)
-          I18nUtil.instance.forceRTL(reactContext, false)
-        }
+      // Always clear any stale `I18nUtil.allowRTL(false)`/`forceRTL` left in SharedPreferences by earlier
+      // in-app `setDirection(...)` toggles so cold starts resolve direction from live OS/per-app locale (#195).
+      if (StackRules.shouldResetRtlAtColdStart()) {
+        I18nUtil.instance.allowRTL(reactContext, true)
+        I18nUtil.instance.forceRTL(reactContext, false)
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // Touch per-app LocaleManager state when present so API 33+ per-app locales are never masked.
+        reactContext.getSystemService(LocaleManager::class.java)?.applicationLocales
       }
       if (!lab.engineEnabled) {
         android.util.Log.i("SvelteEngine", "disabled by intent extra")

@@ -389,7 +389,11 @@ class MountingManagerCore(
             if (states[slot] != DirectHandle.STATE_FREE) {
               return ApplyResult(Status.TOPOLOGY_VIOLATION, drainPendingReclaims())
             }
-            val next = CoreWireDecoder.decode(ops, i, nProps, strings, p, skipStringBoundsCheck = dstMutant == 6)
+            val next = CoreWireDecoder.decode(
+              ops, i, nProps, strings, p,
+              skipStringBoundsCheck = dstMutant == 6,
+              skipBlurConfig = dstMutant == 20591,
+            )
             if (next < 0) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
             i = next
 
@@ -413,8 +417,31 @@ class MountingManagerCore(
             val tag = ops[i++]
             val slot = resolveLiveOrAllocated(tag)
             if (slot != DirectHandle.NO_SLOT) {
-              val isScreen = kinds[slot].toInt() == DirectHandle.KIND_SCREEN
-              deleteSlot(slot, startExitTransition = startExitOnScreenDelete && isScreen)
+              val kind = kinds[slot].toInt()
+              val parent = parentSlot[slot]
+              if (kind == DirectHandle.KIND_STACK && dstMutant != 192) {
+                val stackChildren = children[slot]?.toIntArray()
+                backend.onStackDestroy(slot)
+                if (stackChildren != null) {
+                  for (ch in stackChildren) {
+                    if (states[ch] == DirectHandle.STATE_EXITING) finishExit(ch)
+                  }
+                }
+              }
+              val inAttachedStack = parent != DirectHandle.NO_SLOT &&
+                kinds[parent].toInt() == DirectHandle.KIND_STACK &&
+                backend.isAttachedToWindow(parent)
+              val deferExit = if (dstMutant == 192) {
+                startExitOnScreenDelete && kind == DirectHandle.KIND_SCREEN &&
+                  parent != DirectHandle.NO_SLOT && kinds[parent].toInt() == DirectHandle.KIND_STACK
+              } else {
+                startExitOnScreenDelete && kind == DirectHandle.KIND_SCREEN &&
+                  inAttachedStack && backend.isLeavingScreen(slot)
+              }
+              if (!deferExit && kind == DirectHandle.KIND_SCREEN) {
+                backend.onScreenImmediateDelete(slot)
+              }
+              deleteSlot(slot, startExitTransition = deferExit)
             }
           }
 
@@ -473,13 +500,18 @@ class MountingManagerCore(
               if (pSlot == DirectHandle.NO_SLOT) {
                 return ApplyResult(Status.TOPOLOGY_VIOLATION, drainPendingReclaims())
               }
-              val list = children[pSlot]
-              if (list != null) {
-                val idx = if (index in list.indices && list[index] == childSlot) index else list.indexOf(childSlot)
-                if (idx >= 0) {
-                  list.removeAt(idx)
-                  parentSlot[childSlot] = DirectHandle.NO_SLOT
-                  backend.removeChild(pSlot, childSlot, idx)
+              val stackScreenDefer = startExitOnScreenDelete &&
+                kinds[pSlot].toInt() == DirectHandle.KIND_STACK &&
+                kinds[childSlot].toInt() == DirectHandle.KIND_SCREEN
+              if (!stackScreenDefer) {
+                val list = children[pSlot]
+                if (list != null) {
+                  val idx = if (index in list.indices && list[index] == childSlot) index else list.indexOf(childSlot)
+                  if (idx >= 0) {
+                    list.removeAt(idx)
+                    parentSlot[childSlot] = DirectHandle.NO_SLOT
+                    backend.removeChild(pSlot, childSlot, idx)
+                  }
                 }
               }
             }
@@ -488,7 +520,11 @@ class MountingManagerCore(
           DirectHandle.OP_UPDATE_PROPS -> {
             if (i + 3 > n) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
             val tag = ops[i++]; val kind = ops[i++]; val nProps = ops[i++]
-            val next = CoreWireDecoder.decode(ops, i, nProps, strings, p, skipStringBoundsCheck = dstMutant == 6)
+            val next = CoreWireDecoder.decode(
+              ops, i, nProps, strings, p,
+              skipStringBoundsCheck = dstMutant == 6,
+              skipBlurConfig = dstMutant == 20591,
+            )
             if (next < 0) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
             i = next
             val slot = resolveLiveOrAllocated(tag)
@@ -502,7 +538,11 @@ class MountingManagerCore(
           DirectHandle.OP_UPDATE_STATE -> {
             if (i + 3 > n) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
             val tag = ops[i++]; val kind = ops[i++]; val nProps = ops[i++]
-            val next = CoreWireDecoder.decode(ops, i, nProps, strings, p, skipStringBoundsCheck = dstMutant == 6)
+            val next = CoreWireDecoder.decode(
+              ops, i, nProps, strings, p,
+              skipStringBoundsCheck = dstMutant == 6,
+              skipBlurConfig = dstMutant == 20591,
+            )
             if (next < 0) return ApplyResult(Status.TRUNCATED_OR_INVALID_WIRE, drainPendingReclaims())
             i = next
             val slot = resolveLiveOrAllocated(tag)

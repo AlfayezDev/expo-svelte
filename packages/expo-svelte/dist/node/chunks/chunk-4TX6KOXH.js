@@ -1104,7 +1104,7 @@ function mustStayComponent(node, primitive) {
       if (!isStatic) return true;
     }
   }
-  return (node.fragment?.nodes ?? []).some((child) => child.type === "SnippetBlock");
+  return (node.fragment?.nodes ?? []).some((child) => child.type === "SnippetBlock" || child.type === "ConstTag");
 }
 function classExpression(content, attribute) {
   const value = attribute.value;

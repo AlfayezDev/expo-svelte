@@ -363,11 +363,25 @@ class EngineHeader(context: Context) : EngineView(context) {
 
   /** The status bar inset in px as the window last reported it, read once per layout pass; -1 until it has. */
   private var cachedInset = -1
+  private var cachedLeftInset = -1
+  private var cachedRightInset = -1
+  private val hSpan = IntArray(2)
+  private val titleSpan = IntArray(2)
+  private val largeSpan = IntArray(2)
 
   private fun refreshInset() { cachedInset = windowInset() ?: -1 }
 
   /** What the window says the status bar covers of this header; null while it has reported none, and always inside a sheet ([ChromeRules.headerInset]). */
   private fun windowInset(): Int? = ChromeRules.headerInset(inSheet(), SafeArea.top(this))
+
+  private fun windowLeftInset(): Int? = SafeArea.left(this)
+  private fun windowRightInset(): Int? = SafeArea.right(this)
+  private fun refreshSideInsets() {
+    cachedLeftInset = windowLeftInset() ?: -1
+    cachedRightInset = windowRightInset() ?: -1
+  }
+  private fun leftInset() = max(0, cachedLeftInset)
+  private fun rightInset() = max(0, cachedRightInset)
 
   private fun inSheet(): Boolean {
     var p = parent
@@ -391,16 +405,15 @@ class EngineHeader(context: Context) : EngineView(context) {
     if (s.slot == 3 || !s.node.hasFrame) return false
     val rtl = isRtl()
     val w = width
+    ChromeRules.headerSafeSpan(w, leftInset(), rightInset(), hSpan)
+    val safeLeft = hSpan[0]
+    val safeRight = hSpan[1]
     val sw = s.node.w
     val sh = s.node.h
     val reserved = if (back) iconPx else 0
     val searchW = if (searchButton != null) iconPx else 0
     val leftW = slotOf(0)?.node?.w ?: 0
-    val x = when (s.slot) {
-      0 -> if (rtl) w - sw else 0
-      2 -> if (rtl) searchW else w - sw - searchW
-      else -> if (rtl) w - reserved - leftW - sw else reserved + leftW
-    }
+    val x = ChromeRules.headerSlotX(s.slot, safeLeft, safeRight, sw, reserved, leftW, searchW, rtl)
     // The bar row is what a slot centers in: Yoga's own centering would use the whole large header.
     val y = inset() + max(0, (barPx - sh) / 2)
     out[0] = x; out[1] = y; out[2] = x + sw; out[3] = y + sh
@@ -414,12 +427,16 @@ class EngineHeader(context: Context) : EngineView(context) {
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     refreshInset()
+    refreshSideInsets()
     val w = r - l
     val rtl = isRtl()
     val barTop = inset()
+    ChromeRules.headerSafeSpan(w, leftInset(), rightInset(), hSpan)
+    val safeLeft = hSpan[0]
+    val safeRight = hSpan[1]
 
-    backButton?.let { place(it, if (rtl) w - iconPx else 0, barTop, iconPx, barPx) }
-    searchButton?.let { place(it, if (rtl) 0 else w - iconPx, barTop, iconPx, barPx) }
+    backButton?.let { place(it, ChromeRules.headerBackX(safeLeft, safeRight, iconPx, rtl), barTop, iconPx, barPx) }
+    searchButton?.let { place(it, ChromeRules.headerSearchX(safeLeft, safeRight, iconPx, rtl), barTop, iconPx, barPx) }
     for (i in 0 until childCount) {
       val s = getChildAt(i) as? EngineHeaderSlot ?: continue
       if (!s.node.hasFrame) continue
@@ -429,19 +446,21 @@ class EngineHeader(context: Context) : EngineView(context) {
       }
     }
 
-    // The title area is the bar row between what sits at its start and at its end.
+    // The title area is the bar row between what sits at its start and at its end, clamped inside physical safe horizontal bounds.
     val gap = dp(8f)
     val startReserve = if (back) iconPx + gap else dp(16f)
     val leftW = slotOf(0)?.node?.w ?: 0
     val rightW = slotOf(2)?.node?.w ?: 0
     val start = max(startReserve, if (leftW > 0) leftW + gap else 0)
     val end = max(dp(16f), (if (searchButton != null) iconPx else 0) + (if (rightW > 0) rightW + gap else 0))
-    val x0 = if (rtl) end else start
-    val x1 = if (rtl) w - start else w - end
-    val areaW = max(0, x1 - x0)
+    ChromeRules.headerTitleSpan(safeLeft, safeRight, start, end, rtl, titleSpan)
+    val x0 = titleSpan[0]
+    val areaW = titleSpan[1]
     val ink = ink()
     val pad = dp(16f)
-    val largeW = max(0, w - 2 * pad)
+    ChromeRules.headerLargeSpan(safeLeft, safeRight, pad, largeSpan)
+    val largeX = largeSpan[0]
+    val largeW = largeSpan[1]
     // The text layouts only change with the text, its color and the width: a later layout pass of the same header (the
     // window's insets arriving, a slot changing) reuses them. The large title is only built for a large header.
     val night = dark
@@ -457,7 +476,7 @@ class EngineHeader(context: Context) : EngineView(context) {
       largeView.set(if (large) build(title, LARGE_SP, 400, ink, largeW, false) else null, null)
     }
     place(titleView, x0, barTop, areaW, barPx)
-    place(largeView, pad, barTop + barPx, largeW, largePx)
+    place(largeView, largeX, barTop + barPx, largeW, largePx)
 
     searchInput?.let { input ->
       if (searchActive) {
@@ -508,8 +527,12 @@ class EngineHeader(context: Context) : EngineView(context) {
   // would walk the whole view tree on every push; `refreshInset` reads the root insets directly.
   override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
     val before = cachedInset
+    val beforeL = cachedLeftInset
+    val beforeR = cachedRightInset
     refreshInset()
+    refreshSideInsets()
     if (ChromeRules.insetStale(before, cachedInset)) requestLayout()
+    else if (ChromeRules.insetStale(beforeL, windowLeftInset()) || ChromeRules.insetStale(beforeR, windowRightInset())) requestLayout()
     return super.onApplyWindowInsets(insets)
   }
 
@@ -706,6 +729,7 @@ class EngineHeader(context: Context) : EngineView(context) {
     // reports no insets: lay out again with the real one, whether the screen is the first of its stack or pushed onto it. `adopt` only re-pads the
     // screen's scroll view and lays no header out again, so every header, large, translucent or inline, relies on this relayout for its bar offset.
     if (ChromeRules.insetStale(cachedInset, windowInset())) requestLayout()
+    else if (ChromeRules.insetStale(cachedLeftInset, windowLeftInset()) || ChromeRules.insetStale(cachedRightInset, windowRightInset())) requestLayout()
     queueAdopt()
     if (searchActive) ensureSearchBack()
   }

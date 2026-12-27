@@ -65,8 +65,12 @@ export declare class DirectHost {
     private invokeRef;
     /** Unified teardown path for a `NodeRecord` across unmount, stopSurface, and flush-failure recovery. */
     private releaseSlotRecord;
+    private static readonly MAX_CONSECUTIVE_MICROTASK_FLUSHES;
     private txSeq;
     private flushScheduled;
+    private consecutiveMicrotaskFlushes;
+    private inMicrotaskFlush;
+    private flushYieldTimerId;
     private colorScheme;
     private atomPoolUploaded;
     private atomPoolDirty;
@@ -145,6 +149,7 @@ export declare class DirectHost {
     private releaseRemovedSpans;
     private syncSpanRef;
     private teardownSubtree;
+    private runScheduledFlush;
     private scheduleFlush;
     private findSurfaceForNode;
     private nearestNativeRecord;

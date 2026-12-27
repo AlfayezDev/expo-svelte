@@ -26,6 +26,7 @@ import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import expo.modules.svelteengine.DownPointer
 import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.NavEvents
+import expo.modules.svelteengine.StackRules
 import expo.modules.svelteengine.TransitionRules
 import kotlin.math.abs
 import kotlin.math.max
@@ -71,6 +72,32 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   /** The screen below, which the push moved with the screen on top, and where it was drawn: the cut puts it in place, and the gesture brings it there from where it was ([releaseBelow]). */
   private var belowTaken: EngineScreen? = null
   private var belowTakenX = 0f
+  /** While entering in a veiled fade-through at `shown <= 0`, draw the incoming screen first (warmed at alpha 1, veiled at 1) beneath `fadeWarmUnder` (#111). */
+  private var fadeWarmScreen: EngineScreen? = null
+  private var fadeWarmUnder: EngineScreen? = null
+
+  private fun setFadeWarm(s: EngineScreen?, under: EngineScreen?) {
+    if (fadeWarmScreen === s && fadeWarmUnder === under) return
+    fadeWarmScreen = s
+    fadeWarmUnder = under
+    syncDrawingOrderEnabled()
+  }
+
+  override fun hasCustomDrawingOrder(): Boolean = fadeWarmScreen != null || super.hasCustomDrawingOrder()
+
+  override fun getChildDrawingOrder(childCount: Int, drawingPosition: Int): Int {
+    val base = super.getChildDrawingOrder(childCount, drawingPosition)
+    val warm = fadeWarmScreen ?: return base
+    val under = fadeWarmUnder ?: return base
+    val wIdx = indexOfChild(warm)
+    val uIdx = indexOfChild(under)
+    if (wIdx < 0 || uIdx < 0 || uIdx >= wIdx) return base
+    return when (base) {
+      uIdx -> wIdx
+      wIdx -> uIdx
+      else -> base
+    }
+  }
   /** The screen the gesture in progress previews: captured when it starts, so that a pop or a push during it (JavaScript's) does not make the steps move another screen ([TransitionRules.stillPreviewing]). */
   private val previewTarget = TransitionRules.GestureTarget<EngineScreen>()
   /** When the system gesture was abandoned (the stack changed in front of its screen): the end it still sends is its own only for a while ([TransitionRules.GestureTarget.onFinish]). */
@@ -376,6 +403,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     attached.remove(this)
     backCallback.remove()
     backRegistered = false
+    setFadeWarm(null, null)
     // A gesture or a spring that was in progress is over with the window: nothing of it is held for the next one (the screen below a cut push stays displaced otherwise).
     springBack = null
     abandonPreview()
@@ -859,7 +887,20 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       if (fromScale != 1f) { s.scaleX = fromScale + (1f - fromScale) * p; s.scaleY = s.scaleX }
       m.top?.let {
         val shown = if (entering) it.at(ms, p) else fromAlpha * it.at(ms, p)
-        if (veiled) fade(s, shown, under?.silhouette) else s.alpha = shown
+        if (veiled) {
+          if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden)) {
+            setFadeWarm(s, under)
+            s.alpha = 1f
+            s.veil = 1f
+            s.veilOf = under.silhouette
+          } else {
+            if (fadeWarmScreen === s) setFadeWarm(null, null)
+            fade(s, shown, under.silhouette)
+          }
+        } else {
+          if (fadeWarmScreen === s) setFadeWarm(null, null)
+          s.alpha = shown
+        }
       }
       if (under != null) {
         if (m.moveUnder) under.translationX = TransitionRules.underX(s.translationX, distance)
@@ -900,6 +941,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       override fun onAnimationCancel(animation: Animator) { cancelled = true }
       override fun onAnimationEnd(animation: Animator) {
         if (s.running === a) { s.running = null; s.landing = null }
+        if (fadeWarmScreen === s || fadeWarmUnder === s) setFadeWarm(null, null)
         s.extendsEdge = false
         // A transition that takes over goes on from how far this one had faded the screen in.
         if (cancelled && s.veil > 0f) s.alpha *= 1f - s.veil
@@ -918,6 +960,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     })
     s.running = a
     s.landing = {
+      if (fadeWarmScreen === s || fadeWarmUnder === s) setFadeWarm(null, null)
       if (vertical) s.translationY = to else s.translationX = to
       s.veil = 0f
       s.veilOf = null
@@ -983,15 +1026,110 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
 
   private fun cancelRunning(s: EngineScreen) {
     // The spring of a cancelled gesture ends here without its `done`: the screen below it, which the gesture left displaced, is put in place now.
+    if (fadeWarmScreen === s || fadeWarmUnder === s) setFadeWarm(null, null)
     if (s === springBack) { springBack = null; releaseBelow() }
     (s as? EngineSheet)?.cancelSettle()
     s.landing = null
     val running = s.running ?: return
     s.running = null
     when (running) {
-      is ViewPropertyAnimator -> running.cancel()
-      is Animator -> running.cancel()
+      is ViewPropertyAnimator -> {
+        running.setListener(null)
+        running.setUpdateListener(null)
+        running.cancel()
+      }
+      is ValueAnimator -> {
+        running.cancel()
+        running.removeAllUpdateListeners()
+        running.removeAllListeners()
+      }
+      is Animator -> {
+        running.cancel()
+        running.removeAllListeners()
+      }
     }
+  }
+
+  private fun clearScreenRefs(s: EngineScreen) {
+    if (fadeWarmScreen === s || fadeWarmUnder === s) setFadeWarm(null, null)
+    if (belowTaken === s) belowTaken = null
+    if (springBack === s) springBack = null
+    if (gestureScreen === s) gestureScreen = null
+    s.mover = null
+    s.movedByMover = false
+    s.extendsEdge = false
+    s.silhouette = null
+    s.veil = 0f
+    s.veilOf = null
+    s.landing = null
+    s.transitioning = false
+    s.gesturing = false
+    s.leaving = false
+    s.releaseAllLayers()
+    for (i in 0 until childCount) {
+      val sibling = getChildAt(i) as? EngineScreen ?: continue
+      if (sibling.mover === s) sibling.mover = null
+      if (sibling.silhouette === s) sibling.silhouette = null
+      if (sibling.veilOf === s) {
+        sibling.veil = 0f
+        sibling.veilOf = null
+      }
+    }
+  }
+
+  /**
+   * Immediately cancels any transition/settle/gesture targeting [screen], detaches any [EngineSheet.scrim] sibling,
+   * clears cross-screen references, releases layers, and removes [screen] from this stack when `OP_DELETE` removes a
+   * non-leaving or detached screen (#192).
+   */
+  internal fun cancelAndDetachForDelete(screen: EngineScreen) {
+    if (previewTarget.screen === screen) { abandonPreview(); previewTarget.end() }
+    if (dragTarget.screen === screen) { abandonDrag(); dragTarget.end() }
+    if (gestureScreen === screen) releaseGesture()
+    cancelRunning(screen)
+    clearScreenRefs(screen)
+    (screen as? EngineSheet)?.let { sheet ->
+      sheet.cancelSettle()
+      (sheet.scrim.parent as? ViewGroup)?.removeView(sheet.scrim)
+    }
+    if (screen.parent === this) removeView(screen)
+  }
+
+  /**
+   * Tears down the entire stack when `OP_DELETE` removes the `EngineStack` itself (e.g. `remountSurfaces()` /
+   * `destroySurface()`): cancels all running animators and strips listeners, detaches every `EngineSheet.scrim`,
+   * clears closure refs, releases layers, and calls `removeAllViews()` (#192).
+   */
+  internal fun teardownAllForDelete() {
+    attached.remove(this)
+    backCallback.remove()
+    backRegistered = false
+    setFadeWarm(null, null)
+    springBack = null
+    belowTaken = null
+    gestureScreen = null
+    abandonPreview()
+    abandonDrag()
+    previewTarget.end()
+    dragTarget.end()
+    dragging = false
+    edgeCandidate = false
+    tracker?.recycle()
+    tracker = null
+    downPointer.clear()
+    val snapshot = ArrayList<View>(childCount)
+    for (i in 0 until childCount) snapshot.add(getChildAt(i))
+    for (child in snapshot) {
+      if (child is EngineScreen) {
+        cancelRunning(child)
+        clearScreenRefs(child)
+        (child as? EngineSheet)?.let { sheet ->
+          sheet.cancelSettle()
+          (sheet.scrim.parent as? ViewGroup)?.removeView(sheet.scrim)
+        }
+      }
+    }
+    removeAllViews()
   }
 
   // User dismissal -----------------------------------------------------------------------------------------------

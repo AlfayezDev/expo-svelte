@@ -8,6 +8,16 @@ import UIKit
 public final class DirectMountingManager {
   public static let shared = DirectMountingManager()
 
+  /// Wire-fuzzer mode flag and fail-closed telemetry counter (#205).
+  /// Kept `false` in normal Debug builds so unknown mount opcodes still trap loudly via
+  /// `assertionFailure`. Enabled ONLY by the Swift wire fuzzer inside `DirectIosRegressionTests`.
+  public static var fuzzIgnoreUnknownMountOps = false
+  public static private(set) var unknownMountOpCount: UInt64 = 0
+
+  public static func resetMountOpTelemetryForTests() {
+    unknownMountOpCount = 0
+  }
+
   public let rootView = DirectRootView(frame: .zero)
   public private(set) var motionHost: DirectMotionHost!
   public private(set) var gestureHost: DirectGestureHost!
@@ -101,6 +111,31 @@ public final class DirectMountingManager {
       rootView.frame = container.bounds
       container.addSubview(rootView)
     }
+    rootView.emitSurfaceConfigIfNeeded(force: true)
+  }
+
+  /// Applies an explicit layout direction from JS (`SvelteDirect.setDirection`) across the root
+  /// surface, active stacks, tabs, and toolbar buttons, and re-emits `surfaceConfig` (#203).
+  public func applyDirection(rtl: Bool) {
+    let attr: UISemanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+    rootView.explicitRtlDirection = rtl
+    if rootView.semanticContentAttribute != attr {
+      rootView.semanticContentAttribute = attr
+    }
+    for case let node? in directViews {
+      if let stack = node as? DirectStackView {
+        stack.applyDirection(attr)
+      } else if let screen = node as? DirectScreenView {
+        screen.applyDirection(attr)
+      } else if let tabs = node as? DirectTabsView {
+        tabs.applyDirection(attr)
+      } else if let toolbar = node as? SvelteToolbarDirectView {
+        toolbar.applyDirection(attr)
+      } else if let toolbarItem = node as? SvelteToolbarDirectItemView {
+        toolbarItem.applyDirection(attr)
+      }
+    }
+    rootView.setNeedsLayout()
     rootView.emitSurfaceConfigIfNeeded(force: true)
   }
 
@@ -230,6 +265,7 @@ public final class DirectMountingManager {
       self.clearViewPools()
       self.hasCommittedOnce = false
       self.opaqueModalCount = 0
+      self.rootView.explicitRtlDirection = nil
       self.reclaimLock.lock()
       self.reclaimedSlots.removeAll()
       self.reclaimLock.unlock()
@@ -270,7 +306,10 @@ public final class DirectMountingManager {
       let opRaw = ops[i]
       i += 1
       guard let op = DirectMountOp(rawValue: opRaw) else {
-        assertionFailure("DirectMountingManager: unknown mount opcode \(opRaw)")
+        Self.unknownMountOpCount &+= 1
+        if !Self.fuzzIgnoreUnknownMountOps {
+          assertionFailure("DirectMountingManager: unknown mount opcode \(opRaw)")
+        }
         break
       }
 

@@ -16,4 +16,28 @@ object InsetRules {
    * same size (the inset's dp plus the bar's) and what the native side measured are then the same number, so a screen that lays out with one and then with the other does not move.
    */
   fun metric(px: Float, density: Float): Float = px / density
+  const val ORIENTATION_UNDEFINED = 0
+  const val ORIENTATION_PORTRAIT = 1
+  const val ORIENTATION_LANDSCAPE = 2
+
+  /**
+   * True when `[widthPx] x [heightPx]` agrees with [orientation]. Guards `onConfigurationChanged` and `Insets`
+   * against dispatching stale pre-rotation landscape dimensions during fast `0 -> 1 -> 0` rotations with active IME
+   * before Android's layout pass resizes `EngineRoot` (#196).
+   */
+  fun matchesOrientation(widthPx: Int, heightPx: Int, orientation: Int): Boolean {
+    if (widthPx <= 0 || heightPx <= 0) return false
+    return when (orientation) {
+      ORIENTATION_PORTRAIT -> widthPx <= heightPx
+      ORIENTATION_LANDSCAPE -> widthPx >= heightPx
+      else -> true
+    }
+  }
+
+  /**
+   * Whether `MountingManager`'s deferred configuration pass should emit `dispatchSurfaceConfig`: only when the root
+   * has coherent dimensions for [orientation] (pending rotation layout will emit through `EngineRoot.onSizeChanged`).
+   */
+  fun shouldDispatchSurfaceConfig(widthPx: Int, heightPx: Int, orientation: Int): Boolean =
+    matchesOrientation(widthPx, heightPx, orientation)
 }

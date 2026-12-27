@@ -206,9 +206,20 @@ describe("an app that builds for native only: no @sveltejs/kit, no vite", () => 
     }
   });
 
-  test("the Vite plugin's native target loads and works; its web target says SvelteKit is missing", () => {
-    const result = probe("probe-vite.mjs", bare) as { native: string; web: string };
+  test("the Vite plugin's native target loads and works; default expoSvelte() auto-selects native when @sveltejs/kit is absent; explicit target: 'web' says SvelteKit is missing", () => {
+    const result = probe("probe-vite.mjs", bare) as {
+      native: string;
+      nativeCss: string;
+      auto: string;
+      autoCss: string;
+      autoLiveDirection: boolean;
+      web: string;
+    };
     expect(result.native).toBe("expo-svelte");
+    expect(result.nativeCss).toBe("src/app.css");
+    expect(result.auto).toBe("expo-svelte");
+    expect(result.autoCss).toBe("src/auto.css");
+    expect(result.autoLiveDirection).toBe(false);
     expect(result.web).toContain("The web target of expoSvelte() (expo-svelte/vite) needs `@sveltejs/kit`, which is not installed");
   });
 

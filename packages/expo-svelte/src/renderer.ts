@@ -693,9 +693,17 @@ function onScreen(node: NativeNode): boolean {
   return top.surfaceRoot;
 }
 
+function isPortalAnchor(node: NativeNode): boolean {
+  return node.kind === "element" && node.name === "portal-anchor";
+}
+
+function isPortalLayerNode(node: NativeNode): boolean {
+  return node.kind === "element" && node.hasProp("data-portal-layer");
+}
+
 /** The refs of a subtree that has just reached a screen are given to the host, parents first. */
 function giveRefs(node: NativeNode): void {
-  if (node.waiting === 0) return;
+  if (node.waiting === 0 || isPortalAnchor(node)) return;
   node.waiting = 0;
   if (node.refWaits) {
     node.refWaits = false;
@@ -747,16 +755,31 @@ function link(parent: NativeNode, node: NativeNode, anchor: NativeNode | null): 
 
 function insert(parent: NativeNode, node: NativeNode, anchor: NativeNode | null): void {
   if (node === anchor) return;
+  const shouldBypassPortalLayer = parent.kind !== "fragment" || parent.surfaceRoot;
   if (node.kind === "fragment") {
     for (let child = node.firstChild, next: NativeNode | null; child; child = next) {
       next = child.nextSibling;
       unlink(child);
+      if (shouldBypassPortalLayer && isPortalLayerNode(child)) continue;
       link(parent, child, anchor);
     }
     return;
   }
   unlink(node);
+  if (shouldBypassPortalLayer && isPortalLayerNode(node)) return;
   link(parent, node, anchor);
+}
+
+/** Attaches a caller-owned portal `<native-view>` layer node directly into `<PortalHost>`'s overlay container. */
+export function attachPortalLayer(overlay: NativeNode, layerNode: NativeNode, anchor: NativeNode | null): void {
+  if (layerNode === anchor) return;
+  unlink(layerNode);
+  link(overlay, layerNode, anchor);
+}
+
+/** Detaches a caller-owned portal `<native-view>` layer node from `<PortalHost>`'s overlay container. */
+export function detachPortalLayer(layerNode: NativeNode): void {
+  unlink(layerNode);
 }
 
 const renderer = createRenderer<{

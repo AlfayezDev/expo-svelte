@@ -1,4 +1,5 @@
 import QuartzCore
+import React
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
@@ -66,6 +67,7 @@ private final class DirectTouchObserverRecognizer: UIGestureRecognizer, UIGestur
 public final class DirectRootView: UIView {
   public var surfaceId: Int32 = 1
   public weak var gestureHost: DirectGestureHost?
+  public var explicitRtlDirection: Bool? = nil
 
   private var lastReportedWidth: CGFloat = -1
   private var lastReportedHeight: CGFloat = -1
@@ -136,7 +138,9 @@ public final class DirectRootView: UIView {
     let catTrait = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
     let bodyPt = UIFont.preferredFont(forTextStyle: .body, compatibleWith: catTrait).pointSize
     let fontScale = max(0.5, min(4.0, bodyPt / 17.0))
-    let rtl = (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+    let rtl = explicitRtlDirection
+      ?? RCTI18nUtil.sharedInstance()?.isRTL()
+      ?? (effectiveUserInterfaceLayoutDirection == .rightToLeft)
 
     if !force &&
       abs(w - lastReportedWidth) < 0.01 &&

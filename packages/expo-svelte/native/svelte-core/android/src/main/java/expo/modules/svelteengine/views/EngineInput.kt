@@ -228,15 +228,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     submitBehavior = v.submitBehavior
     if (returnKey != v.returnKey || create) {
       returnKey = v.returnKey
-      imeOptions = when (v.returnKey) {
-        1 -> EditorInfo.IME_ACTION_GO
-        2 -> EditorInfo.IME_ACTION_NEXT
-        3 -> EditorInfo.IME_ACTION_NONE
-        4 -> EditorInfo.IME_ACTION_PREVIOUS
-        5 -> EditorInfo.IME_ACTION_SEARCH
-        6 -> EditorInfo.IME_ACTION_SEND
-        else -> EditorInfo.IME_ACTION_DONE
-      }
+      imeOptions = InputRules.imeOptions(v.returnKey) or EditorInfo.IME_FLAG_NO_EXTRACT_UI
     }
     autoCorrect = InputRules.autoCorrectAfter(autoCorrect, v.autoCorrect)
     applyInputType(v)
@@ -544,12 +536,12 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     // `showSoftInputOnFocus={false}` (`inputMode="none"`) keeps the keyboard closed for a focus from JavaScript too, as React Native's `requestFocusInternal` does.
     if (!showSoftInputOnFocus) return
     val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    if (imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) != true) {
+    if (imm?.showSoftInput(this, 0) != true) {
       // Programmatic focus called during an overlay/menu press runs before IMM binds the new served
       // view's InputConnection (especially on Samsung HoneyBoard); retry on the next looper turn.
       post {
         if (isAttachedToWindow && isFocused && showSoftInputOnFocus) {
-          imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+          imm?.showSoftInput(this, 0)
         }
       }
     }
@@ -609,6 +601,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   /** keyPress events like ReactEditTextInputConnectionWrapper: one printable char, Enter, Backspace. */
   override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
     val base = super.onCreateInputConnection(outAttrs) ?: return null
+    outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_EXTRACT_UI
     if (isMultiline() && (submitBehavior == 1 || submitBehavior == 2)) {
       outAttrs.imeOptions = outAttrs.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION.inv()
     }

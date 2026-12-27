@@ -199,18 +199,24 @@ struct MotionTelemetry {
 static_assert(std::is_trivially_copyable_v<MotionTelemetry>, "MotionTelemetry must be POD / trivially copyable");
 
 inline float clampf(float v, float lo, float hi) noexcept {
-  return v < lo ? lo : (v > hi ? hi : v);
+  if (!(v >= lo)) return lo;
+  if (!(v <= hi)) return hi;
+  return v;
 }
 
 inline float cubicBezier(float xRaw, float x1, float y1, float x2, float y2) noexcept {
   const float x = clampf(xRaw, 0.f, 1.f);
   if (x <= 0.f) return 0.f;
   if (x >= 1.f) return 1.f;
-  const float cx = 3.f * x1;
-  const float bx = 3.f * (x2 - x1) - cx;
+  const float sx1 = clampf(x1, 0.f, 1.f);
+  const float sx2 = clampf(x2, 0.f, 1.f);
+  const float sy1 = std::isfinite(y1) ? clampf(y1, -10.f, 10.f) : 0.f;
+  const float sy2 = std::isfinite(y2) ? clampf(y2, -10.f, 10.f) : 1.f;
+  const float cx = 3.f * sx1;
+  const float bx = 3.f * (sx2 - sx1) - cx;
   const float ax = 1.f - cx - bx;
-  const float cy = 3.f * y1;
-  const float by = 3.f * (y2 - y1) - cy;
+  const float cy = 3.f * sy1;
+  const float by = 3.f * (sy2 - sy1) - cy;
   const float ay = 1.f - cy - by;
   float t = x;
   for (int iter = 0; iter < 5; ++iter) {
@@ -220,7 +226,8 @@ inline float cubicBezier(float xRaw, float x1, float y1, float x2, float y2) noe
     if (std::fabs(dx) < 1e-5f) break;
     t = clampf(t - curX / dx, 0.f, 1.f);
   }
-  return ((ay * t + by) * t + cy) * t;
+  const float out = ((ay * t + by) * t + cy) * t;
+  return std::isfinite(out) ? out : x;
 }
 
 inline float ease(float tRaw, int32_t easing, float x1, float y1, float x2, float y2) noexcept {
@@ -252,40 +259,42 @@ inline float interpolateFloat(
     const float *outputs,
     int32_t count,
     int32_t extrap) noexcept {
-  if (count <= 0 || std::isnan(x)) return count <= 0 ? x : 0.f;
+  if (count <= 0) return std::isfinite(x) ? x : 0.f;
+  if (std::isnan(x)) return 0.f;
+  auto safeOut = [](float v) noexcept -> float { return std::isfinite(v) ? v : 0.f; };
   int32_t extrapLeft = kExtrapClamp;
   int32_t extrapRight = kExtrapClamp;
   decodeExtrap(extrap, extrapLeft, extrapRight);
   if (count == 1) {
-    if (x < inputs[0] && extrapLeft == kExtrapIdentity) return x;
-    if (x > inputs[0] && extrapRight == kExtrapIdentity) return x;
-    return outputs[0];
+    if (x < inputs[0] && extrapLeft == kExtrapIdentity) return std::isfinite(x) ? x : safeOut(outputs[0]);
+    if (x > inputs[0] && extrapRight == kExtrapIdentity) return std::isfinite(x) ? x : safeOut(outputs[0]);
+    return safeOut(outputs[0]);
   }
   if (x <= inputs[0]) {
-    if (x == inputs[0] || extrapLeft == kExtrapClamp) return outputs[0];
+    if (x == inputs[0] || extrapLeft == kExtrapClamp || !std::isfinite(x)) return safeOut(outputs[0]);
     if (extrapLeft == kExtrapIdentity) return x;
     const float span = inputs[1] - inputs[0];
-    if (std::fabs(span) < 1e-6f) return outputs[0];
-    return outputs[0] + ((x - inputs[0]) / span) * (outputs[1] - outputs[0]);
+    if (!std::isfinite(span) || std::fabs(span) < 1e-6f) return safeOut(outputs[0]);
+    return safeOut(outputs[0] + ((x - inputs[0]) / span) * (outputs[1] - outputs[0]));
   }
   const int32_t last = count - 1;
   if (x >= inputs[last]) {
-    if (x == inputs[last] || extrapRight == kExtrapClamp) return outputs[last];
+    if (x == inputs[last] || extrapRight == kExtrapClamp || !std::isfinite(x)) return safeOut(outputs[last]);
     if (extrapRight == kExtrapIdentity) return x;
     const float span = inputs[last] - inputs[last - 1];
-    if (std::fabs(span) < 1e-6f) return outputs[last];
-    return outputs[last - 1] + ((x - inputs[last - 1]) / span) * (outputs[last] - outputs[last - 1]);
+    if (!std::isfinite(span) || std::fabs(span) < 1e-6f) return safeOut(outputs[last]);
+    return safeOut(outputs[last - 1] + ((x - inputs[last - 1]) / span) * (outputs[last] - outputs[last - 1]));
   }
   for (int32_t i = 0; i < last; ++i) {
     const float lo = inputs[i];
     const float hi = inputs[i + 1];
     if (x <= hi) {
       const float span = hi - lo;
-      const float frac = std::fabs(span) < 1e-6f ? 0.f : (x - lo) / span;
-      return outputs[i] + (outputs[i + 1] - outputs[i]) * frac;
+      const float frac = (!std::isfinite(span) || std::fabs(span) < 1e-6f) ? 0.f : clampf((x - lo) / span, 0.f, 1.f);
+      return safeOut(outputs[i] + (outputs[i + 1] - outputs[i]) * frac);
     }
   }
-  return outputs[last];
+  return safeOut(outputs[last]);
 }
 
 // Premultiplied-alpha ARGB color blend matching CSS / Web Animations (`ScrollRules.blendArgb`).
@@ -298,7 +307,7 @@ inline int32_t blendArgb(int32_t c0, int32_t c1, float tRaw) noexcept {
   const float a0 = static_cast<float>((u0 >> 24) & 0xFFu) / 255.f;
   const float a1 = static_cast<float>((u1 >> 24) & 0xFFu) / 255.f;
   const float a = a0 + (a1 - a0) * t;
-  if (a <= 1e-6f) return 0;
+  if (!(a > 1e-6f)) return 0;
   const float r0 = static_cast<float>((u0 >> 16) & 0xFFu) * a0;
   const float g0 = static_cast<float>((u0 >> 8) & 0xFFu) * a0;
   const float b0 = static_cast<float>(u0 & 0xFFu) * a0;
@@ -306,7 +315,8 @@ inline int32_t blendArgb(int32_t c0, int32_t c1, float tRaw) noexcept {
   const float g1 = static_cast<float>((u1 >> 8) & 0xFFu) * a1;
   const float b1 = static_cast<float>(u1 & 0xFFu) * a1;
   auto toByte = [](float v) noexcept -> uint32_t {
-    const int32_t i = static_cast<int32_t>(std::floor(v + 0.5f));
+    const float clamped = !(v >= 0.f) ? 0.f : (!(v <= 255.f) ? 255.f : v);
+    const int32_t i = static_cast<int32_t>(std::floor(clamped + 0.5f));
     return static_cast<uint32_t>(i < 0 ? 0 : (i > 255 ? 255 : i));
   };
   const uint32_t ai = toByte(a * 255.f);
@@ -317,9 +327,12 @@ inline int32_t blendArgb(int32_t c0, int32_t c1, float tRaw) noexcept {
 }
 
 inline float evalScrollSticky(float scrollDp, float startDp, float endDp) noexcept {
-  if (std::isnan(scrollDp) || std::isnan(startDp) || scrollDp <= startDp) return 0.f;
-  if (std::isnan(endDp) || endDp <= startDp) return scrollDp - startDp;
-  return std::min(scrollDp - startDp, endDp - startDp);
+  if (!std::isfinite(scrollDp) || !std::isfinite(startDp) || scrollDp <= startDp) return 0.f;
+  const float raw = scrollDp - startDp;
+  if (!std::isfinite(raw)) return 0.f;
+  if (!std::isfinite(endDp) || endDp <= startDp) return raw;
+  const float cap = endDp - startDp;
+  return std::isfinite(cap) ? std::min(raw, cap) : raw;
 }
 
 struct TrackSample {
@@ -383,8 +396,13 @@ inline bool computeFlipStart(
     float curSy,
     float scale,
     float out5[kTransformStride]) noexcept {
+  if (!std::isfinite(oldL) || !std::isfinite(oldT) || !std::isfinite(oldW) || !std::isfinite(oldH) ||
+      !std::isfinite(newL) || !std::isfinite(newT) || !std::isfinite(newW) || !std::isfinite(newH) ||
+      !std::isfinite(curTxPx) || !std::isfinite(curTyPx) || !std::isfinite(curSx) || !std::isfinite(curSy)) {
+    return false;
+  }
   if (newW <= 0.f || newH <= 0.f || oldW <= 0.f || oldH <= 0.f) return false;
-  const float invScale = scale > 0.f ? (1.f / scale) : 1.f;
+  const float invScale = (std::isfinite(scale) && scale > 0.f) ? (1.f / scale) : 1.f;
   const float prevVisualCx = oldL + oldW * 0.5f + curTxPx;
   const float prevVisualCy = oldT + oldH * 0.5f + curTyPx;
   const float prevVisualW = oldW * curSx;
@@ -395,12 +413,15 @@ inline bool computeFlipStart(
   const float dyPx = prevVisualCy - newCy;
   const float sx = clampf(prevVisualW / newW, 0.05f, 20.f);
   const float sy = clampf(prevVisualH / newH, 0.05f, 20.f);
+  const float dxDp = dxPx * invScale;
+  const float dyDp = dyPx * invScale;
+  if (!std::isfinite(dxDp) || !std::isfinite(dyDp)) return false;
   if (std::fabs(dxPx) < 0.5f && std::fabs(dyPx) < 0.5f &&
       std::fabs(sx - 1.f) < 0.005f && std::fabs(sy - 1.f) < 0.005f) {
     return false;
   }
-  out5[0] = dxPx * invScale;
-  out5[1] = dyPx * invScale;
+  out5[0] = dxDp;
+  out5[1] = dyDp;
   out5[2] = sx;
   out5[3] = sy;
   out5[4] = 0.f;
@@ -413,7 +434,7 @@ inline int32_t interpolateColor(
     const int32_t *colors,
     int32_t count) noexcept {
   if (count <= 0) return 0;
-  if (count == 1 || x <= inputs[0]) return colors[0];
+  if (std::isnan(x) || count == 1 || x <= inputs[0]) return colors[0];
   const int32_t last = count - 1;
   if (x >= inputs[last]) return colors[last];
   for (int32_t i = 0; i < last; ++i) {
@@ -421,7 +442,7 @@ inline int32_t interpolateColor(
     const float hi = inputs[i + 1];
     if (x <= hi) {
       const float span = hi - lo;
-      const float frac = std::fabs(span) < 1e-6f ? 0.f : clampf((x - lo) / span, 0.f, 1.f);
+      const float frac = (!std::isfinite(span) || std::fabs(span) < 1e-6f) ? 0.f : clampf((x - lo) / span, 0.f, 1.f);
       return blendArgb(colors[i], colors[i + 1], frac);
     }
   }
@@ -987,7 +1008,9 @@ class GraphState {
     }
     if (n.kind != kKindValue) return false;
     cancelInternal(id, n);
-    if (durationMs <= 0.f && delayMs <= 0.f) {
+    const float safeDur = std::isfinite(durationMs) ? clampf(durationMs, 0.f, 600000.f) : 0.f;
+    const float safeDelay = std::isfinite(delayMs) ? clampf(delayMs, 0.f, 600000.f) : 0.f;
+    if (safeDur <= 0.f && safeDelay <= 0.f) {
       n.value = toValue;
       n.dirty = true;
       pushFinish(id, seq, true, toValue);
@@ -995,13 +1018,16 @@ class GraphState {
     }
     n.animKind = kAnimTiming;
     n.animSeq = seq;
-    n.fromValue = n.value;
+    n.fromValue = std::isfinite(n.value) ? n.value : 0.f;
     n.toValue = toValue;
     n.elapsedMs = 0.f;
-    n.delayMs = std::max(0.f, delayMs);
-    n.durationMs = std::max(0.f, durationMs);
+    n.delayMs = safeDelay;
+    n.durationMs = safeDur;
     n.easing = easing;
-    n.bx1 = bx1; n.by1 = by1; n.bx2 = bx2; n.by2 = by2;
+    n.bx1 = clampf(bx1, 0.f, 1.f);
+    n.by1 = std::isfinite(by1) ? clampf(by1, -10.f, 10.f) : 0.f;
+    n.bx2 = clampf(bx2, 0.f, 1.f);
+    n.by2 = std::isfinite(by2) ? clampf(by2, -10.f, 10.f) : 1.f;
     ++activeAnimCount;
     return true;
   }
@@ -1026,20 +1052,20 @@ class GraphState {
     }
     if (n.kind != kKindValue) return false;
     const float inheritedVel = std::isfinite(initVelocity)
-        ? initVelocity
-        : (n.animKind == kAnimSpring ? n.velocity : 0.f);
+        ? clampf(initVelocity, -1e6f, 1e6f)
+        : (n.animKind == kAnimSpring && std::isfinite(n.velocity) ? clampf(n.velocity, -1e6f, 1e6f) : 0.f);
     cancelInternal(id, n);
     n.animKind = kAnimSpring;
     n.animSeq = seq;
-    n.fromValue = n.value;
+    n.fromValue = std::isfinite(n.value) ? n.value : 0.f;
     n.toValue = toValue;
     n.velocity = inheritedVel;
-    n.stiffness = clampf(stiffness, 1.f, 10000.f);
-    n.damping = clampf(damping, 0.1f, 2000.f);
-    n.mass = clampf(mass, 0.05f, 100.f);
+    n.stiffness = std::isfinite(stiffness) ? clampf(stiffness, 1.f, 10000.f) : 380.f;
+    n.damping = std::isfinite(damping) ? clampf(damping, 0.1f, 2000.f) : 36.f;
+    n.mass = std::isfinite(mass) ? clampf(mass, 0.05f, 100.f) : 1.f;
     n.overshootClamping = overshootClamping;
-    n.restDisp = std::max(1e-4f, restDisp);
-    n.restSpeed = std::max(1e-4f, restSpeed);
+    n.restDisp = std::isfinite(restDisp) ? clampf(restDisp, 1e-4f, 1e4f) : 0.005f;
+    n.restSpeed = std::isfinite(restSpeed) ? clampf(restSpeed, 1e-4f, 1e4f) : 0.005f;
     ++activeAnimCount;
     return true;
   }
@@ -1062,10 +1088,12 @@ class GraphState {
     cancelInternal(id, n);
     n.animKind = kAnimDecay;
     n.animSeq = seq;
-    n.velocity = velocity;
-    n.decayDecel = clampf(deceleration, 0.8f, 0.9999f);
-    n.clampMin = clampMin;
-    n.clampMax = clampMax;
+    n.velocity = clampf(velocity, -1e6f, 1e6f);
+    n.decayDecel = std::isfinite(deceleration) ? clampf(deceleration, 0.8f, 0.9999f) : 0.998f;
+    const float safeMin = std::isnan(clampMin) ? -std::numeric_limits<float>::infinity() : clampMin;
+    const float safeMax = std::isnan(clampMax) ? std::numeric_limits<float>::infinity() : clampMax;
+    n.clampMin = std::min(safeMin, safeMax);
+    n.clampMax = std::max(safeMin, safeMax);
     ++activeAnimCount;
     return true;
   }
@@ -1081,7 +1109,7 @@ class GraphState {
       float by1 = 0.f,
       float bx2 = 1.f,
       float by2 = 1.f) noexcept {
-    if (!hasNodeSlot(id)) return false;
+    if (!std::isfinite(toValue) || !hasNodeSlot(id)) return false;
     Node &n = nodes[id];
     if (n.kind != kKindValue) return false;
     if (n.animKind == kAnimNone) {
@@ -1093,10 +1121,13 @@ class GraphState {
     s.animKind = kAnimTiming;
     s.seq = seq;
     s.toValue = toValue;
-    s.durationMs = std::max(0.f, durationMs);
-    s.delayMs = std::max(0.f, delayMs);
+    s.durationMs = std::isfinite(durationMs) ? clampf(durationMs, 0.f, 600000.f) : 0.f;
+    s.delayMs = std::isfinite(delayMs) ? clampf(delayMs, 0.f, 600000.f) : 0.f;
     s.easing = easing;
-    s.bx1 = bx1; s.by1 = by1; s.bx2 = bx2; s.by2 = by2;
+    s.bx1 = clampf(bx1, 0.f, 1.f);
+    s.by1 = std::isfinite(by1) ? clampf(by1, -10.f, 10.f) : 0.f;
+    s.bx2 = clampf(bx2, 0.f, 1.f);
+    s.by2 = std::isfinite(by2) ? clampf(by2, -10.f, 10.f) : 1.f;
     return true;
   }
 
@@ -1110,7 +1141,7 @@ class GraphState {
       bool overshootClamping = false,
       float restDisp = 0.005f,
       float restSpeed = 0.005f) noexcept {
-    if (!hasNodeSlot(id)) return false;
+    if (!std::isfinite(toValue) || !hasNodeSlot(id)) return false;
     Node &n = nodes[id];
     if (n.kind != kKindValue) return false;
     if (n.animKind == kAnimNone) {
@@ -1124,12 +1155,12 @@ class GraphState {
     s.animKind = kAnimSpring;
     s.seq = seq;
     s.toValue = toValue;
-    s.stiffness = std::max(1.f, stiffness);
-    s.damping = std::max(0.1f, damping);
-    s.mass = std::max(0.05f, mass);
+    s.stiffness = std::isfinite(stiffness) ? clampf(stiffness, 1.f, 10000.f) : 380.f;
+    s.damping = std::isfinite(damping) ? clampf(damping, 0.1f, 2000.f) : 36.f;
+    s.mass = std::isfinite(mass) ? clampf(mass, 0.05f, 100.f) : 1.f;
     s.overshootClamping = overshootClamping;
-    s.restDisp = std::max(1e-4f, restDisp);
-    s.restSpeed = std::max(1e-4f, restSpeed);
+    s.restDisp = std::isfinite(restDisp) ? clampf(restDisp, 1e-4f, 1e4f) : 0.005f;
+    s.restSpeed = std::isfinite(restSpeed) ? clampf(restSpeed, 1e-4f, 1e4f) : 0.005f;
     return true;
   }
 
@@ -1166,15 +1197,15 @@ class GraphState {
     n.op = op;
     n.parentA = validId(aId) ? aId : 0;
     n.parentB = validId(bId) ? bId : 0;
-    n.p0 = p0;
-    n.p1 = p1;
+    n.p0 = std::isfinite(p0) ? p0 : 0.f;
+    n.p1 = std::isfinite(p1) ? p1 : 0.f;
     const int32_t sc = stopCount < 0 ? 0 : (stopCount > kMaxStops ? kMaxStops : stopCount);
     n.stopCount = sc;
     n.extrap = extrap;
     if (sc > 0 && inputs != nullptr && outputs != nullptr) {
       for (int32_t i = 0; i < sc; ++i) {
-        n.inputs[i] = inputs[i];
-        n.outputs[i] = outputs[i];
+        n.inputs[i] = std::isfinite(inputs[i]) ? inputs[i] : 0.f;
+        n.outputs[i] = std::isfinite(outputs[i]) ? outputs[i] : 0.f;
       }
     }
     n.dirty = true;
@@ -1298,8 +1329,8 @@ class GraphState {
     b.stopCount = sc;
     b.extrap = extrap;
     for (int32_t i = 0; i < sc; ++i) {
-      b.inputs[i] = inputs ? inputs[i] : 0.f;
-      b.outputs[i] = outputs ? outputs[i] : 0.f;
+      b.inputs[i] = (inputs && std::isfinite(inputs[i])) ? inputs[i] : 0.f;
+      b.outputs[i] = (outputs && std::isfinite(outputs[i])) ? outputs[i] : 0.f;
       b.colors[i] = colors ? colors[i] : 0;
     }
     nodes[valueId].dirty = true;
@@ -1452,44 +1483,54 @@ class GraphState {
 
   int32_t collectDirtyTextWrites(DirtyTextWrite *out, int32_t cap) noexcept {
     if (!out || cap <= 0) return 0;
+    static constexpr uint8_t kMaxCopyLen = static_cast<uint8_t>(kMaxFormattedTextBytes - 1);
+    const int32_t limit = std::min<int32_t>(textBindingCount, kMaxTextBindings);
     int32_t written = 0;
-    for (int32_t i = 0; i < textBindingCount && written < cap; ++i) {
+    for (int32_t i = 0; i < limit && written < cap; ++i) {
       TextFormatBinding &tb = textBindings[i];
       if (!tb.active || !hasNodeSlot(tb.valueId)) continue;
       if (!tb.dirty && !nodes[tb.valueId].dirty) continue;
       tb.dirty = false;
       char buf[kMaxFormattedTextBytes]{};
-      const uint8_t len = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
+      const uint8_t rawLen = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
+      const uint8_t len = rawLen <= kMaxCopyLen ? rawLen : kMaxCopyLen;
+      buf[len] = '\0';
       if (tb.hasEmitted && len == tb.lastLen && std::memcmp(buf, tb.lastFormatted, len) == 0) {
         continue;
       }
+      const size_t copyBytes = std::min<size_t>(static_cast<size_t>(len) + 1u, static_cast<size_t>(kMaxFormattedTextBytes));
       tb.hasEmitted = true;
       tb.lastLen = len;
-      std::memcpy(tb.lastFormatted, buf, static_cast<size_t>(len) + 1u);
+      std::memcpy(tb.lastFormatted, buf, copyBytes);
       DirtyTextWrite &w = out[written++];
       w.targetTag = tb.targetTag;
       w.len = len;
-      std::memcpy(w.utf8, buf, static_cast<size_t>(len) + 1u);
+      std::memcpy(w.utf8, buf, copyBytes);
     }
     return written;
   }
 
   int32_t collectTagTextWrites(int32_t tag, DirtyTextWrite *out, int32_t cap) noexcept {
     if (tag <= 0 || !out || cap <= 0) return 0;
+    static constexpr uint8_t kMaxCopyLen = static_cast<uint8_t>(kMaxFormattedTextBytes - 1);
+    const int32_t limit = std::min<int32_t>(textBindingCount, kMaxTextBindings);
     int32_t written = 0;
-    for (int32_t i = 0; i < textBindingCount && written < cap; ++i) {
+    for (int32_t i = 0; i < limit && written < cap; ++i) {
       TextFormatBinding &tb = textBindings[i];
       if (!tb.active || tb.targetTag != tag || !hasNodeSlot(tb.valueId)) continue;
       tb.dirty = false;
       char buf[kMaxFormattedTextBytes]{};
-      const uint8_t len = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
+      const uint8_t rawLen = formatMotionNumber(nodes[tb.valueId].value, tb, buf);
+      const uint8_t len = rawLen <= kMaxCopyLen ? rawLen : kMaxCopyLen;
+      buf[len] = '\0';
+      const size_t copyBytes = std::min<size_t>(static_cast<size_t>(len) + 1u, static_cast<size_t>(kMaxFormattedTextBytes));
       tb.hasEmitted = true;
       tb.lastLen = len;
-      std::memcpy(tb.lastFormatted, buf, static_cast<size_t>(len) + 1u);
+      std::memcpy(tb.lastFormatted, buf, copyBytes);
       DirtyTextWrite &w = out[written++];
       w.targetTag = tb.targetTag;
       w.len = len;
-      std::memcpy(w.utf8, buf, static_cast<size_t>(len) + 1u);
+      std::memcpy(w.utf8, buf, copyBytes);
     }
     return written;
   }
@@ -1612,8 +1653,8 @@ class GraphState {
     t.easing = easing;
     t.trackMask = mask;
     t.frames = frames;
-    t.delayMs = delayMs;
-    t.durationMs = durationMs;
+    t.delayMs = std::isfinite(delayMs) ? clampf(delayMs, 0.f, 600000.f) : 0.f;
+    t.durationMs = std::isfinite(durationMs) ? clampf(durationMs, 0.f, 600000.f) : 0.f;
     t.elapsedMs = 0.f;
     t.floatStart = trackFloatUsed;
     t.floatLen = needFloats;
@@ -1624,17 +1665,28 @@ class GraphState {
     int32_t cCur = trackColorUsed;
     if ((mask & kTrackOpacity) != 0) {
       t.opacityOff = fCur;
-      std::memcpy(trackFloats + fCur, opacities, static_cast<size_t>(frames) * sizeof(float));
+      for (int32_t i = 0; i < frames; ++i) {
+        trackFloats[fCur + i] = clampf(opacities[i], 0.f, 1.f);
+      }
       fCur += frames;
     }
     if ((mask & kTrackTransform) != 0) {
       t.transformOff = fCur;
-      std::memcpy(trackFloats + fCur, transforms, static_cast<size_t>(frames * kTransformStride) * sizeof(float));
+      for (int32_t i = 0; i < frames; ++i) {
+        const int32_t base = i * kTransformStride;
+        trackFloats[fCur + base + 0] = std::isfinite(transforms[base + 0]) ? clampf(transforms[base + 0], -1e6f, 1e6f) : 0.f;
+        trackFloats[fCur + base + 1] = std::isfinite(transforms[base + 1]) ? clampf(transforms[base + 1], -1e6f, 1e6f) : 0.f;
+        trackFloats[fCur + base + 2] = std::isfinite(transforms[base + 2]) ? clampf(transforms[base + 2], -1e4f, 1e4f) : 1.f;
+        trackFloats[fCur + base + 3] = std::isfinite(transforms[base + 3]) ? clampf(transforms[base + 3], -1e4f, 1e4f) : 1.f;
+        trackFloats[fCur + base + 4] = std::isfinite(transforms[base + 4]) ? clampf(transforms[base + 4], -1e6f, 1e6f) : 0.f;
+      }
       fCur += frames * kTransformStride;
     }
     if ((mask & kTrackRadius) != 0) {
       t.radiusOff = fCur;
-      std::memcpy(trackFloats + fCur, radii, static_cast<size_t>(frames) * sizeof(float));
+      for (int32_t i = 0; i < frames; ++i) {
+        trackFloats[fCur + i] = std::isfinite(radii[i]) ? clampf(radii[i], 0.f, 1e5f) : 0.f;
+      }
       fCur += frames;
     }
     if ((mask & kTrackBg) != 0) {
@@ -1963,7 +2015,8 @@ class GraphState {
           lnk.valueId = ints[ii++];
           lnk.axis = ints[ii++];
           lnk.clamp = ints[ii++] != 0;
-          lnk.maxDp = floats[fi++];
+          lnk.maxDp = std::isfinite(floats[fi]) ? floats[fi] : 0.f;
+          ++fi;
           if (ensureNodeCapacity(lnk.valueId)) scrollBound[lnk.valueId] = 1u;
           if (fx.addedScrollCount < kMaxScrollLinks) fx.addedScrollLinks[fx.addedScrollCount++] = lnk;
           fx.needsEval = true;
@@ -2140,7 +2193,8 @@ class GraphState {
 
   bool step(float dtSecRaw) noexcept {
     const auto tStepStart = std::chrono::steady_clock::now();
-    const float dtSec = clampf(dtSecRaw, 0.f, 0.05f);
+    // Mutant #35 bypasses NaN/Inf clamping on dtSecRaw to prove hostile-float UBSan fuzzer catches unguarded ingress.
+    const float dtSec = (dstMutant == 35) ? dtSecRaw : clampf(dtSecRaw, 0.f, 0.05f);
     const float dtMs = dtSec * 1000.f;
     bool anyMoved = false;
     int32_t remaining = 0;
@@ -2564,9 +2618,10 @@ class GraphState {
     int32_t index = 0;
     float frac = 0.f;
     if (last > 0) {
-      const float at = local * static_cast<float>(last);
+      const float at = clampf(local, 0.f, 1.f) * static_cast<float>(last);
       index = static_cast<int32_t>(std::floor(at));
-      if (index >= last) { index = last - 1; frac = 1.f; }
+      if (index < 0) { index = 0; frac = 0.f; }
+      else if (index >= last) { index = last - 1; frac = 1.f; }
       else frac = at - static_cast<float>(index);
     }
     const int32_t next = last > 0 ? (index + 1) : index;
@@ -2681,15 +2736,21 @@ class GraphState {
     switch (n.animKind) {
       case kAnimTiming: {
         n.elapsedMs += dtMs;
+        if (!std::isfinite(n.elapsedMs)) {
+          n.value = std::isfinite(n.toValue) ? n.toValue : 0.f;
+          n.velocity = 0.f;
+          return true;
+        }
         if (n.elapsedMs < n.delayMs) return false;
         const float active = n.elapsedMs - n.delayMs;
         if (n.durationMs <= 0.f || active >= n.durationMs) {
-          n.value = n.toValue;
+          n.value = std::isfinite(n.toValue) ? n.toValue : 0.f;
           n.velocity = 0.f;
           return true;
         }
         const float u = ease(active / n.durationMs, n.easing, n.bx1, n.by1, n.bx2, n.by2);
-        n.value = n.fromValue + (n.toValue - n.fromValue) * u;
+        const float nextVal = n.fromValue + (n.toValue - n.fromValue) * u;
+        n.value = std::isfinite(nextVal) ? nextVal : (std::isfinite(n.toValue) ? n.toValue : 0.f);
         return false;
       }
       case kAnimSpring: {
@@ -2742,13 +2803,19 @@ class GraphState {
         return done;
       }
       case kAnimDecay: {
-        const float factor = static_cast<float>(std::pow(static_cast<double>(n.decayDecel), static_cast<double>(dtMs)));
+        const float safeDecel = clampf(n.decayDecel, 0.8f, 0.9999f);
+        const float factor = static_cast<float>(std::pow(static_cast<double>(safeDecel), static_cast<double>(dtMs)));
         const float nextVel = n.velocity * factor;
         const float avgVel = 0.5f * (n.velocity + nextVel);
         float nextPos = n.value + avgVel * dtSec;
         bool clamped = false;
-        if (nextPos < n.clampMin) { nextPos = n.clampMin; clamped = true; }
-        if (nextPos > n.clampMax) { nextPos = n.clampMax; clamped = true; }
+        if (std::isfinite(n.clampMin) && nextPos < n.clampMin) { nextPos = n.clampMin; clamped = true; }
+        if (std::isfinite(n.clampMax) && nextPos > n.clampMax) { nextPos = n.clampMax; clamped = true; }
+        if (!std::isfinite(nextPos) || !std::isfinite(nextVel)) {
+          if (!std::isfinite(n.value)) n.value = 0.f;
+          n.velocity = 0.f;
+          return true;
+        }
         n.value = nextPos;
         n.velocity = clamped ? 0.f : nextVel;
         return clamped || std::fabs(n.velocity) < 5.f;

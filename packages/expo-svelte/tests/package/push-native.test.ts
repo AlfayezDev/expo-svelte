@@ -83,9 +83,11 @@ describe("expo-module.config.json links push's module and subscriber in svelte-c
     expect(source).toContain("if (!PushManifest.enabled(activityContext)) return emptyList()");
     const registering = filesUnder(join(core, "android/src/main")).filter((file) => file.endsWith(".kt") && /(ApplicationLifecycleListener|ReactActivityLifecycleListener) \{|createReactActivityLifecycleListeners|createApplicationLifecycleListeners/.test(readFileSync(file, "utf8")));
     expect(registering.map((file) => file.split("/").pop()).sort()).toEqual(["PushTapListener.kt", "SvelteAppearancePackage.kt", "SveltePushPackage.kt"]);
-    // The app's night mode (`src/user-interface-style.ts`): one application listener, only when the plugin wrote the app's style, and nothing at an activity's start.
+    // The app's night mode (`src/user-interface-style.ts`) + #195 I18nUtil stale-RTL reset: one application listener that unconditionally resets allowRTL/forceRTL and applies night mode when written, and nothing at an activity's start.
     const appearance = read("native/svelte-core/android/src/main/java/expo/modules/svelteappearance/SvelteAppearancePackage.kt");
-    expect(appearance).toContain("val night = AppearanceRules.night(style(context)) ?: return emptyList()");
+    expect(appearance).toContain("val night = AppearanceRules.night(style(context))");
+    expect(appearance).toContain("I18nUtil.instance.allowRTL(application, true)");
+    expect(appearance).toContain("I18nUtil.instance.forceRTL(application, false)");
     expect(appearance).not.toContain("createReactActivityLifecycleListeners");
   });
 });

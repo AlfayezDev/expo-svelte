@@ -172,6 +172,31 @@ fun main() {
           val f = core.frameOf(slot)
           println("OK ${core.stateOfSlot(slot)} ${core.tagOfSlot(slot)} ${core.auxMaskOfSlot(slot)} ${f[0]} ${f[1]} ${f[2]} ${f[3]} ${core.opacityOf(slot)} ${core.bgOf(slot)}")
         }
+        "SET_SCREEN_STATE" -> {
+          val tag = st.nextToken().toInt()
+          val leaving = st.nextToken().toInt() != 0
+          val layerHolds = st.nextToken().toInt()
+          val animClosures = st.nextToken().toInt()
+          val isSheet = st.nextToken().toInt() != 0
+          val slot = DirectHandle.slotOf(tag)
+          val v = backend.views[slot]
+          if (v != null) {
+            v.leaving = leaving
+            v.layerHolds = layerHolds
+            v.animatorClosures = animClosures
+            v.isSheet = isSheet
+            if (isSheet) backend.liveScrims.add(slot) else backend.liveScrims.remove(slot)
+          }
+          println("OK")
+        }
+        "STACK_STATS" -> {
+          println("OK ${backend.views.size} ${backend.totalLayerHolds()} ${backend.totalAnimatorClosures()} ${backend.liveScrims.size}")
+        }
+        "READ_BLUR" -> {
+          val slot = st.nextToken().toInt()
+          val v = backend.views[slot]
+          println("OK ${v?.blurIntensity ?: 0f} ${v?.blurTint ?: "-"}")
+        }
         "ASSERT" -> {
           core.assertInvariants()
           check(backend.doubleParentViolations == 0) { "doubleParentViolations=${backend.doubleParentViolations}" }

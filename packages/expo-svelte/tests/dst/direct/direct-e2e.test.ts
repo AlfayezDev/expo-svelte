@@ -26,6 +26,7 @@ const KIND_STACK = 10;
 const KIND_SCREEN = 11;
 const KIND_HEADER = 12;
 const KIND_FOREIGN = 19;
+const KIND_BLUR = 22;
 
 const CMD_DELETE_NODE = 5;
 const CMD_SET_CHILDREN = 6;
@@ -39,6 +40,7 @@ const PROP_BG = 1;
 const PROP_OPACITY = 2;
 const PROP_TEST_ID = 10;
 const PROP_TRANSFORM = 6;
+const PROP_BLUR_CONFIG = 91;
 const STYLE_WIDTH = 1000;
 const STYLE_HEIGHT = 1001;
 const STYLE_FLEX_DIRECTION = 1010;
@@ -1292,6 +1294,75 @@ describe('Direct Svelte Engine Single-Seed E2E DST (C++20 ASan+UBSan+LSan <-> Wi
 			} finally {
 				await leakCpp.quit();
 			}
+		}, 30_000);
+
+		test('Bug #192 & Mutant 192: remountSurfaces over multi-screen Stack with sheets/scrims/animators leaks 0 Views, layers, closures, or exiting slots', async () => {
+			const h = getHarness();
+			const run = async (mutant: number) => {
+				await h.reset();
+				await h.setMutants(0, mutant);
+				for (let cycle = 0; cycle < 5; cycle++) {
+					await h.createSurface(1, 360, 640, 2, 1, false);
+					const stack = await h.allocNode(1, KIND_STACK);
+					const s1 = await h.allocNode(1, KIND_SCREEN);
+					const s2 = await h.allocNode(1, KIND_SCREEN);
+					await h.exec([
+						CMD_SET_CHILDREN, 1, 1, stack.tag,
+						CMD_SET_CHILDREN, stack.tag, 2, s1.tag, s2.tag,
+					]);
+					const b1 = await h.commit(1, cycle * 2 + 1);
+					await h.submitMount(1, cycle * 2 + 1, b1, true);
+					await h.pump(16);
+					// Model active screen layerHolds, ValueAnimator listener closures, and EngineSheet.scrim sibling inside EngineStack.
+					await h.kt.send(`SET_SCREEN_STATE ${s1.tag} 0 1 0 0`);
+					await h.kt.send(`SET_SCREEN_STATE ${s2.tag} 0 1 2 1`);
+
+					// Remount/destroy surface while screens are NOT leaving (un-popped surface teardown): must detach & reclaim everything.
+					await h.exec([
+						CMD_SET_CHILDREN, 1, 0,
+						CMD_DELETE_NODE, s1.tag, s1.gen,
+						CMD_DELETE_NODE, s2.tag, s2.gen,
+						CMD_DELETE_NODE, stack.tag, stack.gen,
+					]);
+					const b2 = await h.commit(1, cycle * 2 + 2);
+					expect(b2.status).toBe(0);
+					await h.submitMount(1, cycle * 2 + 2, b2, true);
+					const p = await h.pump(16);
+					const statsLine = await h.kt.send('STACK_STATS');
+					const [, vCount, lHolds, aClosures, scrims] = statsLine.split(' ');
+					await h.destroySurface(1);
+					await h.kt.send('STOP_SURF 1');
+					if (p.exitingCount !== 0 || p.liveCount !== 0 || Number(vCount) !== 0 || Number(lHolds) !== 0 || Number(aClosures) !== 0 || Number(scrims) !== 0) {
+						return false;
+					}
+				}
+				return true;
+			};
+			expect(await run(0)).toBe(true);
+			expect(await run(192)).toBe(false);
+		}, 30_000);
+
+		test('Bug #205 rec 91 & Mutant 20591: KIND_BLUR + kPropBlurConfig decodes roundtrip cleanly in CoreWireDecoder', async () => {
+			const h = getHarness();
+			const run = async (mutant: number) => {
+				await h.reset();
+				await h.setMutants(0, mutant);
+				await h.createSurface(1, 360, 640, 2, 1, false);
+				const blur = await h.allocNode(1, KIND_BLUR);
+				await h.exec([
+					CMD_SET_CHILDREN, 1, 1, blur.tag,
+					CMD_SET_PROP, blur.tag, PROP_BLUR_CONFIG, fbits(75.5), 0,
+				], ['systemChromeMaterialDark']);
+				const b = await h.commit(1, 1);
+				await h.submitMount(1, 1, b);
+				const p = await h.pump(16);
+				if (p.status !== 'OK') return false;
+				const blurLine = await h.kt.send(`READ_BLUR ${blur.slot}`);
+				const [, intensity, tint] = blurLine.split(' ');
+				return Math.abs(Number(intensity) - 75.5) < 0.01 && tint === 'systemChromeMaterialDark';
+			};
+			expect(await run(0)).toBe(true);
+			expect(await run(20591)).toBe(false);
 		}, 30_000);
 	});
 });

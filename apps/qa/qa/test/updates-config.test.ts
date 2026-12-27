@@ -18,6 +18,7 @@ describe("build configuration", () => {
 	};
 	test("app.config points at the project's EAS Update URL with an app-version runtime policy", () => {
 		const config = load("production");
+		expect((config as { slug?: string }).slug).toBe("rasheed");
 		expect(config.runtimeVersion).toEqual({ policy: "appVersion" });
 		expect(config.updates).toEqual({
 			url: "https://u.expo.dev/bb048172-896f-48f1-97c0-c9ec765842c0",

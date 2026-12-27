@@ -23,14 +23,17 @@
   "exports": {
     ".": {
       "expo-svelte-source": "./src/index.ts",
+      "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
     "./svg": {
       "expo-svelte-source": "./src/svg.ts",
+      "types": "./src/svg.ts",
       "default": "./src/svg.ts"
     },
     "./react": {
       "expo-svelte-source": "./src/react/index.ts",
+      "types": "./src/react/index.ts",
       "default": "./src/react/index.ts"
     },
     "./package.json": "./package.json"
