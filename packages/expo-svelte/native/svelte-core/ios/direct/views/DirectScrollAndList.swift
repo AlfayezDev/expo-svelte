@@ -376,12 +376,18 @@ public final class DirectListView: DirectScrollView {
   private var barInset: CGFloat = 0
   private var titleWidth: CGFloat = 0
   internal override var titleBottom: CGFloat { titleInset }
+  /// `titleInset` by width, for a device that is turned back while the title is collapsed.
+  private var titleInsets: [CGFloat: CGFloat] = [:]
   // Until the turn is over, the bar has heights that it doesn't keep.
   internal override var isTurning: Bool {
     didSet {
-      guard oldValue && !isTurning && headerScreen != nil else { return }
-      titleInset = 0
-      settleUnderHeader()
+      guard isTurning != oldValue && headerScreen != nil else { return }
+      if isTurning {
+        titleInsets[titleWidth] = titleInset
+      } else {
+        titleInset = titleInsets[bounds.width] ?? 0
+        settleUnderHeader()
+      }
     }
   }
   private var mountedScratch: [SvelteMountedListItem] = []
@@ -416,9 +422,10 @@ public final class DirectListView: DirectScrollView {
   /// JavaScript pads the rows for the expanded title, and UIKit only expands a title again over a page that it insets. So it may
   /// inset the list, less the height of the expanded title: the rows stay where they are, and the title follows them.
   fileprivate override func settleUnderHeader() {
+    if headerScreen == nil { titleInsets = [:] }
     if titleWidth != bounds.width {
       titleWidth = bounds.width
-      titleInset = 0
+      titleInset = titleInsets[titleWidth] ?? 0
     }
     let top = adjustedContentInset.top - contentInset.top
     let bottom = adjustedContentInset.bottom - contentInset.bottom

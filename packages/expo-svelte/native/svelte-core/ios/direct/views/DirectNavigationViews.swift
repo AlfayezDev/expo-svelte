@@ -922,7 +922,8 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   private var searchSlotTag: Int32 = 0
   private var searchEventCount: Int32 = 0
   private var lastReportedHeight: CGFloat = -1
-  private var reportedWidth: CGFloat = 0
+  /// The bar's height with its large title expanded, by width.
+  private var expandedHeights: [CGFloat: CGFloat] = [:]
   private var chromeDirty = true
   private weak var lastAppliedVC: UIViewController?
 
@@ -964,7 +965,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   public func addSlot(_ slot: DirectHeaderSlotView) {
     slot.header = self
     if !slots.contains(where: { $0 === slot }) { slots.append(slot) }
-    reportedWidth = 0
+    expandedHeights = [:]
     chromeDirty = true
     screen?.applyChromeToController()
   }
@@ -972,7 +973,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   public func removeSlot(_ slot: DirectHeaderSlotView) {
     slots.removeAll { $0 === slot }
     slot.header = nil
-    reportedWidth = 0
+    expandedHeights = [:]
     chromeDirty = true
     screen?.applyChromeToController()
   }
@@ -1050,10 +1051,12 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     guard let nav = screen?.controller.navigationController else { return }
     var barH = nav.isNavigationBarHidden ? 0 : nav.navigationBar.frame.maxY
     let topInset = nav.view.safeAreaInsets.top
-    // Content is padded for the expanded title. On a scrolled page that you come back to, the title is collapsed.
+    // Content is padded for the expanded title. On a scrolled page that you come back to, or turn, the title is collapsed.
     let width = width ?? nav.view.bounds.width
-    if prefersLargeTitle && barH > 0 && width == reportedWidth { barH = max(barH, lastReportedHeight) }
-    reportedWidth = width
+    if prefersLargeTitle && barH > 0 {
+      barH = max(barH, expandedHeights[width] ?? 0)
+      expandedHeights[width] = barH
+    }
     if abs(barH - lastReportedHeight) > 0.5 {
       lastReportedHeight = barH
       SvelteDirectBridge.dispatchNavEvent(
