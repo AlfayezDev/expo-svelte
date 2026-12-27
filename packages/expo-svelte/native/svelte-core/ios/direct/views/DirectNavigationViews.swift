@@ -520,6 +520,7 @@ public final class DirectScreenController: UIViewController {
   public weak var screenView: DirectScreenView?
   public var preferredStyle: UIStatusBarStyle = .default
   public var prefersHidden: Bool = false
+  private var hasAppeared = false
 
   public init(screenView: DirectScreenView) {
     self.screenView = screenView
@@ -532,6 +533,15 @@ public final class DirectScreenController: UIViewController {
 
   public override func loadView() {
     view = screenView ?? UIView()
+  }
+
+  // The bars have their size here, before the screen moves in. A modal has no `didShow` that would report them. After a cancelled
+  // back swipe they still have that of the other screen.
+  public override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    guard !hasAppeared else { return }
+    hasAppeared = true
+    screenView?.reportBarMetrics()
   }
 
   public override var preferredStatusBarStyle: UIStatusBarStyle { preferredStyle }
