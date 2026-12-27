@@ -209,7 +209,9 @@ private fun checkSources(androidDir: File) {
 
   // #111 source pins (f00 fade-through warming without redundant veil/silhouette + ViewWarmup RenderThread pipeline warmup + 862:41 cleanup)
   val warmup = File(androidDir, "src/main/java/expo/modules/svelteengine/views/ViewWarmup.kt").readText()
-  expect("EngineStack warms incoming fade-through screen RenderNode via StackRules.shouldWarmFadeThroughAtF00 + custom draw order + veil = 0f", stack.contains("StackRules.shouldWarmFadeThroughAtF00(") && stack.contains("setFadeWarm(s, under)") && stack.contains("override fun getChildDrawingOrder(") && stack.contains("s.veil = 0f") && stack.contains("s.veilOf = null") && stack.contains("val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f"), true)
+  val warmBlock = normStack.substringAfter("StackRules.shouldWarmFadeThroughAtF00(").substringBefore("} else {")
+  expect("EngineStack f00 warmup sets s.veil = 0f and s.veilOf = null inside the warmup branch", warmBlock.contains("setFadeWarm(s, under)") && warmBlock.contains("s.veil = 0f") && warmBlock.contains("s.veilOf = null") && !warmBlock.contains("s.veil = 1f"), true)
+  expect("EngineStack warms incoming fade-through screen RenderNode via StackRules.shouldWarmFadeThroughAtF00 + custom draw order + skipWarmSilhouette", stack.contains("StackRules.shouldWarmFadeThroughAtF00(") && stack.contains("setFadeWarm(s, under)") && stack.contains("override fun getChildDrawingOrder(") && stack.contains("val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f"), true)
   expect("ViewWarmup warms transition RenderThread/Skia/Mali pipeline once post-first-mount and frees all GPU resources immediately", warmup.contains("warmTransitionPipeline(") && warmup.contains("HardwareRenderer()") && warmup.contains("ImageReader.newInstance(") && warmup.contains("renderer?.destroy()") && warmup.contains("reader?.close()"), true)
   expect("EngineStack.kt removes unnecessary ?. safe call at line 862", !stack.contains("under?.silhouette"), true)
 
