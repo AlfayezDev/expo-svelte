@@ -544,6 +544,21 @@ public final class DirectScreenController: UIViewController {
     screenView?.reportBarMetrics()
   }
 
+  // Turning the device gives the bars another height. A page below another one gets it when it is shown again.
+  public override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+    let page = size.width == view.bounds.width ? nil : screenView?.adjustedScrollView
+    page?.isTurning = true
+    super.viewWillTransition(to: size, with: coordinator)
+    coordinator.animate(alongsideTransition: { [weak self] _ in
+      self?.screenView?.settleBars(width: size.width)
+    }, completion: { _ in if page?.window != nil { page?.isTurning = false } })
+  }
+
+  public override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    screenView?.adjustedScrollView?.isTurning = false
+  }
+
   public override var preferredStatusBarStyle: UIStatusBarStyle { preferredStyle }
   public override var prefersStatusBarHidden: Bool { prefersHidden }
 
@@ -586,7 +601,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   private var headerView: DirectHeaderView?
   private var toolbarView: SvelteToolbarDirectView?
   private var modalNavWrapper: DirectNavController?
-  private weak var adjustedScrollView: DirectScrollView?
+  fileprivate weak var adjustedScrollView: DirectScrollView?
   private var adjustedForLargeTitle = false
 
   public init(tag: Int32) {
@@ -866,6 +881,16 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     toolbarView?.reportMetrics()
   }
 
+  /// The bars have their new height before the screen has its new `width`, and in a hidden tab only once it is shown.
+  public func settleBars(width: CGFloat) {
+    guard window != nil, let nav = controller.navigationController, nav.topViewController === controller else { return }
+    // UIKit doesn't always expand the large title of a page at its top, and `sizeToFit` collapses one that is expanded.
+    let bar = nav.navigationBar
+    let collapsed = bar.frame.height <= bar.sizeThatFits(bar.bounds.size).height
+    if headerView?.prefersLargeTitle == true && collapsed && (adjustedScrollView?.scrollOffset.y ?? 0) < 0.5 { bar.sizeToFit() }
+    headerView?.reportMetrics(width: width)
+  }
+
   public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     stack?.modalWasDismissedByUser(self)
   }
@@ -1021,12 +1046,12 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     item.scrollEdgeAppearance = edge
   }
 
-  public func reportMetrics() {
+  public func reportMetrics(width: CGFloat? = nil) {
     guard let nav = screen?.controller.navigationController else { return }
     var barH = nav.isNavigationBarHidden ? 0 : nav.navigationBar.frame.maxY
     let topInset = nav.view.safeAreaInsets.top
     // Content is padded for the expanded title. On a scrolled page that you come back to, the title is collapsed.
-    let width = nav.view.bounds.width
+    let width = width ?? nav.view.bounds.width
     if prefersLargeTitle && barH > 0 && width == reportedWidth { barH = max(barH, lastReportedHeight) }
     reportedWidth = width
     if abs(barH - lastReportedHeight) > 0.5 {

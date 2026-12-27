@@ -28,6 +28,14 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   private var headerInset: CGFloat = 0
   private var settledInset: CGFloat = 0
   private var settledWidth: CGFloat = 0
+  /// While the device turns, the page keeps its distance to the bar, which gets another height.
+  internal var isTurning = false {
+    didSet {
+      guard isTurning && headerScreen != nil && settledInset >= 0 else { return }
+      headerInset = settledInset
+      offsetY = scrollOffset.y
+    }
+  }
   private var offsetY: CGFloat = 0
   private var titleBackground: UIView?
 
@@ -99,6 +107,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   internal func restUnderHeader(of screen: UIView?) {
     guard screen !== headerScreen else { return }
     headerScreen = screen
+    isTurning = false
     settledWidth = bounds.width
     withSuppressedScrollDelegate {
       contentInsetAdjustmentBehavior = screen == nil ? .never : .automatic
@@ -125,7 +134,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     let top = underHeader ? adjustedContentInset.top : 0
     guard top != settledInset else { return }
     settledInset = top
-    headerInset = underHeader && offsetY > 0 ? max(headerInset, top) : top
+    headerInset = underHeader && offsetY > 0 && !isTurning ? max(headerInset, top) : top
     let y = offsetY
     updateContentSizeFromChildren()
     offsetY = y
@@ -198,6 +207,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     appliedInitialOffset = false
     headerScreen = nil
     backLargeTitle(with: nil)
+    isTurning = false
     headerInset = 0
     settledInset = 0
     settledWidth = 0
