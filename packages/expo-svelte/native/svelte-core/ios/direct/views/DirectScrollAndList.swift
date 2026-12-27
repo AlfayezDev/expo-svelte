@@ -22,11 +22,14 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 
   /// The screen whose large or translucent header the content rests under.
   private(set) weak var headerScreen: UIView?
+  /// Where a large title in this view ends while the page is at its top.
+  internal var titleBottom: CGFloat { 0 }
   /// How far the content rests below the top edge: the tallest bar seen since it was last at rest.
   private var headerInset: CGFloat = 0
   private var settledInset: CGFloat = 0
   private var settledWidth: CGFloat = 0
   private var offsetY: CGFloat = 0
+  private var titleBackground: UIView?
 
   /// JavaScript's offset: 0 at rest, under a header too, and the same whatever the height of the bar.
   internal var scrollOffset: CGPoint { CGPoint(x: bounds.origin.x, y: bounds.origin.y + headerInset) }
@@ -101,6 +104,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
       contentInsetAdjustmentBehavior = screen == nil ? .never : .automatic
       if screen == nil { contentInset.bottom = 0 }
     }
+    if screen == nil { backLargeTitle(with: nil) }
     settledInset = -1
     settleUnderHeader()
   }
@@ -111,7 +115,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
   }
 
   /// Keeps JavaScript's offset when the bar changes its height. UIKit reports the inset or the scroll first, depending on the iOS version.
-  private func settleUnderHeader() {
+  fileprivate func settleUnderHeader() {
     let underHeader = headerScreen != nil
     if underHeader {
       // The bottom inset is the app's (`useSafeAreaInsets`), not UIKit's.
@@ -132,6 +136,28 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     syncContentPosition()
   }
 
+  /// Draws the bar's background behind a large title that UIKit put in this view, as far up as the page can be pulled down.
+  internal func backLargeTitle(with color: UIColor?) {
+    guard let color else {
+      titleBackground?.removeFromSuperview()
+      titleBackground = nil
+      return
+    }
+    let view = titleBackground ?? UIView()
+    if titleBackground == nil {
+      titleBackground = view
+      view.isUserInteractionEnabled = false
+      view.layer.zPosition = -1000
+      addSubview(view)
+    }
+    view.backgroundColor = color
+    placeTitleBackground()
+  }
+
+  fileprivate func placeTitleBackground() {
+    titleBackground?.frame = CGRect(x: 0, y: titleBottom - 2000, width: bounds.width, height: 2000)
+  }
+
   /// `getBoundingClientRect` subtracts where the content is, not JavaScript's offset (leaf-locked L0 update).
   private func syncContentPosition() {
     SvelteDirectBridge.updateScrollOffset(
@@ -149,8 +175,10 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     if newWindow == nil { enclosingScreen?.setNeedsLayout() }
   }
 
+  internal var scrollsSideways: Bool { horizontal }
+
   private var enclosingScreen: UIView? {
-    guard directState.kind == .scroll, !horizontal else { return nil }
+    guard !scrollsSideways else { return nil }
     var view = superview
     while let current = view, !(current is DirectScreenView) { view = current.superview }
     return view
@@ -169,6 +197,7 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     snapOffsets = nil
     appliedInitialOffset = false
     headerScreen = nil
+    backLargeTitle(with: nil)
     headerInset = 0
     settledInset = 0
     settledWidth = 0
@@ -332,6 +361,11 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
 public final class DirectListView: DirectScrollView {
   private let anchor = SvelteListAnchorBridge()
   private var isHorizontal = false
+  internal override var scrollsSideways: Bool { isHorizontal }
+  private var titleInset: CGFloat = 0
+  private var barInset: CGFloat = 0
+  private var titleWidth: CGFloat = 0
+  internal override var titleBottom: CGFloat { titleInset }
   private var mountedScratch: [SvelteMountedListItem] = []
   private var placedScratch: [SveltePlacedListItem] = []
   private var itemViewsScratch: [DirectNodeView] = []
@@ -359,6 +393,27 @@ public final class DirectListView: DirectScrollView {
 
   required init?(coder: NSCoder) {
     fatalError("DirectListView does not support NSCoder")
+  }
+
+  /// JavaScript pads the rows for the expanded title, and UIKit only expands a title again over a page that it insets. So it may
+  /// inset the list, less the height of the expanded title: the rows stay where they are, and the title follows them.
+  fileprivate override func settleUnderHeader() {
+    if titleWidth != bounds.width {
+      titleWidth = bounds.width
+      titleInset = 0
+    }
+    let top = adjustedContentInset.top - contentInset.top
+    let bottom = adjustedContentInset.bottom - contentInset.bottom
+    titleInset = headerScreen == nil ? 0 : max(titleInset, top)
+    let next = headerScreen == nil ? .zero : UIEdgeInsets(top: -titleInset, left: 0, bottom: -bottom, right: 0)
+    guard contentInset != next || barInset != top else { return }
+    barInset = top
+    placeTitleBackground()
+    withSuppressedScrollDelegate {
+      if contentInset != next { contentInset = next }
+      // UIKit moves a dragged list itself, and any other by the height that the bar lost.
+      if !isDragging && !isDecelerating && abs(contentOffset.y - lastScrollPos) > 0.25 { contentOffset.y = lastScrollPos }
+    }
   }
 
   public func applyListConfig(from props: DirectPropSet) {
@@ -426,11 +481,13 @@ public final class DirectListView: DirectScrollView {
   }
 
   public override func directDidUpdateLayout() {
+    if titleWidth != bounds.width { settleUnderHeader() }
     reconcileListLayout(scrollDelta: 0, velocity: 0, forceEmitRange: false)
   }
 
   public override func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard !isScrollDelegateSuppressed else { return }
+    settleUnderHeader()
     let cur = isHorizontal ? bounds.origin.x : bounds.origin.y
     let delta = cur - lastScrollPos
     if abs(delta) >= 0.25 {
@@ -496,7 +553,10 @@ public final class DirectListView: DirectScrollView {
       if isHorizontal {
         if abs(bounds.origin.x - scrollOff) > 0.25 { bounds.origin.x = scrollOff }
       } else {
-        if abs(bounds.origin.y - scrollOff) > 0.25 { bounds.origin.y = scrollOff }
+        if abs(bounds.origin.y - scrollOff) > 0.25 {
+          // A large title only follows `contentOffset`, which would stop a list that is still moving.
+          if headerScreen != nil && !isDragging && !isDecelerating { contentOffset.y = scrollOff } else { bounds.origin.y = scrollOff }
+        }
       }
     }
 

@@ -449,6 +449,8 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
       if activeTopTag != shownTag {
         SvelteDirectBridge.dispatchNavEvent(forTag: shownTag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
       }
+      // Large titles stay on during a back swipe, because the user may let go of it.
+      if navigationController.navigationBar.prefersLargeTitles { shown.applyBarConfiguration(to: navigationController, animated: false) }
       shown.reportBarMetrics()
     }
     activeTopTag = shownTag
@@ -695,7 +697,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     }
   }
 
-  private static func firstScrollView(in root: UIView) -> DirectScrollView? {
+  private static func firstScrollView(in root: UIView, orList: Bool = false) -> DirectScrollView? {
     var queue: [UIView] = []
     queue.reserveCapacity(16)
     for sub in root.subviews { queue.append(sub) }
@@ -704,7 +706,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     while head < queue.count && head < maxNodes {
       let cur = queue[head]
       head += 1
-      if let sv = cur as? DirectScrollView, sv.directState.kind == .scroll, !sv.horizontal {
+      if let sv = cur as? DirectScrollView, orList || sv.directState.kind == .scroll, !sv.scrollsSideways {
         return sv
       }
       for sub in cur.subviews where queue.count < maxNodes {
@@ -716,11 +718,12 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
 
   // Under a large or translucent header (`nav-spec.ts` overlay mode), the first `DirectScrollView`
   // runs under the navigation bar; let UIKit inset it by the bar height and drive large-title
-  // collapse so body copy never starts at `y=16` behind the header (#185).
+  // collapse so body copy never starts at `y=16` behind the header (#185). A `List` pads itself for
+  // the bar, so it only takes part for the title.
   private func configureScrollView() {
     let large = headerView?.prefersLargeTitle == true
     let underBar = large || headerView?.isTranslucent == true
-    let nextScroll = underBar ? Self.firstScrollView(in: self) : nil
+    let nextScroll = underBar ? Self.firstScrollView(in: self) ?? (large ? Self.firstScrollView(in: self, orList: true) : nil) : nil
     if nextScroll !== adjustedScrollView || large != adjustedForLargeTitle { releaseScrollView() }
     adjustedForLargeTitle = large
     if nextScroll !== adjustedScrollView {
@@ -732,6 +735,12 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     // The header of a screen inside this one is the nearer one.
     if let nextScroll, nextScroll.headerScreen?.isDescendant(of: self) != true {
       nextScroll.restUnderHeader(of: self)
+    }
+    // Since iOS 26 UIKit draws a large title in the page's scroll view, behind the bar. So while the page is at its top, that
+    // view has the bar's background and the bar has none.
+    if #available(iOS 26.0, *), let header = headerView {
+      header.titleIsInPage = large && nextScroll != nil
+      if let nextScroll, nextScroll.headerScreen === self { nextScroll.backLargeTitle(with: large ? header.titleBackground : nil) }
     }
   }
 
@@ -748,7 +757,10 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     let wantLarge = headerView?.prefersLargeTitle ?? false
     if wantLarge && !nav.navigationBar.prefersLargeTitles {
       nav.navigationBar.prefersLargeTitles = true
-    } else if !wantLarge && nav.navigationBar.prefersLargeTitles {
+      // UIKit lays a stack's first bar out before the page has its inset, takes the page for a scrolled one, and starts with a
+      // collapsed title.
+      if !animated && (adjustedScrollView?.scrollOffset.y ?? 0) < 0.5 { nav.navigationBar.sizeToFit() }
+    } else if !wantLarge && nav.navigationBar.prefersLargeTitles && nav.transitionCoordinator?.isInteractive != true {
       let anyLarge = nav.viewControllers.contains {
         (($0 as? DirectScreenController)?.screenView?.headerView?.prefersLargeTitle) == true
       }
@@ -875,6 +887,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   private var searchSlotTag: Int32 = 0
   private var searchEventCount: Int32 = 0
   private var lastReportedHeight: CGFloat = -1
+  private var reportedWidth: CGFloat = 0
   private var chromeDirty = true
   private weak var lastAppliedVC: UIViewController?
 
@@ -916,6 +929,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   public func addSlot(_ slot: DirectHeaderSlotView) {
     slot.header = self
     if !slots.contains(where: { $0 === slot }) { slots.append(slot) }
+    reportedWidth = 0
     chromeDirty = true
     screen?.applyChromeToController()
   }
@@ -923,6 +937,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
   public func removeSlot(_ slot: DirectHeaderSlotView) {
     slots.removeAll { $0 === slot }
     slot.header = nil
+    reportedWidth = 0
     chromeDirty = true
     screen?.applyChromeToController()
   }
@@ -943,7 +958,7 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     if let bg = bgColorValue { appearance.backgroundColor = bg }
     if (headerFlags & 8) != 0 { appearance.shadowColor = .clear }
     item.standardAppearance = appearance
-    item.scrollEdgeAppearance = appearance
+    applyEdgeAppearance(to: item)
     if let tint = tintColorValue {
       vc.navigationController?.navigationBar.tintColor = tint
     }
@@ -981,10 +996,29 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     }
   }
 
+  /// A large title is drawn in the page, which then has the bar's background behind it.
+  internal var titleIsInPage = false {
+    didSet { if titleIsInPage != oldValue, let item = lastAppliedVC?.navigationItem { applyEdgeAppearance(to: item) } }
+  }
+  internal var titleBackground: UIColor? { bgColorValue ?? (isTranslucent ? nil : .systemBackground) }
+
+  private func applyEdgeAppearance(to item: UINavigationItem) {
+    guard titleIsInPage, let bar = item.standardAppearance else { item.scrollEdgeAppearance = item.standardAppearance; return }
+    let edge = UINavigationBarAppearance(barAppearance: bar)
+    edge.backgroundEffect = nil
+    edge.backgroundColor = .clear
+    edge.shadowColor = .clear
+    item.scrollEdgeAppearance = edge
+  }
+
   public func reportMetrics() {
     guard let nav = screen?.controller.navigationController else { return }
-    let barH = nav.isNavigationBarHidden ? 0 : nav.navigationBar.frame.maxY
+    var barH = nav.isNavigationBarHidden ? 0 : nav.navigationBar.frame.maxY
     let topInset = nav.view.safeAreaInsets.top
+    // Content is padded for the expanded title. On a scrolled page that you come back to, the title is collapsed.
+    let width = nav.view.bounds.width
+    if prefersLargeTitle && barH > 0 && width == reportedWidth { barH = max(barH, lastReportedHeight) }
+    reportedWidth = width
     if abs(barH - lastReportedHeight) > 0.5 {
       lastReportedHeight = barH
       SvelteDirectBridge.dispatchNavEvent(
