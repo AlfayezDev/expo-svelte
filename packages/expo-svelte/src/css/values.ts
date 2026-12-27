@@ -357,7 +357,12 @@ function addDynamic(a: DynamicValue, b: DynamicValue): DynamicValue {
 /** Recursive expression evaluator for dynamic `min()` / `max()` / `clamp()` and compound device-unit `calc()` lengths. */
 class DynamicEvaluator {
   private pos = 0;
-  constructor(private readonly text: string, private readonly remPx: number) {}
+  private readonly text: string;
+  private readonly remPx: number;
+  constructor(text: string, remPx: number) {
+    this.text = text;
+    this.remPx = remPx;
+  }
 
   run(): DynamicValue | null {
     const value = this.sum();

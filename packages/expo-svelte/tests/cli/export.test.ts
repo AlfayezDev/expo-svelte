@@ -339,4 +339,16 @@ globalThis.__EXPORT_ASSET = dot;
       rmSync(dir, { recursive: true, force: true });
     }
   }, 120_000);
+
+  test("Node strip-only runtime executes both dist/node/cli.js and src/cli.ts without ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX", () => {
+    for (const entry of [cliEntry, join(packageRoot, "src/cli.ts")]) {
+      const res = spawnSync("node", [entry, "export", "--help"], { cwd: qaAppRoot, encoding: "utf8" });
+      expect(res.status).toBe(0);
+      expect(res.stderr).not.toContain("ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX");
+      expect(res.stdout).toContain("Usage: expo-svelte export");
+    }
+    const pathsSource = readFileSync(join(qaAppRoot, "qa/lib/paths.ts"), "utf8");
+    expect(pathsSource).toContain('join(expoSvelteDir, "dist/node/cli.js")');
+    expect(pathsSource).toContain("node node_modules/expo-svelte/dist/node/cli.js");
+  });
 });

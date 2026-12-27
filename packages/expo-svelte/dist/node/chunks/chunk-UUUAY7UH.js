@@ -1202,13 +1202,13 @@ function addDynamic(a, b) {
   return { terms: [...aTerms, ...bTerms], ...add !== 0 ? { add } : {} };
 }
 var DynamicEvaluator = class _DynamicEvaluator {
+  pos = 0;
+  text;
+  remPx;
   constructor(text, remPx) {
     this.text = text;
     this.remPx = remPx;
   }
-  text;
-  remPx;
-  pos = 0;
   run() {
     const value = this.sum();
     this.blank();

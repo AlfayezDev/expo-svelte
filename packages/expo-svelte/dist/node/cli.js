@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-DIG3XE6G.js";
+} from "./chunks/chunk-SCCLDMME.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 import {
@@ -56,7 +56,7 @@ if (command === "css") {
     console.log("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
     await exitAfterFlush(0);
   }
-  const { buildClasses } = await import("./chunks/build-NJ7G32MF.js");
+  const { buildClasses } = await import("./chunks/build-LYXFUSAI.js");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
   if (file === void 0) throw new Error("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
@@ -75,11 +75,11 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-GVW3SF3M.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-IOB5XUKG.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
 if (command === "export") {
-  const { runExportCli } = await import("./chunks/export-BCPAUNVR.js");
+  const { runExportCli } = await import("./chunks/export-DUY4FSKY.js");
   await exitAfterFlush(await runExportCli(root, args));
 }
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
@@ -141,7 +141,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/bundler-BLCZG2RZ.js");
+    const { startNativeDevServer } = await import("./chunks/bundler-GYNM5KRY.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -177,7 +177,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/bundler-BLCZG2RZ.js");
+  const { startNativeDevServer } = await import("./chunks/bundler-GYNM5KRY.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({
