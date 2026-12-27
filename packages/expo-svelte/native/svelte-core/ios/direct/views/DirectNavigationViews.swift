@@ -1131,6 +1131,13 @@ public final class DirectTabsView: UIView, DirectNodeView, UITabBarControllerDel
     reportBarMetrics()
   }
 
+  // The first layout of a cold start comes before the screen around the tabs has its controller. Without a parent, UIKit
+  // gives the tabs no safe area, and a header inside one is drawn over the status bar.
+  public override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil { attachIfNeeded() }
+  }
+
   public func directWillUnmount() {
     if installedInParentVC {
       tabController.willMove(toParent: nil)
