@@ -376,6 +376,14 @@ public final class DirectListView: DirectScrollView {
   private var barInset: CGFloat = 0
   private var titleWidth: CGFloat = 0
   internal override var titleBottom: CGFloat { titleInset }
+  // Until the turn is over, the bar has heights that it doesn't keep.
+  internal override var isTurning: Bool {
+    didSet {
+      guard oldValue && !isTurning && headerScreen != nil else { return }
+      titleInset = 0
+      settleUnderHeader()
+    }
+  }
   private var mountedScratch: [SvelteMountedListItem] = []
   private var placedScratch: [SveltePlacedListItem] = []
   private var itemViewsScratch: [DirectNodeView] = []
@@ -498,6 +506,11 @@ public final class DirectListView: DirectScrollView {
   public override func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard !isScrollDelegateSuppressed else { return }
     settleUnderHeader()
+    if isTurning && !isDragging && !isDecelerating {
+      // UIKit moves the list with the bar of a turning device.
+      withSuppressedScrollDelegate { contentOffset.y = lastScrollPos }
+      return
+    }
     let cur = isHorizontal ? bounds.origin.x : bounds.origin.y
     let delta = cur - lastScrollPos
     if abs(delta) >= 0.25 {
