@@ -128,6 +128,14 @@ public final class DirectRootView: UIView {
     emitSurfaceConfigIfNeeded()
   }
 
+  /// Effective layout direction for this Direct surface: explicit JS `setDirection` override wins
+  /// over `RCTI18nUtil` and process-level UIKit direction so cold EN-after-AR and live flips agree (#203).
+  public var resolvedRtlDirection: Bool {
+    explicitRtlDirection
+      ?? RCTI18nUtil.sharedInstance()?.isRTL()
+      ?? (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+  }
+
   public func emitSurfaceConfigIfNeeded(force: Bool = false) {
     guard surfaceId > 0 else { return }
     let w = bounds.width
@@ -138,9 +146,7 @@ public final class DirectRootView: UIView {
     let catTrait = UITraitCollection(preferredContentSizeCategory: UIApplication.shared.preferredContentSizeCategory)
     let bodyPt = UIFont.preferredFont(forTextStyle: .body, compatibleWith: catTrait).pointSize
     let fontScale = max(0.5, min(4.0, bodyPt / 17.0))
-    let rtl = explicitRtlDirection
-      ?? RCTI18nUtil.sharedInstance()?.isRTL()
-      ?? (effectiveUserInterfaceLayoutDirection == .rightToLeft)
+    let rtl = resolvedRtlDirection
 
     if !force &&
       abs(w - lastReportedWidth) < 0.01 &&

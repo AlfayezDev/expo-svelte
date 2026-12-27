@@ -32,11 +32,48 @@ internal final class DirectBarContainerView: UIView {
     }
   }
   var onContentLayoutChanged: (() -> Void)?
+  private var fixedWidthConstraint: NSLayoutConstraint?
+  private var fixedHeightConstraint: NSLayoutConstraint?
+  private var maxFixedBarHeight: CGFloat? = nil
+
+  func enableFixedBarConstraints(maxHeight: CGFloat) {
+    maxFixedBarHeight = maxHeight
+    translatesAutoresizingMaskIntoConstraints = false
+    if fixedWidthConstraint == nil {
+      let wc = widthAnchor.constraint(equalToConstant: max(1, ceil(contentSize.width)))
+      wc.priority = UILayoutPriority(999)
+      let hc = heightAnchor.constraint(equalToConstant: max(1, min(ceil(contentSize.height), maxHeight)))
+      hc.priority = UILayoutPriority(999)
+      fixedWidthConstraint = wc
+      fixedHeightConstraint = hc
+      NSLayoutConstraint.activate([wc, hc])
+    }
+    syncFixedBarConstraints()
+  }
+
+  func disableFixedBarConstraints() {
+    maxFixedBarHeight = nil
+    fixedWidthConstraint?.isActive = false
+    fixedHeightConstraint?.isActive = false
+    fixedWidthConstraint = nil
+    fixedHeightConstraint = nil
+    translatesAutoresizingMaskIntoConstraints = true
+  }
+
+  private func syncFixedBarConstraints() {
+    guard let maxH = maxFixedBarHeight, let wc = fixedWidthConstraint, let hc = fixedHeightConstraint else { return }
+    let targetW = max(1, ceil(contentSize.width))
+    let targetH = max(1, min(ceil(contentSize.height), maxH))
+    if abs(wc.constant - targetW) > 0.5 { wc.constant = targetW }
+    if abs(hc.constant - targetH) > 0.5 { hc.constant = targetH }
+  }
 
   var contentSize: CGSize = .zero {
     didSet {
       if oldValue != contentSize {
-        if translatesAutoresizingMaskIntoConstraints {
+        if maxFixedBarHeight != nil {
+          syncFixedBarConstraints()
+        } else if translatesAutoresizingMaskIntoConstraints {
           if bounds.size != contentSize {
             bounds = CGRect(origin: .zero, size: contentSize)
           }
@@ -178,6 +215,109 @@ internal final class DirectBarContainerView: UIView {
       return leaf.accessibilityActivate()
     }
     return super.accessibilityActivate()
+  }
+}
+
+/// Lightweight, zero-subview `UIControl` fast path for simple single-button navigation bar slots
+/// (e.g. icon/circle/glyph buttons such as `bell` and `close`). Renders a cached `CGImage` directly
+/// onto `layer.contents` with explicit Auto Layout width/height constraints clamped to the 36pt bar
+/// slot height — eliminating `_UITAMICAdaptorView`, `_systemLayoutSizeFittingSize:` height-collapse
+/// solving, overflowing `contentHost` layers, and nested view-tree SwiftUI bridging inside iOS 26/27
+/// Liquid Glass navigation bars while preserving full VoiceOver / `ios-a11y` visibility (#197).
+@objc(DirectBarButtonView)
+internal final class DirectBarButtonView: UIControl {
+  private var widthConstraint: NSLayoutConstraint!
+  private var heightConstraint: NSLayoutConstraint!
+  private var onActivate: (() -> Void)?
+  private var currentImageRef: CGImage?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    translatesAutoresizingMaskIntoConstraints = false
+    backgroundColor = .clear
+    isOpaque = false
+    clipsToBounds = true
+    isAccessibilityElement = true
+    accessibilityTraits = [.button]
+    layer.contentsGravity = .center
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
+    setContentHuggingPriority(.required, for: .vertical)
+    setContentCompressionResistancePriority(.required, for: .vertical)
+
+    widthConstraint = widthAnchor.constraint(equalToConstant: 44)
+    widthConstraint.priority = UILayoutPriority(999)
+    heightConstraint = heightAnchor.constraint(equalToConstant: 36)
+    heightConstraint.priority = UILayoutPriority(999)
+    NSLayoutConstraint.activate([widthConstraint, heightConstraint])
+
+    addTarget(self, action: #selector(handleTouchUpInside), for: .touchUpInside)
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("DirectBarButtonView does not support NSCoder")
+  }
+
+  override var intrinsicContentSize: CGSize {
+    CGSize(width: widthConstraint.constant, height: heightConstraint.constant)
+  }
+
+  override func sizeThatFits(_ size: CGSize) -> CGSize {
+    intrinsicContentSize
+  }
+
+  override var isHighlighted: Bool {
+    didSet { updateAlpha() }
+  }
+
+  override var isEnabled: Bool {
+    didSet { updateAlpha() }
+  }
+
+  private func updateAlpha() {
+    let next: CGFloat = !isEnabled ? 0.4 : (isHighlighted ? 0.5 : 1.0)
+    if abs(alpha - next) > 0.01 { alpha = next }
+  }
+
+  func configure(
+    size: CGSize,
+    image: UIImage,
+    label: String?,
+    hint: String?,
+    value: String?,
+    identifier: String?,
+    traits: UIAccessibilityTraits,
+    enabled: Bool,
+    onActivate: @escaping () -> Void
+  ) {
+    let targetW = max(1, ceil(size.width))
+    let targetH = max(1, ceil(size.height))
+    if abs(widthConstraint.constant - targetW) > 0.5 { widthConstraint.constant = targetW }
+    if abs(heightConstraint.constant - targetH) > 0.5 { heightConstraint.constant = targetH }
+    if let cg = image.cgImage, cg !== currentImageRef {
+      currentImageRef = cg
+      layer.contents = cg
+      layer.contentsScale = image.scale
+    }
+    if accessibilityLabel != label { accessibilityLabel = label }
+    if accessibilityHint != hint { accessibilityHint = hint }
+    if accessibilityValue != value { accessibilityValue = value }
+    if accessibilityIdentifier != identifier { accessibilityIdentifier = identifier }
+    let effTraits = traits.isEmpty ? UIAccessibilityTraits.button : traits
+    if accessibilityTraits != effTraits { accessibilityTraits = effTraits }
+    if isEnabled != enabled { isEnabled = enabled }
+    self.onActivate = onActivate
+  }
+
+  @objc private func handleTouchUpInside() {
+    guard isEnabled else { return }
+    onActivate?()
+  }
+
+  override func accessibilityActivate() -> Bool {
+    guard isEnabled, let onActivate else { return super.accessibilityActivate() }
+    onActivate()
+    return true
   }
 }
 
@@ -779,13 +919,17 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     headerView = header
     header?.screen = self
     header?.markChromeDirty()
-    applyChromeToController()
+    markChromeNeedsFlush()
   }
 
   public func registerToolbar(_ toolbar: SvelteToolbarDirectView?) {
     toolbarView = toolbar
     toolbar?.screen = self
-    applyChromeToController()
+    markChromeNeedsFlush()
+  }
+
+  public func markChromeNeedsFlush() {
+    DirectMountingManager.shared.markDirtyChrome(self)
   }
 
   public func applyChromeToController() {
@@ -1058,23 +1202,23 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
         bgColorArgb = n.background
         bgColorValue = n.hasBackground ? uiColorFromArgb(n.background) : nil
         chromeDirty = true
+        screen?.markChromeNeedsFlush()
       }
     }
-    screen?.applyChromeToController()
   }
 
   public func addSlot(_ slot: DirectHeaderSlotView) {
     slot.header = self
     if !slots.contains(where: { $0 === slot }) { slots.append(slot) }
     chromeDirty = true
-    screen?.applyChromeToController()
+    screen?.markChromeNeedsFlush()
   }
 
   public func removeSlot(_ slot: DirectHeaderSlotView) {
     slots.removeAll { $0 === slot }
     slot.header = nil
     chromeDirty = true
-    screen?.applyChromeToController()
+    screen?.markChromeNeedsFlush()
   }
 
   private static func barButtonItemsEqual(_ a: [UIBarButtonItem]?, _ b: [UIBarButtonItem]?) -> Bool {
@@ -1193,9 +1337,9 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
 
     for slot in slots {
       switch slot.slotKind {
-      case 0: leftItems.append(slot.barItem)
+      case 0: leftItems.append(slot.resolveBarItem())
       case 1: titleViewSlot = slot.barView
-      case 2: rightItems.append(slot.barItem)
+      case 2: rightItems.append(slot.resolveBarItem())
       case 3: activeSearchSlot = slot
       default: break
       }
@@ -1285,6 +1429,11 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
 }
 
 public final class DirectHeaderSlotView: UIView, DirectNodeView {
+  private static let maxBarSlotHeight: CGFloat = 36
+  private static let maxCompactButtonSide: CGFloat = 56
+  private static var buttonImageCache: [Int: UIImage] = [:]
+  private static var nextSyntheticTouchId: Int32 = 200_000
+
   public let directState: DirectNodeState
   public weak var header: DirectHeaderView?
   public weak var toolbar: SvelteToolbarDirectView?
@@ -1292,7 +1441,10 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
   public var searchPlaceholder: String?
 
   private let barContainer = DirectBarContainerView()
-  public lazy var barItem: UIBarButtonItem = UIBarButtonItem(customView: barContainer)
+  private var containerBarItem: UIBarButtonItem?
+  private var flatButton: DirectBarButtonView?
+  private var flatBarItem: UIBarButtonItem?
+  private var visualDirty = true
   public var barView: UIView { barContainer }
   internal var barContainerView: DirectBarContainerView { barContainer }
 
@@ -1302,7 +1454,7 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     isHidden = true
     barContainer.clampOverflowingLeafAccessibility = true
     barContainer.onContentLayoutChanged = { [weak self] in
-      self?.toolbar?.syncCenterSlotLayout()
+      self?.handleDescendantContentChanged()
     }
   }
 
@@ -1311,6 +1463,15 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
   }
 
   public var directChildContainer: UIView { barContainer.contentHost }
+
+  private func handleDescendantContentChanged() {
+    toolbar?.syncCenterSlotLayout()
+    if toolbar == nil && (slotKind == 0 || slotKind == 2) {
+      visualDirty = true
+      header?.markChromeDirty()
+      header?.screen?.markChromeNeedsFlush()
+    }
+  }
 
   public func applySlotProps(from props: DirectPropSet) {
     let n = props.nav
@@ -1324,9 +1485,13 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
       changed = true
     }
     barContainer.clampOverflowingLeafAccessibility = (slotKind == 0 || slotKind == 1 || slotKind == 2)
+    if slotKind == 1 || slotKind == 3 || slotKind == 4 {
+      barContainer.disableFixedBarConstraints()
+    }
     if changed {
+      visualDirty = true
       header?.markChromeDirty()
-      header?.screen?.applyChromeToController()
+      header?.screen?.markChromeNeedsFlush()
     }
   }
 
@@ -1338,14 +1503,213 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
       barContainer.contentSize = next
     }
     guard sizeChanged else { return }
+    visualDirty = true
     toolbar?.syncCenterSlotLayout()
-    if (prev.width < 0.5 || prev.height < 0.5) && next.width > 0.5 && next.height > 0.5 {
+    if toolbar == nil && (slotKind == 0 || slotKind == 2) {
       header?.markChromeDirty()
-      header?.screen?.applyChromeToController()
-      toolbar?.screen?.applyChromeToController()
+      header?.screen?.markChromeNeedsFlush()
+    } else if (prev.width < 0.5 || prev.height < 0.5) && next.width > 0.5 && next.height > 0.5 {
+      header?.markChromeDirty()
+      header?.screen?.markChromeNeedsFlush()
+      toolbar?.screen?.markChromeNeedsFlush()
     }
-    header?.screen?.controller.navigationController?.navigationBar.setNeedsLayout()
-    toolbar?.screen?.controller.navigationController?.toolbar.setNeedsLayout()
+    if barContainer.superview != nil {
+      header?.screen?.controller.navigationController?.navigationBar.setNeedsLayout()
+      toolbar?.screen?.controller.navigationController?.toolbar.setNeedsLayout()
+    }
+  }
+
+  /// Resolves the `UIBarButtonItem` for a left/right navigation bar slot. Uses the flat zero-subview
+  /// `DirectBarButtonView` with process-wide cached `CGImage` for single compact icon/glyph buttons
+  /// (`bell`, `close`), falling back to `DirectBarContainerView` with fixed `<= 36pt` Auto Layout
+  /// constraints for wider or multi-control slots (`Modal`, custom controls) (#197).
+  public func resolveBarItem() -> UIBarButtonItem {
+    if toolbar == nil, (slotKind == 0 || slotKind == 2), let spec = resolveCompactButtonSpec() {
+      let button = flatButton ?? DirectBarButtonView(frame: .zero)
+      flatButton = button
+      if visualDirty || flatBarItem == nil {
+        visualDirty = false
+        let img = cachedCompactButtonImage(spec: spec)
+        let pressTag = spec.pressableTag
+        let buttonSize = CGSize(width: spec.barWidth, height: spec.barHeight)
+        button.configure(
+          size: buttonSize,
+          image: img,
+          label: spec.label,
+          hint: spec.hint,
+          value: spec.value,
+          identifier: spec.identifier,
+          traits: spec.traits,
+          enabled: spec.enabled
+        ) { [weak button] in
+          Self.dispatchSyntheticTap(forTag: pressTag, sourceView: button)
+        }
+      }
+      if let existing = flatBarItem {
+        return existing
+      }
+      let item = UIBarButtonItem(customView: button)
+      flatBarItem = item
+      return item
+    }
+
+    visualDirty = false
+    if toolbar == nil && (slotKind == 0 || slotKind == 2) {
+      barContainer.enableFixedBarConstraints(maxHeight: Self.maxBarSlotHeight)
+    }
+    if let existing = containerBarItem {
+      return existing
+    }
+    let item = UIBarButtonItem(customView: barContainer)
+    containerBarItem = item
+    return item
+  }
+
+  private struct CompactButtonSpec {
+    let pressableTag: Int32
+    let barWidth: CGFloat
+    let barHeight: CGFloat
+    let visualKey: Int
+    let label: String?
+    let hint: String?
+    let value: String?
+    let identifier: String?
+    let traits: UIAccessibilityTraits
+    let enabled: Bool
+  }
+
+  private func resolveCompactButtonSpec() -> CompactButtonSpec? {
+    let slotSize = barContainer.contentSize
+    guard slotSize.width > 0.5, slotSize.height > 0.5,
+          slotSize.width <= Self.maxCompactButtonSide,
+          slotSize.height <= Self.maxCompactButtonSide else { return nil }
+    let rootKids = barContainer.contentHost.subviews
+    guard rootKids.count == 1, let pressable = rootKids[0] as? DirectView else { return nil }
+    let pState = pressable.directState
+    guard (pState.viewFlags & DirectViewFlags.clickable) != 0,
+          !pressable.isHidden, pressable.alpha > 0.01,
+          pressable.accessibilityCustomActions == nil,
+          !DirectMountingManager.shared.motionHost.hasTargetBindings(tag: pState.tag) else { return nil }
+    let leafKids = pressable.directChildContainer.subviews
+    guard leafKids.count == 1 else { return nil }
+    let leaf = leafKids[0]
+    guard !leaf.isHidden, leaf.alpha > 0.01, leaf.bounds.width > 0.5, leaf.bounds.height > 0.5 else { return nil }
+
+    let barW = ceil(slotSize.width)
+    let barH = min(ceil(slotSize.height), Self.maxBarSlotHeight)
+    let scale = max(1, UIScreen.main.scale)
+    var hasher = Hasher()
+    hasher.combine(Int((barW * 10).rounded()))
+    hasher.combine(Int((barH * 10).rounded()))
+    hasher.combine(Int((scale * 10).rounded()))
+    hasher.combine(pState.bgArgb)
+    hasher.combine(Int((pState.radii.0 * 10).rounded()))
+    hasher.combine(Int((pState.borderWidths.0 * 10).rounded()))
+    hasher.combine(pState.borderColorArgb)
+    hasher.combine(Int((pressable.alpha * 1000).rounded()))
+    hasher.combine(Int((pressable.bounds.width * 10).rounded()))
+    hasher.combine(Int((pressable.bounds.height * 10).rounded()))
+    hasher.combine(Int((leaf.frame.origin.x * 10).rounded()))
+    hasher.combine(Int((leaf.frame.origin.y * 10).rounded()))
+    hasher.combine(Int((leaf.frame.size.width * 10).rounded()))
+    hasher.combine(Int((leaf.frame.size.height * 10).rounded()))
+    hasher.combine(Int((leaf.alpha * 1000).rounded()))
+
+    if let leafView = leaf as? DirectView {
+      let lState = leafView.directState
+      guard leafView.subviews.isEmpty,
+            (lState.viewFlags & DirectViewFlags.clickable) == 0,
+            !DirectMountingManager.shared.motionHost.hasTargetBindings(tag: lState.tag) else { return nil }
+      hasher.combine(1)
+      hasher.combine(lState.bgArgb)
+      hasher.combine(Int((lState.radii.0 * 10).rounded()))
+      hasher.combine(Int((lState.radii.1 * 10).rounded()))
+      hasher.combine(Int((lState.radii.2 * 10).rounded()))
+      hasher.combine(Int((lState.radii.3 * 10).rounded()))
+      hasher.combine(Int((lState.borderWidths.0 * 10).rounded()))
+      hasher.combine(lState.borderColorArgb)
+      hasher.combine(leafView.layer.cornerCurve == .circular)
+    } else if let leafText = leaf as? DirectTextView {
+      let lState = leafText.directState
+      guard leafText.subviews.isEmpty,
+            (lState.viewFlags & DirectViewFlags.clickable) == 0,
+            !DirectMountingManager.shared.motionHost.hasTargetBindings(tag: lState.tag),
+            (leafText.accessibilityLabel?.count ?? 0) <= 3 else { return nil }
+      hasher.combine(2)
+      hasher.combine(leafText.visualCacheFingerprint())
+    } else {
+      return nil
+    }
+
+    let traits = pressable.accessibilityTraits
+    return CompactButtonSpec(
+      pressableTag: pState.tag,
+      barWidth: barW,
+      barHeight: barH,
+      visualKey: hasher.finalize(),
+      label: pressable.accessibilityLabel,
+      hint: pressable.accessibilityHint,
+      value: pressable.accessibilityValue,
+      identifier: pressable.accessibilityIdentifier,
+      traits: traits,
+      enabled: !traits.contains(.notEnabled)
+    )
+  }
+
+  private func cachedCompactButtonImage(spec: CompactButtonSpec) -> UIImage {
+    if let cached = Self.buttonImageCache[spec.visualKey] {
+      return cached
+    }
+    let size = CGSize(width: spec.barWidth, height: spec.barHeight)
+    barContainer.bounds = CGRect(origin: .zero, size: size)
+    barContainer.layoutSubviews()
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.opaque = false
+    fmt.scale = max(1, UIScreen.main.scale)
+    barContainer.contentScaleFactor = fmt.scale
+    for child in barContainer.contentHost.subviews {
+      child.contentScaleFactor = fmt.scale
+      for leaf in child.subviews {
+        leaf.contentScaleFactor = fmt.scale
+      }
+    }
+    let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+      barContainer.layer.render(in: ctx.cgContext)
+    }
+    if Self.buttonImageCache.count >= 32 {
+      Self.buttonImageCache.removeAll(keepingCapacity: true)
+    }
+    Self.buttonImageCache[spec.visualKey] = img
+    return img
+  }
+
+  private static func dispatchSyntheticTap(forTag tag: Int32, sourceView: UIView?) {
+    guard tag != 0 else { return }
+    let touchId = nextSyntheticTouchId
+    nextSyntheticTouchId = nextSyntheticTouchId >= 300_000 ? 200_000 : (nextSyntheticTouchId + 1)
+    let root = DirectMountingManager.shared.rootView
+    let localCenter: CGPoint
+    let pageCenter: CGPoint
+    if let view = sourceView {
+      localCenter = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+      pageCenter = view.convert(localCenter, to: root)
+    } else {
+      localCenter = .zero
+      pageCenter = .zero
+    }
+    let nowMs = CACurrentMediaTime() * 1000.0
+    let targets: [Int32] = [tag]
+    let ids: [Int32] = [touchId]
+    let px: [Float] = [Float(pageCenter.x)]
+    let py: [Float] = [Float(pageCenter.y)]
+    let lx: [Float] = [Float(localCenter.x)]
+    let ly: [Float] = [Float(localCenter.y)]
+    SvelteDirectBridge.dispatchTouch(
+      forTag: tag, kind: 0, timestampMs: nowMs, changedIndex: 0, touchCount: 1,
+      targets: targets, identifiers: ids, pageX: px, pageY: py, localX: lx, localY: ly)
+    SvelteDirectBridge.dispatchTouch(
+      forTag: tag, kind: 2, timestampMs: nowMs + 1.0, changedIndex: 0, touchCount: 1,
+      targets: targets, identifiers: ids, pageX: px, pageY: py, localX: lx, localY: ly)
   }
 }
 
@@ -1916,6 +2280,7 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
     centerSlot = slot
     slot?.toolbar = self
     if let slot {
+      slot.barContainerView.disableFixedBarConstraints()
       slot.barContainerView.clampOverflowingLeafAccessibility = false
       let wrapper = SvelteToolbarCenterView(inner: slot.barContainerView)
       centerWrapper = wrapper

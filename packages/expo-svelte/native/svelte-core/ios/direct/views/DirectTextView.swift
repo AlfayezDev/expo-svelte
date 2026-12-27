@@ -99,6 +99,32 @@ public final class DirectTextView: UIView, DirectNodeView {
     }
   }
 
+  /// Stable visual fingerprint for cached header-button bitmap invalidation (#197).
+  internal func visualCacheFingerprint() -> Int {
+    var h = Hasher()
+    let attr = motionFormattedAttr ?? motionColoredAttr ?? prepared?.attributedString ?? fallbackAttributed
+    h.combine(attr?.string ?? "")
+    h.combine(motionTextColorArgb)
+    if let attr, attr.length > 0 {
+      if let font = attr.attribute(.font, at: 0, effectiveRange: nil) as? UIFont {
+        h.combine(font.fontName)
+        h.combine(Int((font.pointSize * 10).rounded()))
+      }
+      if let color = attr.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+          h.combine(Int((r * 255).rounded()))
+          h.combine(Int((g * 255).rounded()))
+          h.combine(Int((b * 255).rounded()))
+          h.combine(Int((a * 255).rounded()))
+        } else {
+          h.combine(color)
+        }
+      }
+    }
+    return h.finalize()
+  }
+
   private func buildMotionFormattedAttr(_ text: String) -> NSAttributedString {
     let baseAttr = prepared?.attributedString ?? fallbackAttributed
     var attrs: [NSAttributedString.Key: Any]
@@ -380,6 +406,8 @@ public final class DirectTextView: UIView, DirectNodeView {
           fullLine: fullLine,
           ellipsis: ellipsisAttr,
           token: token,
+          tokenAttrs: tokenAttrs,
+          baseDirection: baseDirection,
           truncWidth: truncWidth,
           mode: mode,
           fallback: line
@@ -451,11 +479,81 @@ public final class DirectTextView: UIView, DirectNodeView {
     return out
   }
 
+  private static func isTruncationSpace(_ scalar: UnicodeScalar) -> Bool {
+    scalar == " " || scalar == "\t" || scalar == "\n" || scalar == "\r" || scalar.value == 0x00A0
+  }
+
+  private static func isTruncationSeparator(_ scalar: UnicodeScalar) -> Bool {
+    switch scalar.value {
+    case 0x00B7, 0x2022, 0x2014, 0x2013, 0x002D, 0x002F, 0x003A, 0x003B, 0x002C, 0x060C, 0x007C:
+      return true
+    default:
+      return false
+    }
+  }
+
+  private static func graphemeTable(for text: String, baseUtf16Offset: Int) -> (chars: [Character], offsets: [Int]) {
+    var chars: [Character] = []
+    var offsets: [Int] = []
+    chars.reserveCapacity(text.count)
+    offsets.reserveCapacity(text.count + 1)
+    var idx = text.startIndex
+    while idx < text.endIndex {
+      chars.append(text[idx])
+      offsets.append(baseUtf16Offset + idx.utf16Offset(in: text))
+      idx = text.index(after: idx)
+    }
+    offsets.append(baseUtf16Offset + text.utf16.count)
+    return (chars, offsets)
+  }
+
+  private static func snapSuffixStartIndex(chars: [Character], rawIndex: Int) -> Int {
+    guard rawIndex > 0, rawIndex < chars.count else { return rawIndex }
+    var ci = rawIndex
+    if !chars[ci - 1].unicodeScalars.allSatisfy(isTruncationSpace) {
+      while ci < chars.count && !chars[ci].unicodeScalars.allSatisfy(isTruncationSpace) {
+        ci += 1
+      }
+    }
+    while ci < chars.count && chars[ci].unicodeScalars.allSatisfy({ isTruncationSpace($0) || isTruncationSeparator($0) }) {
+      ci += 1
+    }
+    return ci
+  }
+
+  private static func snapPrefixEndIndex(chars: [Character], rawIndex: Int) -> Int {
+    guard rawIndex > 0, rawIndex < chars.count else { return rawIndex }
+    var ci = rawIndex
+    if !chars[ci].unicodeScalars.allSatisfy(isTruncationSpace) {
+      while ci > 0 && !chars[ci - 1].unicodeScalars.allSatisfy(isTruncationSpace) {
+        ci -= 1
+      }
+    }
+    while ci > 0 && chars[ci - 1].unicodeScalars.allSatisfy({ isTruncationSpace($0) || isTruncationSeparator($0) }) {
+      ci -= 1
+    }
+    return ci
+  }
+
+  private static func appendIsolated(
+    _ slice: NSAttributedString,
+    into target: NSMutableAttributedString,
+    isolateOpen: String,
+    tokenAttrs: [NSAttributedString.Key: Any]
+  ) {
+    guard slice.length > 0 else { return }
+    target.append(NSAttributedString(string: isolateOpen, attributes: tokenAttrs))
+    target.append(slice)
+    target.append(NSAttributedString(string: "\u{2069}", attributes: tokenAttrs))
+  }
+
   private func buildBidiSafeTruncatedLine(
     tail: NSAttributedString,
     fullLine: CTLine,
     ellipsis: NSAttributedString,
     token: CTLine,
+    tokenAttrs: [NSAttributedString.Key: Any],
+    baseDirection: NSWritingDirection,
     truncWidth: Double,
     mode: CTLineTruncationType,
     fallback: CTLine
@@ -464,7 +562,6 @@ public final class DirectTextView: UIView, DirectNodeView {
     if fullWidth <= truncWidth {
       return fullLine
     }
-    let nsStr = tail.string as NSString
     let totalLen = tail.length
     guard totalLen > 0, mode == .start || mode == .middle else {
       return CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
@@ -474,83 +571,252 @@ public final class DirectTextView: UIView, DirectNodeView {
       return CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
     }
     let maxKeepWindow = min(totalLen, max(256, Int(ceil(truncWidth)) * 2))
+    let isolateOpen = (baseDirection == .rightToLeft) ? "\u{2067}" : "\u{2066}"
 
     if mode == .start {
-      var lo = max(0, totalLen - maxKeepWindow)
-      var hi = totalLen
-      var bestLine: CTLine? = nil
-      while lo <= hi {
-        let mid = lo + (hi - lo) / 2
-        let startIdx: Int
-        if mid >= totalLen {
-          startIdx = totalLen
-        } else {
-          let r = nsStr.rangeOfComposedCharacterSequence(at: mid)
-          startIdx = (r.location == mid) ? mid : min(totalLen, r.location + r.length)
-        }
-        let candidate = NSMutableAttributedString(attributedString: ellipsis)
-        if startIdx < totalLen {
-          candidate.append(tail.attributedSubstring(from: NSRange(location: startIdx, length: totalLen - startIdx)))
-        }
-        let line = CTLineCreateWithAttributedString(candidate as CFAttributedString)
-        let w = CTLineGetTypographicBounds(line, nil, nil, nil)
-        if w <= truncWidth {
-          bestLine = line
-          if startIdx == 0 { break }
-          hi = mid - 1
-        } else {
-          lo = mid + 1
-        }
-      }
-      if let bestLine { return bestLine }
-      return CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
+      return buildBidiStartTruncatedLine(
+        tail: tail,
+        fullLine: fullLine,
+        ellipsis: ellipsis,
+        token: token,
+        tokenAttrs: tokenAttrs,
+        isolateOpen: isolateOpen,
+        truncWidth: truncWidth,
+        maxKeepWindow: maxKeepWindow,
+        fallback: fallback
+      )
     }
 
-    // `.middle` mode: keep logical prefix + BiDi-isolated ellipsis + logical suffix, avoiding
-    // CoreText run-splicing artifacts (colliding glyphs or orphan digits across mixed runs).
-    var lo = 1
-    var hi = min(totalLen - 1, maxKeepWindow)
-    var bestLine: CTLine? = nil
+    return buildBidiMiddleTruncatedLine(
+      tail: tail,
+      fullLine: fullLine,
+      ellipsis: ellipsis,
+      token: token,
+      tokenAttrs: tokenAttrs,
+      isolateOpen: isolateOpen,
+      truncWidth: truncWidth,
+      maxKeepWindow: maxKeepWindow,
+      fallback: fallback
+    )
+  }
+
+  private func buildBidiStartTruncatedLine(
+    tail: NSAttributedString,
+    fullLine: CTLine,
+    ellipsis: NSAttributedString,
+    token: CTLine,
+    tokenAttrs: [NSAttributedString.Key: Any],
+    isolateOpen: String,
+    truncWidth: Double,
+    maxKeepWindow: Int,
+    fallback: CTLine
+  ) -> CTLine {
+    let nsStr = tail.string as NSString
+    let totalLen = tail.length
+    let rawWindowStart = max(0, totalLen - maxKeepWindow)
+    let windowStart: Int
+    if rawWindowStart == 0 {
+      windowStart = 0
+    } else {
+      let r = nsStr.rangeOfComposedCharacterSequence(at: rawWindowStart)
+      windowStart = (r.location == rawWindowStart) ? rawWindowStart : min(totalLen, r.location + r.length)
+    }
+    let windowStr = nsStr.substring(from: windowStart)
+    let table = Self.graphemeTable(for: windowStr, baseUtf16Offset: windowStart)
+    let spacedEllipsis = NSAttributedString(string: "\(isolateOpen)\u{2026}\u{2069} ", attributes: tokenAttrs)
+
+    func makeCandidate(charIdx: Int, ell: NSAttributedString) -> CTLine {
+      let candidate = NSMutableAttributedString(attributedString: ell)
+      let startUtf16 = table.offsets[charIdx]
+      if startUtf16 < totalLen {
+        Self.appendIsolated(
+          tail.attributedSubstring(from: NSRange(location: startUtf16, length: totalLen - startUtf16)),
+          into: candidate,
+          isolateOpen: isolateOpen,
+          tokenAttrs: tokenAttrs
+        )
+      }
+      return CTLineCreateWithAttributedString(candidate as CFAttributedString)
+    }
+
+    var lo = 0
+    var hi = table.chars.count
+    var bestIdx = table.chars.count
     while lo <= hi {
-      let keep = lo + (hi - lo) / 2
-      let rawPrefixEnd = (keep + 1) / 2
-      let rawSuffixStart = totalLen - (keep / 2)
-      let prefixEnd: Int
-      if rawPrefixEnd <= 0 {
-        prefixEnd = 0
-      } else if rawPrefixEnd >= totalLen {
-        prefixEnd = totalLen
+      let mid = lo + (hi - lo) / 2
+      let line = makeCandidate(charIdx: mid, ell: spacedEllipsis)
+      if CTLineGetTypographicBounds(line, nil, nil, nil) <= truncWidth {
+        bestIdx = mid
+        hi = mid - 1
       } else {
-        let r = nsStr.rangeOfComposedCharacterSequence(at: rawPrefixEnd - 1)
-        prefixEnd = min(totalLen, r.location + r.length)
-      }
-      let suffixStart: Int
-      if rawSuffixStart >= totalLen {
-        suffixStart = totalLen
-      } else if rawSuffixStart <= prefixEnd {
-        suffixStart = prefixEnd
-      } else {
-        let r = nsStr.rangeOfComposedCharacterSequence(at: rawSuffixStart)
-        suffixStart = max(prefixEnd, r.location)
-      }
-      let candidate = NSMutableAttributedString()
-      if prefixEnd > 0 {
-        candidate.append(tail.attributedSubstring(from: NSRange(location: 0, length: prefixEnd)))
-      }
-      candidate.append(ellipsis)
-      if suffixStart < totalLen {
-        candidate.append(tail.attributedSubstring(from: NSRange(location: suffixStart, length: totalLen - suffixStart)))
-      }
-      let line = CTLineCreateWithAttributedString(candidate as CFAttributedString)
-      let w = CTLineGetTypographicBounds(line, nil, nil, nil)
-      if w <= truncWidth {
-        bestLine = line
-        lo = keep + 1
-      } else {
-        hi = keep - 1
+        lo = mid + 1
       }
     }
-    return bestLine ?? CTLineCreateTruncatedLine(fullLine, truncWidth, mode, token) ?? fallback
+
+    // Snap past partial leading tokens (e.g. trailing digit `7` of `+966-55-019-2837`) so mixed
+    // BiDi `head` truncation never leaves orphan fragments beside the ellipsis (#204).
+    let snappedIdx = Self.snapSuffixStartIndex(chars: table.chars, rawIndex: bestIdx)
+    let keepSnapped = (snappedIdx < table.chars.count) &&
+      ((table.chars.count - snappedIdx) * 4 >= (table.chars.count - bestIdx))
+    if keepSnapped {
+      let snappedLine = makeCandidate(charIdx: snappedIdx, ell: spacedEllipsis)
+      if CTLineGetTypographicBounds(snappedLine, nil, nil, nil) <= truncWidth {
+        return snappedLine
+      }
+    }
+
+    // Fallback for single unbroken mega-tokens (e.g. long URL with no spaces): grapheme-aligned.
+    lo = 0
+    hi = table.chars.count
+    var bestTight: CTLine? = nil
+    while lo <= hi {
+      let mid = lo + (hi - lo) / 2
+      let line = makeCandidate(charIdx: mid, ell: ellipsis)
+      if CTLineGetTypographicBounds(line, nil, nil, nil) <= truncWidth {
+        bestTight = line
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+    return bestTight ?? CTLineCreateTruncatedLine(fullLine, truncWidth, .start, token) ?? fallback
+  }
+
+  private func buildBidiMiddleTruncatedLine(
+    tail: NSAttributedString,
+    fullLine: CTLine,
+    ellipsis: NSAttributedString,
+    token: CTLine,
+    tokenAttrs: [NSAttributedString.Key: Any],
+    isolateOpen: String,
+    truncWidth: Double,
+    maxKeepWindow: Int,
+    fallback: CTLine
+  ) -> CTLine {
+    let nsStr = tail.string as NSString
+    let totalLen = tail.length
+
+    let rawPrefixCap = min(totalLen, maxKeepWindow)
+    let prefixCap: Int
+    if rawPrefixCap >= totalLen {
+      prefixCap = totalLen
+    } else {
+      let r = nsStr.rangeOfComposedCharacterSequence(at: rawPrefixCap)
+      prefixCap = r.location
+    }
+    let pTable = Self.graphemeTable(for: nsStr.substring(to: prefixCap), baseUtf16Offset: 0)
+
+    let rawSuffixFloor = max(0, totalLen - maxKeepWindow)
+    let suffixFloor: Int
+    if rawSuffixFloor == 0 {
+      suffixFloor = 0
+    } else {
+      let r = nsStr.rangeOfComposedCharacterSequence(at: rawSuffixFloor)
+      suffixFloor = (r.location == rawSuffixFloor) ? rawSuffixFloor : min(totalLen, r.location + r.length)
+    }
+    let sTable = Self.graphemeTable(for: nsStr.substring(from: suffixFloor), baseUtf16Offset: suffixFloor)
+
+    let spacedMid = NSAttributedString(string: " \(isolateOpen)\u{2026}\u{2069} ", attributes: tokenAttrs)
+    let spacedMidW = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(spacedMid as CFAttributedString), nil, nil, nil)
+    let halfBudget = max(1.0, (truncWidth - spacedMidW) * 0.5)
+
+    // 1) Measure balanced logical prefix by visual width (not raw UTF-16 length, which Arabic
+    // Harakat diacritics double) and snap backward off partial tokens + dangling separators (#204).
+    var plo = 0
+    var phi = pTable.chars.count
+    var bestP = 0
+    while plo <= phi {
+      let mid = plo + (phi - plo) / 2
+      let pUtf16 = pTable.offsets[mid]
+      let pCand = NSMutableAttributedString()
+      if pUtf16 > 0 {
+        Self.appendIsolated(
+          tail.attributedSubstring(from: NSRange(location: 0, length: pUtf16)),
+          into: pCand,
+          isolateOpen: isolateOpen,
+          tokenAttrs: tokenAttrs
+        )
+      }
+      let w = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(pCand as CFAttributedString), nil, nil, nil)
+      if w <= halfBudget {
+        bestP = mid
+        plo = mid + 1
+      } else {
+        phi = mid - 1
+      }
+    }
+    let snappedP = Self.snapPrefixEndIndex(chars: pTable.chars, rawIndex: bestP)
+    let prefixWordSnapped = (snappedP > 0)
+    let prefixEndUtf16 = prefixWordSnapped ? pTable.offsets[snappedP] : pTable.offsets[bestP]
+
+    func composeMiddle(prefixEnd: Int, suffixStart: Int, ell: NSAttributedString) -> CTLine {
+      let candidate = NSMutableAttributedString()
+      if prefixEnd > 0 {
+        Self.appendIsolated(
+          tail.attributedSubstring(from: NSRange(location: 0, length: prefixEnd)),
+          into: candidate,
+          isolateOpen: isolateOpen,
+          tokenAttrs: tokenAttrs
+        )
+      }
+      candidate.append(ell)
+      if suffixStart < totalLen {
+        Self.appendIsolated(
+          tail.attributedSubstring(from: NSRange(location: suffixStart, length: totalLen - suffixStart)),
+          into: candidate,
+          isolateOpen: isolateOpen,
+          tokenAttrs: tokenAttrs
+        )
+      }
+      return CTLineCreateWithAttributedString(candidate as CFAttributedString)
+    }
+
+    // 2) Fill remaining visual width with a BiDi-isolated whole-word suffix; fall back to tight
+    // grapheme truncation only when neither side contains a word boundary (e.g. single long URL).
+    let minSIdx = sTable.offsets.firstIndex(where: { $0 >= prefixEndUtf16 }) ?? sTable.chars.count
+    var slo = minSIdx
+    var shi = sTable.chars.count
+    var bestS = sTable.chars.count
+    while slo <= shi {
+      let mid = slo + (shi - slo) / 2
+      let line = composeMiddle(prefixEnd: prefixEndUtf16, suffixStart: sTable.offsets[mid], ell: spacedMid)
+      if CTLineGetTypographicBounds(line, nil, nil, nil) <= truncWidth {
+        bestS = mid
+        shi = mid - 1
+      } else {
+        slo = mid + 1
+      }
+    }
+
+    let snappedS = Self.snapSuffixStartIndex(chars: sTable.chars, rawIndex: bestS)
+    let suffixWordSnapped = (snappedS < sTable.chars.count) && (sTable.offsets[snappedS] >= prefixEndUtf16)
+    let useSpaced = prefixWordSnapped || suffixWordSnapped
+    let chosenEll = useSpaced ? spacedMid : ellipsis
+    var chosenSIdx = suffixWordSnapped ? snappedS : bestS
+    if !useSpaced {
+      var tlo = minSIdx
+      var thi = sTable.chars.count
+      chosenSIdx = sTable.chars.count
+      while tlo <= thi {
+        let mid = tlo + (thi - tlo) / 2
+        let line = composeMiddle(prefixEnd: prefixEndUtf16, suffixStart: sTable.offsets[mid], ell: chosenEll)
+        if CTLineGetTypographicBounds(line, nil, nil, nil) <= truncWidth {
+          chosenSIdx = mid
+          thi = mid - 1
+        } else {
+          tlo = mid + 1
+        }
+      }
+    }
+
+    while chosenSIdx <= sTable.chars.count {
+      let line = composeMiddle(prefixEnd: prefixEndUtf16, suffixStart: sTable.offsets[chosenSIdx], ell: chosenEll)
+      if CTLineGetTypographicBounds(line, nil, nil, nil) <= truncWidth {
+        return line
+      }
+      chosenSIdx += 1
+    }
+    return CTLineCreateTruncatedLine(fullLine, truncWidth, .middle, token) ?? fallback
   }
 
   private func verticalOffset(for measuredHeight: CGFloat, in contentHeight: CGFloat) -> CGFloat {

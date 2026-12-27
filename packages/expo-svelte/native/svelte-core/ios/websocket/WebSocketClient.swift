@@ -96,7 +96,7 @@ final class WebSocketSession: NSObject, URLSessionWebSocketDelegate, URLSessionT
     lock.lock()
     let socket = tasks.removeValue(forKey: task.taskIdentifier)?.value
     lock.unlock()
-    socket?.handleCompletion(error: error)
+    socket?.handleCompletion(error: error, task: task)
   }
 
   // MARK: URLSessionWebSocketDelegate
@@ -125,6 +125,7 @@ final class ManagedWebSocket: @unchecked Sendable {
   private var task: URLSessionWebSocketTask?
   private var closed = false
   private var redirectStatus: Int?
+  private var pendingTransportError: Error?
 
   init(id: Int, manager: WebSocketSession) {
     self.id = id
@@ -180,7 +181,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     guard let active = currentTask() else { return -1 }
     let byteCount = text.utf8.count
     active.send(.string(text)) { [weak self] error in
-      if let error { self?.handleTransportError(error) }
+      if let error { self?.handleTaskIOError(error, from: active) }
     }
     return byteCount
   }
@@ -189,7 +190,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     guard let active = currentTask() else { return -1 }
     let byteCount = data.count
     active.send(.data(data)) { [weak self] error in
-      if let error { self?.handleTransportError(error) }
+      if let error { self?.handleTaskIOError(error, from: active) }
     }
     return byteCount
   }
@@ -209,6 +210,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     let active = task
     let shouldEmit = !closed
     closed = true
+    pendingTransportError = nil
     task = nil
     lock.unlock()
     if let active {
@@ -224,6 +226,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     lock.lock()
     let active = task
     closed = true
+    pendingTransportError = nil
     task = nil
     lock.unlock()
     if let active {
@@ -251,6 +254,7 @@ final class ManagedWebSocket: @unchecked Sendable {
     lock.lock()
     let shouldEmit = !closed
     closed = true
+    pendingTransportError = nil
     let active = task
     task = nil
     lock.unlock()
@@ -260,10 +264,12 @@ final class ManagedWebSocket: @unchecked Sendable {
     }
   }
 
-  func handleCompletion(error: Error?) {
+  func handleCompletion(error: Error?, task completedTask: URLSessionTask) {
     lock.lock()
     let shouldEmit = !closed
     let refusedRedirect = redirectStatus
+    let deferredError = pendingTransportError
+    pendingTransportError = nil
     closed = true
     task = nil
     lock.unlock()
@@ -274,8 +280,13 @@ final class ManagedWebSocket: @unchecked Sendable {
       manager?.sink?.onClose(id: id, code: 1006, reason: msg, wasClean: false)
       return
     }
-    if let error {
-      let msg = error.localizedDescription
+    if let wsTask = completedTask as? URLSessionWebSocketTask, wsTask.closeCode != .invalid {
+      let reasonText = wsTask.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+      manager?.sink?.onClose(id: id, code: wsTask.closeCode.rawValue, reason: reasonText, wasClean: true)
+      return
+    }
+    if let resolvedError = error ?? deferredError {
+      let msg = resolvedError.localizedDescription
       manager?.sink?.onError(id: id, message: msg)
       manager?.sink?.onClose(id: id, code: 1006, reason: msg, wasClean: false)
     } else {
@@ -299,24 +310,37 @@ final class ManagedWebSocket: @unchecked Sendable {
         }
         self.receiveNext()
       case .failure(let error):
-        self.handleTransportError(error)
+        self.handleTaskIOError(error, from: active)
       }
     }
   }
 
-  private func handleTransportError(_ error: Error) {
+  private func handleTaskIOError(_ error: Error, from sourceTask: URLSessionWebSocketTask) {
+    // On Apple URLSessionWebSocketTask, a pending `receive` frequently fails with ENOTCONN (POSIX 57)
+    // BEFORE `urlSession(_:webSocketTask:didCloseWith:reason:)` runs when the peer sends an RFC 6455
+    // Close frame (e.g. 1011 / 1000). Honor `sourceTask.closeCode` immediately when present; otherwise
+    // defer abnormal `1006` emission to `didCloseWith` / `didCompleteWithError` so peer close codes
+    // are never clobbered into `1006` (#190).
+    if sourceTask.closeCode != .invalid {
+      let reasonText = sourceTask.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+      handlePeerClose(code: sourceTask.closeCode.rawValue, reason: reasonText)
+      return
+    }
     lock.lock()
-    let shouldEmit = !closed
-    let refusedRedirect = redirectStatus
-    closed = true
-    let active = task
-    task = nil
+    let alive = !closed && (task === sourceTask)
+    if alive && pendingTransportError == nil {
+      pendingTransportError = error
+    }
     lock.unlock()
-    if let active { manager?.removeTask(active) }
-    guard shouldEmit else { return }
-    let msg = refusedRedirect.map { "HTTP \($0) redirect refused on WebSocket upgrade" } ?? error.localizedDescription
-    manager?.sink?.onError(id: id, message: msg)
-    manager?.sink?.onClose(id: id, code: 1006, reason: msg, wasClean: false)
+    guard alive else { return }
+    if sourceTask.state == .running {
+      let nsErr = error as NSError
+      let isOversize = (nsErr.domain == NSPOSIXErrorDomain && nsErr.code == Int(EMSGSIZE))
+        || (nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorDataLengthExceedsMaximum)
+      if isOversize {
+        sourceTask.cancel()
+      }
+    }
   }
 
   private func failAndClose(message: String) {
