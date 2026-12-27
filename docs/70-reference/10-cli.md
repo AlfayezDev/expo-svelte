@@ -271,6 +271,26 @@ Bundles the app's JavaScript for release, as Hermes bytecode, without building t
 
 A release build made with Gradle or Xcode bundles the JavaScript itself, so you don't need this command for that. Use it to look at the bundle, or to check that it builds.
 
+## export
+
+```sh
+pnpm exec expo-svelte export --clear --source-maps --dump-assetmap
+```
+
+Exports Hermes bytecode bundles, hashed assets, and `metadata.json` into `dist/` so you can publish over-the-air updates with `eas update --skip-bundler` (without Metro). See [Updates](updates).
+
+| Option | Description |
+| --- | --- |
+| `-p`, `--platform <android\|ios\|all>` | Target platform(s). Default `all` (repeatable). |
+| `--output-dir <dir>` | Where to write the exported update. Default `dist`. |
+| `--clear` | Clear the output directory and bundler cache before exporting. |
+| `--source-maps` | Write composed version-3 source maps beside each bundle (`<bundle>.map`). |
+| `--dump-assetmap` | Write `assetmap.json` with Metro-compatible asset metadata. |
+| `--dev` | Build in development mode (unminified JavaScript unless `--bytecode` is also passed). |
+| `--no-bytecode` | Emit plain JavaScript (`.js`) instead of Hermes bytecode (`.hbc`). |
+| `--css <path>` | Override the Tailwind CSS entry file. |
+| `--variant <name>` | Select the app variant (`APP_VARIANT`; `app` when unset). |
+
 ## sync
 
 ```sh

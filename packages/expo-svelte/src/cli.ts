@@ -17,6 +17,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   dev        regenerate .expo-svelte/ when a route file changes and start the Vite 8 native dev server
   build      export the Hermes bytecode of a platform (--platform android|ios [--report]) without building the host
   bundle     React Native Gradle / Xcode release bundle hook powered by Vite 8 / Rolldown + hermesc
+  export     export Hermes bytecode bundles, assets, and metadata.json for EAS Update (\`eas update --skip-bundler\`)
   sync       only regenerate .expo-svelte/
   css <file> compile the app's CSS file (Tailwind 4) into the class table of \`class\` (.expo-svelte/classes.<variant>.ts); --variant <name> picks the variant, --json prints the result as JSON`);
   process.exit(0);
@@ -74,8 +75,12 @@ if (command === "bundle") {
   const { runBundleCli } = await import("./vite-native/bundle-cli.ts");
   await exitAfterFlush(await runBundleCli(root, args));
 }
+if (command === "export") {
+  const { runExportCli } = await import("./vite-native/export.ts");
+  await exitAfterFlush(await runExportCli(root, args));
+}
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
-  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
+  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, export, sync, css, doctor or push.`);
 }
 if (args.includes("--help") || args.includes("-h")) {
   if (command === "build") {

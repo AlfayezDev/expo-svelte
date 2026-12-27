@@ -40,6 +40,6 @@ To publish, open `ios/<YourApp>.xcworkspace` in Xcode, choose your team under **
 
 ## Over-the-air updates
 
-A release build can download new JavaScript without a new store release, from Expo's update service (`eas update`). Expo Svelte ships its own updates client for this. See [Updates](updates).
+A release build can download new JavaScript without a new store release, from Expo's update service (`expo-svelte export` and `eas update --skip-bundler`). Expo Svelte ships its own updates client for this. See [Updates](updates).
 
 > **info** Remote builds on EAS Build work via custom build YAML invoking `expo-svelte bundle` directly (bypassing Metro `EAGER_BUNDLE`, verified on iOS and Android). For standard builds without custom YAML, build locally with Gradle or Xcode.
