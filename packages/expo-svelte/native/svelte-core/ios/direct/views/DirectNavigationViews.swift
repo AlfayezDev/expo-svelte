@@ -498,6 +498,12 @@ public final class DirectNavController: UINavigationController {
   public override var childForStatusBarStyle: UIViewController? { topViewController }
   public override var childForStatusBarHidden: UIViewController? { topViewController }
 
+  // A stack in a tab ends above the tab bar. Before iOS 26 UIKit would raise its toolbar by the height of the tab bar once more.
+  public override var tabBarController: UITabBarController? {
+    if #available(iOS 26.0, *) { return super.tabBarController }
+    return nil
+  }
+
   public override func accessibilityPerformEscape() -> Bool {
     if let top = topViewController as? DirectScreenController {
       return top.accessibilityPerformEscape()
@@ -583,6 +589,11 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   public override func layoutSubviews() {
     super.layoutSubviews()
     configureScrollView()
+  }
+
+  public override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    toolbarView?.reportMetrics()
   }
 
   public override func accessibilityPerformEscape() -> Bool {
@@ -1658,15 +1669,18 @@ public final class SvelteToolbarDirectView: UIView, DirectNodeView {
     if let tint = tintColorVal { toolbar.tintColor = tint }
   }
 
+  /// How far the bar reaches up from the bottom of the screen, as UIKit tells the page. The `UIToolbar` itself is as high as
+  /// the whole screen since iOS 26, and leaves the home indicator out before.
   public func reportMetrics() {
-    guard let nav = screen?.controller.navigationController else { return }
-    let h = nav.isToolbarHidden ? 0 : nav.toolbar.frame.height
+    guard let screen, let nav = screen.controller.navigationController,
+          nav.topViewController === screen.controller, !nav.isToolbarHidden else { return }
+    let h = screen.safeAreaInsets.bottom
     let inset = nav.view.safeAreaInsets.bottom
-    if abs(h - lastReportedHeight) > 0.5 {
-      lastReportedHeight = h
-      SvelteDirectBridge.dispatchNavEvent(
-        forTag: directState.tag, kind: 6, intArg: 0, f0: Float(h), f1: Float(inset), key: nil)
-    }
+    // Until the screen is laid out with the bar, this is the inset alone, or on iOS 26 more than the screen.
+    guard h > inset, h < screen.bounds.height, abs(h - lastReportedHeight) > 0.5 else { return }
+    lastReportedHeight = h
+    SvelteDirectBridge.dispatchNavEvent(
+      forTag: directState.tag, kind: 6, intArg: 0, f0: Float(h), f1: Float(inset), key: nil)
   }
 
   public func itemPressed(_ item: SvelteToolbarDirectItemView) {
