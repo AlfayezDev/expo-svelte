@@ -318,8 +318,12 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   /** A screen a transition moves less than the width is drawn on across the strip it uncovers, on the side it moved away from (the framework's `extend`). */
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
     val s = child as? EngineScreen
-    // Under the screen below a fade-through, the coming screen's surface: what shows while neither screen does.
-    s?.silhouette?.let { if (s.visibility == View.VISIBLE) drawSurface(canvas, it, 0f, width.toFloat(), 1f, REACH_ACROSS) }
+    // Under the screen below a fade-through, draw the coming screen's silhouette surface unless `under` is still
+    // at full opacity covering the already-warmed incoming screen at f00..f06 (#111).
+    val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f
+    if (!skipWarmSilhouette) {
+      s?.silhouette?.let { if (s.visibility == View.VISIBLE) drawSurface(canvas, it, 0f, width.toFloat(), 1f, REACH_ACROSS) }
+    }
     val drawn = super.drawChild(canvas, child, drawingTime)
     if (s != null && s.extendsEdge && s.visibility == View.VISIBLE && s.alpha > 0f) drawEdge(canvas, s)
     // A fade-through draws the screen whole and lays the surface it fades against over it, at the opacity the screen lacks ([system]).
@@ -891,8 +895,8 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
           if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden)) {
             setFadeWarm(s, under)
             s.alpha = 1f
-            s.veil = 1f
-            s.veilOf = under.silhouette
+            s.veil = 0f
+            s.veilOf = null
           } else {
             if (fadeWarmScreen === s) setFadeWarm(null, null)
             fade(s, shown, under.silhouette)

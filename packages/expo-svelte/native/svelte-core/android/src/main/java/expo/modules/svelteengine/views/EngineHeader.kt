@@ -138,7 +138,11 @@ class EngineHeader(context: Context) : EngineView(context) {
       return !adopt()
     }
   }
-  private val scrollListener = View.OnScrollChangeListener { _, _, y, _, _ -> onScrolled(y) }
+  private val scrollListener = object : View.OnScrollChangeListener {
+    override fun onScrollChange(v: View, scrollX: Int, scrollY: Int, oldScrollX: Int, oldScrollY: Int) {
+      onScrolled(scrollY)
+    }
+  }
   private val scrollDetached = object : View.OnAttachStateChangeListener {
     override fun onViewAttachedToWindow(v: View) {}
     override fun onViewDetachedFromWindow(v: View) { if (v === scroll) releaseScroll() }
@@ -198,7 +202,9 @@ class EngineHeader(context: Context) : EngineView(context) {
   private fun updateChrome() {
     if (back && backButton == null) {
       backButton = IconButton(context, Glyph.ARROW).also { button ->
-        button.setOnClickListener { goBack() }
+        button.setOnClickListener(object : View.OnClickListener {
+          override fun onClick(v: View) { goBack() }
+        })
         addView(button)
       }
     } else if (!back) {
@@ -212,7 +218,9 @@ class EngineHeader(context: Context) : EngineView(context) {
     val wantsSearch = slotMask and SEARCH_BIT != 0
     if (wantsSearch && searchButton == null) {
       searchButton = IconButton(context, Glyph.SEARCH).also { button ->
-        button.setOnClickListener { if (searchActive) closeSearch(true) else openSearch() }
+        button.setOnClickListener(object : View.OnClickListener {
+          override fun onClick(v: View) { if (searchActive) closeSearch(true) else openSearch() }
+        })
         addView(button)
       }
     } else if (!wantsSearch) {

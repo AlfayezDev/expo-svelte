@@ -39,6 +39,8 @@
   <init>();
 }
 # Preserve Direct Engine view class names (`EngineView`, `EngineText`, `EngineBlur`, etc.) and disallow R8
-# class merging/renaming inside `views` (`views/a`) while still allowing unused classes to shrink.
+# class merging/renaming inside `views` (including nested/anonymous listeners like `views/a`) while allowing shrinking.
 -keepnames class expo.modules.svelteengine.views.**
+-keepnames class expo.modules.svelteengine.views.**$*
 -keep,allowshrinking class expo.modules.svelteengine.views.**
+-keep,allowshrinking class expo.modules.svelteengine.views.**$*

@@ -28,12 +28,15 @@ internal class ObjectUrls(private val directory: File) {
   /** Whether the file behind a URL this class returned is still there (it is gone once revoked, or when the system cleared the cache). */
   fun exists(url: String): Boolean = FileUrls.pathOf(url)?.let { File(it).isFile } ?: false
 
-  /** Deletes the file behind `url` when it is a file of this directory; any other URL is ignored. */
+  /** Deletes the file behind `url` when it is a file of this directory, and prunes the now-empty directory; any other URL is ignored. */
   fun revoke(url: String) {
     val path = FileUrls.pathOf(url) ?: return
     try {
       val file = File(path).canonicalFile
-      if (file.parentFile == directory.canonicalFile && file.isFile) file.delete()
+      val dir = directory.canonicalFile
+      if (file.parentFile == dir && file.isFile && file.delete()) {
+        if (dir.listFiles()?.isEmpty() == true) dir.delete()
+      }
     } catch (_: IOException) {
       // A path that cannot be resolved is not one of ours.
     }
