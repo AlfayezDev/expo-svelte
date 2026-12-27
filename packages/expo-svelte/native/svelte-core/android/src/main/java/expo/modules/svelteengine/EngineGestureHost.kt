@@ -460,11 +460,15 @@ class EngineGestureHost(
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         cancelLongPress()
         val cancelled = action == MotionEvent.ACTION_CANCEL
+        var moved = false
         if (!cancelled && ev.pointerCount > 0) {
           val pIdx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) ev.findPointerIndex(activePointerId) else 0
           if (pIdx >= 0) {
-            lastRawX = ev.rawX + (ev.getX(pIdx) - ev.getX(0))
-            lastRawY = ev.rawY + (ev.getY(pIdx) - ev.getY(0))
+            val rawX = ev.rawX + (ev.getX(pIdx) - ev.getX(0))
+            val rawY = ev.rawY + (ev.getY(pIdx) - ev.getY(0))
+            moved = rawX != lastRawX || rawY != lastRawY
+            lastRawX = rawX
+            lastRawY = rawY
           }
         }
         var vxDpS = 0f
@@ -487,6 +491,8 @@ class EngineGestureHost(
         if (activeCandIndex >= 0) {
           val i = activeCandIndex
           val v = candViews[i]
+          // The lift can be past the last move, and JavaScript computes the driven value from the end's translation.
+          if (moved && candTypes[i] == GestureArenaCoreJni.TYPE_PAN) applyPanDrive(h, i, dxDp, dyDp, v)
           val armed = candArmed[i]
           val phase = if (cancelled) GestureArenaCoreJni.PHASE_CANCEL else GestureArenaCoreJni.PHASE_END
           candFinalized[i] = true

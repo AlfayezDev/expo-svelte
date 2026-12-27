@@ -432,7 +432,7 @@ public final class DirectGestureHost {
 
   private struct ActivePan {
     let spec: SvelteGestureSpecSnapshot
-    let startWinPt: CGPoint
+    var startWinPt: CGPoint
     var startTxVal: Float
     var startTyVal: Float
     var startDxPt: Float
@@ -929,9 +929,12 @@ public final class DirectGestureHost {
   }
 
   private func finishTouches(_ touches: Set<UITouch>, cancelled: Bool) {
-    let refTouch = touches.first ?? trackedTouches.first
+    let refTouch = trackedTouches.first ?? touches.first
     for t in touches {
       trackedTouches.removeAll { $0 === t }
+    }
+    if !cancelled, let next = trackedTouches.first, next !== refTouch {
+      carryPans(to: next.location(in: nil))
     }
 
     // End active Pinch & Rotation as soon as fewer than 2 fingers remain (or on cancel).
@@ -1009,10 +1012,12 @@ public final class DirectGestureHost {
 
     for i in activePans.indices where activePans[i].active && !activePans[i].failed && !activePans[i].finalized {
       hadActiveContinuous = true
-      let pan = activePans[i]
-      let dx = Float(winPt.x - pan.startWinPt.x)
-      let dy = Float(winPt.y - pan.startWinPt.y)
+      let dx = Float(winPt.x - activePans[i].startWinPt.x)
+      let dy = Float(winPt.y - activePans[i].startWinPt.y)
+      // The lift can be past the last move, and JavaScript computes the driven value from the end's translation.
+      if winPt != activePans[i].lastWinPt { drivePanMotion(pan: &activePans[i], dx: dx, dy: dy) }
       activePans[i].finalized = true
+      let pan = activePans[i]
       emitGesture(
         spec: pan.spec, phase: cancelled ? 4 : 3, stateFlags: pan.armed,
         tx: dx, ty: dy, vx: pan.velX, vy: pan.velY, winPt: winPt)
@@ -1068,6 +1073,15 @@ public final class DirectGestureHost {
     activePinches.removeAll()
     activeRotations.removeAll()
     trackedTouches.removeAll()
+  }
+
+  /// The finger that moves the drags has lifted and another is still down: they go on with that one, from where they are.
+  private func carryPans(to winPt: CGPoint) {
+    for i in activePans.indices {
+      activePans[i].startWinPt.x += winPt.x - activePans[i].lastWinPt.x
+      activePans[i].startWinPt.y += winPt.y - activePans[i].lastWinPt.y
+      activePans[i].lastWinPt = winPt
+    }
   }
 
   /// The value a drag takes over. What animates it stops here, so its finish reaches JavaScript before ACTIVE does.
