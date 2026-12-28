@@ -218,109 +218,6 @@ internal final class DirectBarContainerView: UIView {
   }
 }
 
-/// Lightweight, zero-subview `UIControl` fast path for simple single-button navigation bar slots
-/// (e.g. icon/circle/glyph buttons such as `bell` and `close`). Renders a cached `CGImage` directly
-/// onto `layer.contents` with explicit Auto Layout width/height constraints clamped to the 36pt bar
-/// slot height — eliminating `_UITAMICAdaptorView`, `_systemLayoutSizeFittingSize:` height-collapse
-/// solving, overflowing `contentHost` layers, and nested view-tree SwiftUI bridging inside iOS 26/27
-/// Liquid Glass navigation bars while preserving full VoiceOver / `ios-a11y` visibility (#197).
-@objc(DirectBarButtonView)
-internal final class DirectBarButtonView: UIControl {
-  private var widthConstraint: NSLayoutConstraint!
-  private var heightConstraint: NSLayoutConstraint!
-  private var onActivate: (() -> Void)?
-  private var currentImageRef: CGImage?
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    translatesAutoresizingMaskIntoConstraints = false
-    backgroundColor = .clear
-    isOpaque = false
-    clipsToBounds = true
-    isAccessibilityElement = true
-    accessibilityTraits = [.button]
-    layer.contentsGravity = .center
-    setContentHuggingPriority(.required, for: .horizontal)
-    setContentCompressionResistancePriority(.required, for: .horizontal)
-    setContentHuggingPriority(.required, for: .vertical)
-    setContentCompressionResistancePriority(.required, for: .vertical)
-
-    widthConstraint = widthAnchor.constraint(equalToConstant: 44)
-    widthConstraint.priority = UILayoutPriority(999)
-    heightConstraint = heightAnchor.constraint(equalToConstant: 36)
-    heightConstraint.priority = UILayoutPriority(999)
-    NSLayoutConstraint.activate([widthConstraint, heightConstraint])
-
-    addTarget(self, action: #selector(handleTouchUpInside), for: .touchUpInside)
-  }
-
-  required init?(coder: NSCoder) {
-    fatalError("DirectBarButtonView does not support NSCoder")
-  }
-
-  override var intrinsicContentSize: CGSize {
-    CGSize(width: widthConstraint.constant, height: heightConstraint.constant)
-  }
-
-  override func sizeThatFits(_ size: CGSize) -> CGSize {
-    intrinsicContentSize
-  }
-
-  override var isHighlighted: Bool {
-    didSet { updateAlpha() }
-  }
-
-  override var isEnabled: Bool {
-    didSet { updateAlpha() }
-  }
-
-  private func updateAlpha() {
-    let next: CGFloat = !isEnabled ? 0.4 : (isHighlighted ? 0.5 : 1.0)
-    if abs(alpha - next) > 0.01 { alpha = next }
-  }
-
-  func configure(
-    size: CGSize,
-    image: UIImage,
-    label: String?,
-    hint: String?,
-    value: String?,
-    identifier: String?,
-    traits: UIAccessibilityTraits,
-    enabled: Bool,
-    onActivate: @escaping () -> Void
-  ) {
-    let targetW = max(1, ceil(size.width))
-    let targetH = max(1, ceil(size.height))
-    if abs(widthConstraint.constant - targetW) > 0.5 { widthConstraint.constant = targetW }
-    if abs(heightConstraint.constant - targetH) > 0.5 { heightConstraint.constant = targetH }
-    if let cg = image.cgImage, cg !== currentImageRef {
-      currentImageRef = cg
-      layer.contents = cg
-      layer.contentsScale = image.scale
-    }
-    if accessibilityLabel != label { accessibilityLabel = label }
-    if accessibilityHint != hint { accessibilityHint = hint }
-    if accessibilityValue != value { accessibilityValue = value }
-    if accessibilityIdentifier != identifier { accessibilityIdentifier = identifier }
-    let effTraits = traits.isEmpty ? UIAccessibilityTraits.button : traits
-    if accessibilityTraits != effTraits { accessibilityTraits = effTraits }
-    if isEnabled != enabled { isEnabled = enabled }
-    self.onActivate = onActivate
-  }
-
-  @objc private func handleTouchUpInside() {
-    guard isEnabled else { return }
-    onActivate?()
-  }
-
-  override func accessibilityActivate() -> Bool {
-    guard isEnabled, let onActivate else { return super.accessibilityActivate() }
-    onActivate()
-    return true
-  }
-}
-
 // MARK: - Kind 10: DirectStackView (`UINavigationController`)
 
 public final class DirectStackView: UIView, DirectNodeView, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
@@ -602,6 +499,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     DirectRootView.installTouchObserver(on: vc.view, rootView: DirectMountingManager.shared.rootView)
     navController.present(vc, animated: animated) {
       screen.markPresentationModal()
+      screen.syncNativeBarItemAccessibility()
       SvelteDirectBridge.dispatchNavEvent(forTag: screen.directState.tag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
     }
   }
@@ -685,6 +583,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
       if activeTopTag != shownTag {
         SvelteDirectBridge.dispatchNavEvent(forTag: shownTag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
       }
+      shown.syncNativeBarItemAccessibility()
       shown.reportBarMetrics()
     }
     activeTopTag = shownTag
@@ -753,6 +652,13 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
 public final class DirectNavController: UINavigationController {
   public override var childForStatusBarStyle: UIViewController? { topViewController }
   public override var childForStatusBarHidden: UIViewController? { topViewController }
+
+  public override func viewDidLoad() {
+    super.viewDidLoad()
+    let appearance = DirectHeaderView.defaultOpaqueAppearance()
+    navigationBar.standardAppearance = appearance
+    navigationBar.scrollEdgeAppearance = appearance
+  }
 
   public override func accessibilityPerformEscape() -> Bool {
     if let top = topViewController as? DirectScreenController {
@@ -969,18 +875,39 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   // collapse so body copy never starts at `y=16` behind the header (#185).
   private func configureScrollView() {
     let underBar = (headerView?.prefersLargeTitle == true) || (headerView?.isTranslucent == true)
-    let nextScroll = underBar ? Self.firstScrollView(in: self) : nil
-    if nextScroll === adjustedScrollView { return }
-    if let prev = adjustedScrollView {
-      prev.contentInsetAdjustmentBehavior = .never
+    let hasBottomToolbar = (toolbarView != nil) && (toolbarView?.isToolbarHidden == false)
+    let nextScroll = (underBar || hasBottomToolbar) ? Self.firstScrollView(in: self) : nil
+    let topScroll = underBar ? nextScroll : nil
+    if topScroll !== adjustedScrollView {
+      if let prev = adjustedScrollView {
+        prev.contentInsetAdjustmentBehavior = .never
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+          prev.topEdgeEffect.isHidden = true
+        }
+        #endif
+      }
+      if #available(iOS 15.0, *) {
+        controller.setContentScrollView(topScroll, for: .top)
+      }
+      if let topScroll {
+        topScroll.contentInsetAdjustmentBehavior = .automatic
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+          topScroll.topEdgeEffect.isHidden = false
+        }
+        #endif
+      }
+      adjustedScrollView = topScroll
     }
-    if #available(iOS 15.0, *) {
-      controller.setContentScrollView(nextScroll, for: .top)
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *), let sv = nextScroll {
+      let hideBottom = !hasBottomToolbar
+      if sv.bottomEdgeEffect.isHidden != hideBottom {
+        sv.bottomEdgeEffect.isHidden = hideBottom
+      }
     }
-    if let nextScroll {
-      nextScroll.contentInsetAdjustmentBehavior = .automatic
-    }
-    adjustedScrollView = nextScroll
+    #endif
   }
 
   public func applyBarConfiguration(to nav: UINavigationController, animated: Bool) {
@@ -1101,6 +1028,10 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
     toolbarView?.reportMetrics()
   }
 
+  public func syncNativeBarItemAccessibility() {
+    headerView?.syncNativeBarItemAccessibility()
+  }
+
   public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     stack?.modalWasDismissedByUser(self)
   }
@@ -1131,7 +1062,21 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     case stackedSubtitle(title: String, subtitle: String)
   }
 
+  private static let defaultOpaqueKey = NavBarAppearanceKey(
+    translucent: false,
+    hideShadow: false,
+    hasBackground: false,
+    bgColorArgb: 0
+  )
   private static var appearanceCache: [NavBarAppearanceKey: UINavigationBarAppearance] = [:]
+
+  internal static func defaultOpaqueAppearance() -> UINavigationBarAppearance {
+    if let cached = appearanceCache[defaultOpaqueKey] { return cached }
+    let created = UINavigationBarAppearance()
+    created.configureWithOpaqueBackground()
+    appearanceCache[defaultOpaqueKey] = created
+    return created
+  }
 
   public let directState: DirectNodeState
   public weak var screen: DirectScreenView?
@@ -1309,23 +1254,30 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
       hasBackground: hasBgColor,
       bgColorArgb: bgColorArgb
     )
-    let appearance: UINavigationBarAppearance
-    if let cached = Self.appearanceCache[appearanceKey] {
-      appearance = cached
+    if appearanceKey == Self.defaultOpaqueKey {
+      // Inherit DirectNavController.navigationBar's default opaque appearance so UIKit skips
+      // per-item appearance transition diffing on every push/pop (#197).
+      if item.standardAppearance != nil { item.standardAppearance = nil }
+      if item.scrollEdgeAppearance != nil { item.scrollEdgeAppearance = nil }
     } else {
-      let created = UINavigationBarAppearance()
-      if appearanceKey.translucent { created.configureWithDefaultBackground() }
-      else { created.configureWithOpaqueBackground() }
-      if appearanceKey.hasBackground { created.backgroundColor = bgColorValue }
-      if appearanceKey.hideShadow { created.shadowColor = .clear }
-      if Self.appearanceCache.count >= 32 {
-        Self.appearanceCache.removeAll(keepingCapacity: true)
+      let appearance: UINavigationBarAppearance
+      if let cached = Self.appearanceCache[appearanceKey] {
+        appearance = cached
+      } else {
+        let created = UINavigationBarAppearance()
+        if appearanceKey.translucent { created.configureWithDefaultBackground() }
+        else { created.configureWithOpaqueBackground() }
+        if appearanceKey.hasBackground { created.backgroundColor = bgColorValue }
+        if appearanceKey.hideShadow { created.shadowColor = .clear }
+        if Self.appearanceCache.count >= 32 {
+          Self.appearanceCache.removeAll(keepingCapacity: true)
+        }
+        Self.appearanceCache[appearanceKey] = created
+        appearance = created
       }
-      Self.appearanceCache[appearanceKey] = created
-      appearance = created
+      if item.standardAppearance !== appearance { item.standardAppearance = appearance }
+      if item.scrollEdgeAppearance !== appearance { item.scrollEdgeAppearance = appearance }
     }
-    if item.standardAppearance !== appearance { item.standardAppearance = appearance }
-    if item.scrollEdgeAppearance !== appearance { item.scrollEdgeAppearance = appearance }
     if let tint = tintColorValue, let bar = vc.navigationController?.navigationBar, bar.tintColor != tint {
       bar.tintColor = tint
     }
@@ -1414,6 +1366,12 @@ public final class DirectHeaderView: UIView, DirectNodeView, UISearchBarDelegate
     }
   }
 
+  public func syncNativeBarItemAccessibility() {
+    for slot in slots {
+      slot.syncNativeBarItemAccessibility()
+    }
+  }
+
   public func updateSearchResults(for searchController: UISearchController) {
     guard searchSlotTag != 0 else { return }
     searchEventCount += 1
@@ -1442,8 +1400,9 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
 
   private let barContainer = DirectBarContainerView()
   private var containerBarItem: UIBarButtonItem?
-  private var flatButton: DirectBarButtonView?
-  private var flatBarItem: UIBarButtonItem?
+  private var nativeBarItem: UIBarButtonItem?
+  private var activeCompactPressableTag: Int32 = 0
+  private var activeCompactEnabled = true
   private var visualDirty = true
   public var barView: UIView { barContainer }
   internal var barContainerView: DirectBarContainerView { barContainer }
@@ -1460,6 +1419,12 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
 
   required init?(coder: NSCoder) {
     fatalError("DirectHeaderSlotView does not support NSCoder")
+  }
+
+  public func directWillUnmount() {
+    nativeBarItem?.target = nil
+    activeCompactPressableTag = 0
+    activeCompactEnabled = false
   }
 
   public var directChildContainer: UIView { barContainer.contentHost }
@@ -1519,41 +1484,42 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     }
   }
 
-  /// Resolves the `UIBarButtonItem` for a left/right navigation bar slot. Uses the flat zero-subview
-  /// `DirectBarButtonView` with process-wide cached `CGImage` for single compact icon/glyph buttons
-  /// (`bell`, `close`), falling back to `DirectBarContainerView` with fixed `<= 36pt` Auto Layout
-  /// constraints for wider or multi-control slots (`Modal`, custom controls) (#197).
+  /// Resolves the `UIBarButtonItem` for a left/right navigation bar slot. Uses a true
+  /// `customView == nil` native `UIBarButtonItem(image:style:target:action:)` with a process-wide
+  /// cached `.alwaysOriginal` `UIImage` for single compact icon/glyph buttons (`bell`, `close`),
+  /// avoiding iOS 26/27 `NavigationButtonBar.ItemWrapperView` + `PlatformViewRepresentableAdaptor`
+  /// custom-view SwiftUI bridging and `_systemLayoutSizeFittingSize:` Auto Layout solving on every
+  /// push/pop. Falls back to `DirectBarContainerView` with fixed `<= 36pt` Auto Layout constraints
+  /// for wider or multi-control slots (`Modal`, custom controls) (#197).
   public func resolveBarItem() -> UIBarButtonItem {
     if toolbar == nil, (slotKind == 0 || slotKind == 2), let spec = resolveCompactButtonSpec() {
-      let button = flatButton ?? DirectBarButtonView(frame: .zero)
-      flatButton = button
-      if visualDirty || flatBarItem == nil {
-        visualDirty = false
-        let img = cachedCompactButtonImage(spec: spec)
-        let pressTag = spec.pressableTag
-        let buttonSize = CGSize(width: spec.barWidth, height: spec.barHeight)
-        button.configure(
-          size: buttonSize,
-          image: img,
-          label: spec.label,
-          hint: spec.hint,
-          value: spec.value,
-          identifier: spec.identifier,
-          traits: spec.traits,
-          enabled: spec.enabled
-        ) { [weak button] in
-          Self.dispatchSyntheticTap(forTag: pressTag, sourceView: button)
+      activeCompactPressableTag = spec.pressableTag
+      activeCompactEnabled = spec.enabled
+      if let existing = nativeBarItem {
+        if visualDirty {
+          visualDirty = false
+          let img = cachedCompactButtonImage(spec: spec)
+          if existing.image !== img { existing.image = img }
+          Self.applyAccessibility(to: existing, spec: spec, slotKind: slotKind)
+          syncNativeBarItemAccessibility()
         }
-      }
-      if let existing = flatBarItem {
         return existing
       }
-      let item = UIBarButtonItem(customView: button)
-      flatBarItem = item
+      visualDirty = false
+      let img = cachedCompactButtonImage(spec: spec)
+      let item = UIBarButtonItem(
+        image: img,
+        style: .plain,
+        target: self,
+        action: #selector(handleNativeBarItemTap(_:))
+      )
+      Self.applyAccessibility(to: item, spec: spec, slotKind: slotKind)
+      nativeBarItem = item
       return item
     }
 
     visualDirty = false
+    activeCompactPressableTag = 0
     if toolbar == nil && (slotKind == 0 || slotKind == 2) {
       barContainer.enableFixedBarConstraints(maxHeight: Self.maxBarSlotHeight)
     }
@@ -1565,10 +1531,78 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     return item
   }
 
+  private static func applyAccessibility(to item: UIBarButtonItem, spec: CompactButtonSpec, slotKind: Int32) {
+    if item.isEnabled != spec.enabled { item.isEnabled = spec.enabled }
+    if !item.isAccessibilityElement { item.isAccessibilityElement = true }
+    if item.accessibilityLabel != spec.label { item.accessibilityLabel = spec.label }
+    if item.accessibilityHint != spec.hint { item.accessibilityHint = spec.hint }
+    if item.accessibilityValue != spec.value { item.accessibilityValue = spec.value }
+    if item.accessibilityIdentifier != spec.identifier { item.accessibilityIdentifier = spec.identifier }
+    let effTraits = spec.traits.isEmpty ? UIAccessibilityTraits.button : spec.traits
+    if item.accessibilityTraits != effTraits { item.accessibilityTraits = effTraits }
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      // Match equivalent bar items across pushed/popped screens so iOS 26/27 Liquid Glass keeps
+      // the bar platter stable instead of tearing down and re-morphing SDFLayer on every push/pop (#197).
+      let stableKey = spec.identifier ?? spec.label ?? "compact"
+      let transitionId = "svelte.bar.\(slotKind).\(stableKey)"
+      if item.identifier != transitionId { item.identifier = transitionId }
+    }
+    #endif
+  }
+
+  /// Propagates the native `UIBarButtonItem`'s accessibility metadata onto UIKit's realized
+  /// `_UIButtonBarButton` view once mounted in `UINavigationBar` so non-VoiceOver accessibility
+  /// tree traversals (`SvelteQAAccessibility`) observe the real rendered bar button frame.
+  public func syncNativeBarItemAccessibility(allowDeferredRetry: Bool = true) {
+    guard let item = nativeBarItem, item.customView == nil else { return }
+    let viewSelector = NSSelectorFromString("view")
+    guard item.responds(to: viewSelector) else { return }
+    guard let barView = item.value(forKey: "view") as? UIView else {
+      if allowDeferredRetry {
+        DispatchQueue.main.async { [weak self] in
+          self?.syncNativeBarItemAccessibility(allowDeferredRetry: false)
+        }
+      }
+      return
+    }
+    if !barView.isAccessibilityElement { barView.isAccessibilityElement = true }
+    if barView.accessibilityLabel != item.accessibilityLabel {
+      barView.accessibilityLabel = item.accessibilityLabel
+    }
+    if barView.accessibilityHint != item.accessibilityHint {
+      barView.accessibilityHint = item.accessibilityHint
+    }
+    if barView.accessibilityValue != item.accessibilityValue {
+      barView.accessibilityValue = item.accessibilityValue
+    }
+    if barView.accessibilityIdentifier != item.accessibilityIdentifier {
+      barView.accessibilityIdentifier = item.accessibilityIdentifier
+    }
+    let effTraits = item.accessibilityTraits.isEmpty ? UIAccessibilityTraits.button : item.accessibilityTraits
+    if barView.accessibilityTraits != effTraits {
+      barView.accessibilityTraits = effTraits
+    }
+  }
+
+  @objc private func handleNativeBarItemTap(_ sender: UIBarButtonItem) {
+    guard activeCompactEnabled, activeCompactPressableTag != 0 else { return }
+    let viewSelector = NSSelectorFromString("view")
+    let sourceView = sender.responds(to: viewSelector)
+      ? (sender.value(forKey: "view") as? UIView)
+      : nil
+    Self.dispatchSyntheticTap(forTag: activeCompactPressableTag, sourceView: sourceView)
+  }
+
   private struct CompactButtonSpec {
     let pressableTag: Int32
+    let imageWidth: CGFloat
+    let imageHeight: CGFloat
     let barWidth: CGFloat
     let barHeight: CGFloat
+    let renderLeafOnly: Bool
+    let pressableAlpha: CGFloat
+    let leafView: UIView?
     let visualKey: Int
     let label: String?
     let hint: String?
@@ -1588,17 +1622,33 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     let pState = pressable.directState
     guard (pState.viewFlags & DirectViewFlags.clickable) != 0,
           !pressable.isHidden, pressable.alpha > 0.01,
+          pressable.transform.isIdentity,
           pressable.accessibilityCustomActions == nil,
           !DirectMountingManager.shared.motionHost.hasTargetBindings(tag: pState.tag) else { return nil }
     let leafKids = pressable.directChildContainer.subviews
     guard leafKids.count == 1 else { return nil }
     let leaf = leafKids[0]
-    guard !leaf.isHidden, leaf.alpha > 0.01, leaf.bounds.width > 0.5, leaf.bounds.height > 0.5 else { return nil }
+    guard !leaf.isHidden, leaf.alpha > 0.01, leaf.transform.isIdentity,
+          leaf.bounds.width > 0.5, leaf.bounds.height > 0.5 else { return nil }
 
     let barW = ceil(slotSize.width)
     let barH = min(ceil(slotSize.height), Self.maxBarSlotHeight)
+    let pressableHasChrome = (UInt32(bitPattern: pState.bgArgb) >> 24) > 0 || pState.borderWidths.0 > 0.01
+    let renderLeafOnly = !pressableHasChrome
+    let imgW: CGFloat
+    let imgH: CGFloat
+    if renderLeafOnly {
+      imgW = min(Self.maxBarSlotHeight, max(20, ceil(leaf.bounds.width)))
+      imgH = min(Self.maxBarSlotHeight, max(20, ceil(leaf.bounds.height)))
+    } else {
+      imgW = barW
+      imgH = barH
+    }
     let scale = max(1, UIScreen.main.scale)
     var hasher = Hasher()
+    hasher.combine(renderLeafOnly)
+    hasher.combine(Int((imgW * 10).rounded()))
+    hasher.combine(Int((imgH * 10).rounded()))
     hasher.combine(Int((barW * 10).rounded()))
     hasher.combine(Int((barH * 10).rounded()))
     hasher.combine(Int((scale * 10).rounded()))
@@ -1644,8 +1694,13 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     let traits = pressable.accessibilityTraits
     return CompactButtonSpec(
       pressableTag: pState.tag,
+      imageWidth: imgW,
+      imageHeight: imgH,
       barWidth: barW,
       barHeight: barH,
+      renderLeafOnly: renderLeafOnly,
+      pressableAlpha: pressable.alpha,
+      leafView: leaf,
       visualKey: hasher.finalize(),
       label: pressable.accessibilityLabel,
       hint: pressable.accessibilityHint,
@@ -1660,22 +1715,40 @@ public final class DirectHeaderSlotView: UIView, DirectNodeView {
     if let cached = Self.buttonImageCache[spec.visualKey] {
       return cached
     }
-    let size = CGSize(width: spec.barWidth, height: spec.barHeight)
-    barContainer.bounds = CGRect(origin: .zero, size: size)
-    barContainer.layoutSubviews()
     let fmt = UIGraphicsImageRendererFormat()
     fmt.opaque = false
     fmt.scale = max(1, UIScreen.main.scale)
-    barContainer.contentScaleFactor = fmt.scale
-    for child in barContainer.contentHost.subviews {
-      child.contentScaleFactor = fmt.scale
-      for leaf in child.subviews {
-        leaf.contentScaleFactor = fmt.scale
+    let imgSize = CGSize(width: spec.imageWidth, height: spec.imageHeight)
+    let raw: UIImage
+    if spec.renderLeafOnly, let leaf = spec.leafView {
+      leaf.contentScaleFactor = fmt.scale
+      raw = UIGraphicsImageRenderer(size: imgSize, format: fmt).image { ctx in
+        let dx = (imgSize.width - leaf.bounds.width) * 0.5
+        let dy = (imgSize.height - leaf.bounds.height) * 0.5
+        ctx.cgContext.saveGState()
+        ctx.cgContext.translateBy(x: dx, y: dy)
+        if spec.pressableAlpha < 0.999 {
+          ctx.cgContext.setAlpha(spec.pressableAlpha)
+        }
+        leaf.layer.render(in: ctx.cgContext)
+        ctx.cgContext.restoreGState()
+      }
+    } else {
+      let barSize = CGSize(width: spec.barWidth, height: spec.barHeight)
+      barContainer.bounds = CGRect(origin: .zero, size: barSize)
+      barContainer.layoutSubviews()
+      barContainer.contentScaleFactor = fmt.scale
+      for child in barContainer.contentHost.subviews {
+        child.contentScaleFactor = fmt.scale
+        for leaf in child.subviews {
+          leaf.contentScaleFactor = fmt.scale
+        }
+      }
+      raw = UIGraphicsImageRenderer(size: barSize, format: fmt).image { ctx in
+        barContainer.layer.render(in: ctx.cgContext)
       }
     }
-    let img = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
-      barContainer.layer.render(in: ctx.cgContext)
-    }
+    let img = raw.withRenderingMode(.alwaysOriginal)
     if Self.buttonImageCache.count >= 32 {
       Self.buttonImageCache.removeAll(keepingCapacity: true)
     }

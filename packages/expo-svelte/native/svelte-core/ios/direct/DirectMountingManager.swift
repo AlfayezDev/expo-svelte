@@ -560,6 +560,7 @@ public final class DirectMountingManager {
     case .text:
       if props.textSeen, let tv = view as? DirectTextView {
         tv.applyText(from: props, hasContent: true)
+        notifyEnclosingBarContainerIfNeeded(tv)
       }
     case .input:
       if let iv = view as? DirectInputView {

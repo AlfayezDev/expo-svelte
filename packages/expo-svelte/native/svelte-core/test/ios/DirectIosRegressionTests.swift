@@ -10,7 +10,7 @@ import Foundation
 //   - #188 (W2-P0-01): SvelteNavigationModule cold-launch willEnterForegroundNotification state preservation
 //   - #190 (W2-P0-03): WebSocketClient peer close code (1011/1000) vs 1006 race + BlobFiles empty dir prune
 //   - #191 (W2-P0-04): DirectStackView.flushStack transition serialization & cancelled swipe-back recovery
-//   - #197 (W2-P1-04): DirectHeaderView appearance cache + bar item reuse + single-flush chrome + flat DirectBarButtonView
+//   - #197 (W2-P1-04): DirectHeaderView appearance cache + bar item reuse + single-flush chrome + customView-free native UIBarButtonItem(image:)
 //   - #198 (W2-P1-05): DirectHeaderView Screen.subtitle native + stacked fallback & clear
 //   - #203 (W2-P1-13): DirectRootView RCTI18nUtil + SvelteDirect.setDirection + toolbar badge + DirectInputView sync
 //   - #204 (W2-P2-11): DirectTextView BiDi truncation base direction, word-boundary snapping & isolate preservation
@@ -19,7 +19,7 @@ import Foundation
 // Run on macOS (plain Foundation, zero Xcode project or phone required):
 //   swiftc -warnings-as-errors -O DirectIosRegressionTests.swift -o /tmp/direct-ios-tests && /tmp/direct-ios-tests
 // Verify every mutant fails deterministically:
-//   for M in MUTANT_175 MUTANT_178 MUTANT_179 MUTANT_179_CENTER MUTANT_179_A11Y MUTANT_180 MUTANT_184 MUTANT_185 MUTANT_185_BAR MUTANT_185_INSET MUTANT_188 MUTANT_190_WS MUTANT_190_BLOB_DIR MUTANT_191 MUTANT_197 MUTANT_197_HEADER_SLOT MUTANT_198 MUTANT_203 MUTANT_203_INPUT MUTANT_204 MUTANT_204_BIDI MUTANT_205; do
+//   for M in MUTANT_175 MUTANT_178 MUTANT_179 MUTANT_179_CENTER MUTANT_179_A11Y MUTANT_180 MUTANT_184 MUTANT_185 MUTANT_185_BAR MUTANT_185_INSET MUTANT_188 MUTANT_190_WS MUTANT_190_BLOB_DIR MUTANT_191 MUTANT_197 MUTANT_197_HEADER_SLOT MUTANT_197_NATIVE_BAR_ITEM MUTANT_198 MUTANT_203 MUTANT_203_INPUT MUTANT_204 MUTANT_204_BIDI MUTANT_205; do
 //     swiftc -O -D"$M" DirectIosRegressionTests.swift -o /tmp/direct-ios-mutant && /tmp/direct-ios-mutant
 //   done
 
@@ -970,7 +970,29 @@ private final class SimBarAppearance {
   init(key: SimAppearanceKey) { self.key = key }
 }
 
-private final class SimBarButtonItem {}
+private final class SimBarButtonItem {
+  var customView: AnyObject?
+  var imageId: Int?
+  var alwaysOriginalImage = false
+  var transitionIdentifier: String?
+  var isEnabled = true
+  var isAccessibilityElement = false
+  var accessibilityLabel: String?
+  var accessibilityHint: String?
+  var accessibilityValue: String?
+  var accessibilityIdentifier: String?
+  var accessibilityTraits: [String] = []
+  var realizedViewIsA11yElement = false
+  var realizedViewLabel: String?
+  var realizedViewTraits: [String] = []
+  var action: (() -> Void)?
+
+  init(customView: AnyObject? = nil, imageId: Int? = nil, alwaysOriginal: Bool = false) {
+    self.customView = customView
+    self.imageId = imageId
+    self.alwaysOriginalImage = alwaysOriginal
+  }
+}
 
 private final class SimTitleStackView {
   var title: String
@@ -1159,31 +1181,62 @@ private final class SimHeaderSlotButtonResolver {
 
   var slotKind: Int32
   var slotSize: (Double, Double) = (0, 0)
+  var leafSize: (Double, Double) = (20, 20)
+  var pressableHasChrome = false
   var childCount = 1
   var pressableTag: Int32 = 101
   var pressableClickable = true
   var leafKind: Int32 = 1 // 1=DirectView shape, 2=DirectTextView glyph
   var leafBgArgb: Int32 = Int32(bitPattern: 0xFF000000)
   var label: String? = "Notifications"
+  var hint: String? = "Opens notifications"
+  var value: String? = nil
+  var identifier: String? = "header-bell"
+  var traits: [String] = ["button"]
   var enabled = true
   var visualDirty = true
-  var flatItem: SimBarButtonItem? = nil
+  var nativeItem: SimBarButtonItem? = nil
   var containerItem: SimBarButtonItem? = nil
-  var activeUsesFlatButton = false
+  var activeUsesNativeImageItem = false
   var activeUsesTamicAdaptor = false
   var activeBarHeight: Double = 0
+  var activeImageSize: (Double, Double) = (0, 0)
   var activeImageId: Int = 0
   var syntheticTaps: [Int32] = []
+  private let containerSentinel = NSObject()
 
   init(slotKind: Int32) { self.slotKind = slotKind }
 
+  private func applyA11y(to item: SimBarButtonItem) {
+    item.isEnabled = enabled
+    item.isAccessibilityElement = true
+    item.accessibilityLabel = label
+    item.accessibilityHint = hint
+    item.accessibilityValue = value
+    item.accessibilityIdentifier = identifier
+    item.accessibilityTraits = traits.isEmpty ? ["button"] : traits
+    #if !MUTANT_197_NATIVE_BAR_ITEM
+    let stableKey = identifier ?? label ?? "compact"
+    item.transitionIdentifier = "svelte.bar.\(slotKind).\(stableKey)"
+    #endif
+  }
+
+  func syncNativeBarItemAccessibility() {
+    guard let item = nativeItem, item.customView == nil else { return }
+    #if !MUTANT_197_NATIVE_BAR_ITEM
+    item.realizedViewIsA11yElement = true
+    item.realizedViewLabel = item.accessibilityLabel
+    item.realizedViewTraits = item.accessibilityTraits
+    #endif
+  }
+
   func resolveBarItem() -> SimBarButtonItem {
     #if MUTANT_197_HEADER_SLOT
-    activeUsesFlatButton = false
+    activeUsesNativeImageItem = false
     activeUsesTamicAdaptor = true
     activeBarHeight = slotSize.1
     if let existing = containerItem { return existing }
-    let created = SimBarButtonItem()
+    let created = SimBarButtonItem(customView: containerSentinel)
     containerItem = created
     return created
     #else
@@ -1193,14 +1246,20 @@ private final class SimHeaderSlotButtonResolver {
       && childCount == 1 && pressableClickable
       && (leafKind == 1 || leafKind == 2)
     if compactEligible {
-      activeUsesFlatButton = true
+      activeUsesNativeImageItem = true
       activeUsesTamicAdaptor = false
       activeBarHeight = min(slotSize.1, 36.0)
-      if visualDirty || flatItem == nil {
+      let renderLeafOnly = !pressableHasChrome
+      let imgW = renderLeafOnly ? min(36.0, max(20.0, ceil(leafSize.0))) : ceil(slotSize.0)
+      let imgH = renderLeafOnly ? min(36.0, max(20.0, ceil(leafSize.1))) : activeBarHeight
+      activeImageSize = (imgW, imgH)
+      let needsRender = visualDirty || nativeItem == nil
+      if needsRender {
         visualDirty = false
         var h = Hasher()
-        h.combine(Int(slotSize.0))
-        h.combine(Int(activeBarHeight))
+        h.combine(renderLeafOnly)
+        h.combine(Int(imgW))
+        h.combine(Int(imgH))
         h.combine(leafKind)
         h.combine(leafBgArgb)
         let key = h.finalize()
@@ -1213,24 +1272,40 @@ private final class SimHeaderSlotButtonResolver {
           activeImageId = id
         }
       }
-      if let existing = flatItem { return existing }
-      let created = SimBarButtonItem()
-      flatItem = created
+      if let existing = nativeItem {
+        if needsRender {
+          existing.imageId = activeImageId
+          applyA11y(to: existing)
+        }
+        return existing
+      }
+      #if MUTANT_197_NATIVE_BAR_ITEM
+      // Round-2 regression: wrapping compact button in UIBarButtonItem(customView:) triggers iOS 27
+      // NavigationBarPlatterRepresentable + SwiftUI ViewGraphRootValueUpdater.render hitches.
+      let created = SimBarButtonItem(customView: NSObject(), imageId: nil, alwaysOriginal: false)
+      #else
+      let created = SimBarButtonItem(customView: nil, imageId: activeImageId, alwaysOriginal: true)
+      #endif
+      applyA11y(to: created)
+      created.action = { [weak self] in
+        self?.tapNativeBarItem()
+      }
+      nativeItem = created
       return created
     }
     visualDirty = false
-    activeUsesFlatButton = false
+    activeUsesNativeImageItem = false
     activeUsesTamicAdaptor = (slotKind == 1)
     activeBarHeight = (slotKind == 0 || slotKind == 2) ? min(slotSize.1, 36.0) : slotSize.1
     if let existing = containerItem { return existing }
-    let created = SimBarButtonItem()
+    let created = SimBarButtonItem(customView: containerSentinel)
     containerItem = created
     return created
     #endif
   }
 
-  func tapFlatButton() {
-    guard activeUsesFlatButton && enabled else { return }
+  func tapNativeBarItem() {
+    guard activeUsesNativeImageItem && enabled else { return }
     syntheticTaps.append(pressableTag)
   }
 }
@@ -1333,46 +1408,68 @@ private func testIssue197HeaderAppearanceCacheAndBarItemReuse() {
   batch.applyHeaderProps(propsHash: 1) // unchanged reportBarMetrics echo
   checkEqual(batch.applyCount, 1, "#197 unchanged applyHeaderProps performs 0 redundant chrome flushes")
 
-  // Flat DirectBarButtonView fast path across 8 pushed screens (`header-8` bell button)
+  // Native customView-free UIBarButtonItem(image:) fast path across 8 pushed screens (`header-8` bell button)
   SimHeaderSlotButtonResolver.imageCache.removeAll()
   SimHeaderSlotButtonResolver.renderCount = 0
   var lastBellSlot: SimHeaderSlotButtonResolver? = nil
   for depth in 1...8 {
     let bellSlot = SimHeaderSlotButtonResolver(slotKind: 2)
     bellSlot.slotSize = (48, 48)
+    bellSlot.leafSize = (20, 20)
     bellSlot.pressableTag = Int32(200 + depth)
-    _ = bellSlot.resolveBarItem()
-    check(bellSlot.activeUsesFlatButton, "#197 depth \(depth) compact bell promotes to flat DirectBarButtonView")
-    check(!bellSlot.activeUsesTamicAdaptor, "#197 depth \(depth) flat button avoids _UITAMICAdaptorView")
-    checkNear(bellSlot.activeBarHeight, 36.0, "#197 depth \(depth) flat button clamps height to 36pt")
+    let resolved = bellSlot.resolveBarItem()
+    check(bellSlot.activeUsesNativeImageItem, "#197 depth \(depth) compact bell promotes to native UIBarButtonItem(image:)")
+    check(resolved.customView == nil, "#197 depth \(depth) native bar item has customView == nil (avoids iOS 27 SwiftUI platter host)")
+    check(resolved.imageId != nil && resolved.alwaysOriginalImage, "#197 depth \(depth) native bar item carries alwaysOriginal UIImage")
+    check(!bellSlot.activeUsesTamicAdaptor, "#197 depth \(depth) native bar item avoids _UITAMICAdaptorView")
+    checkNear(bellSlot.activeImageSize.0, 20.0, "#197 depth \(depth) transparent pressable crops icon tightly to 20pt width")
+    checkNear(bellSlot.activeImageSize.1, 20.0, "#197 depth \(depth) transparent pressable crops icon tightly to 20pt height")
+    check(resolved.isAccessibilityElement, "#197 depth \(depth) native bar item preserves isAccessibilityElement")
+    checkEqual(resolved.accessibilityLabel, "Notifications", "#197 depth \(depth) native bar item preserves accessibilityLabel")
+    checkEqual(resolved.accessibilityIdentifier, "header-bell", "#197 depth \(depth) native bar item preserves accessibilityIdentifier")
+    checkEqual(resolved.accessibilityHint, "Opens notifications", "#197 depth \(depth) native bar item preserves accessibilityHint")
+    checkEqual(resolved.accessibilityTraits, ["button"], "#197 depth \(depth) native bar item preserves button trait")
+    checkEqual(resolved.transitionIdentifier, "svelte.bar.2.header-bell", "#197 depth \(depth) sets stable iOS 26+ UIBarButtonItem.identifier across pushed screens")
+    bellSlot.syncNativeBarItemAccessibility()
+    check(resolved.realizedViewIsA11yElement && resolved.realizedViewLabel == "Notifications" && resolved.realizedViewTraits == ["button"], "#197 depth \(depth) syncs native bar item a11y onto realized UIKit bar button view")
     lastBellSlot = bellSlot
   }
   checkEqual(SimHeaderSlotButtonResolver.renderCount, 1, "#197 8 pushed header-8 screens render bell bitmap once and hit cache 7x")
   if let bell = lastBellSlot {
-    bell.tapFlatButton()
-    checkEqual(bell.syntheticTaps, [208], "#197 flat DirectBarButtonView dispatches synthetic tap to Pressable tag")
-    // Dark Mode flip updates bitmap in-place while reusing exact same UIBarButtonItem
     let prevBarItem = bell.resolveBarItem()
+    let prevImageId = prevBarItem.imageId
+    prevBarItem.action?()
+    checkEqual(bell.syntheticTaps, [208], "#197 native UIBarButtonItem action dispatches synthetic tap to Pressable tag")
+    // Dark Mode flip updates item.image in-place while reusing exact same UIBarButtonItem
     bell.leafBgArgb = Int32(bitPattern: 0xFFFFFFFF)
     bell.visualDirty = true
     let nextBarItem = bell.resolveBarItem()
     check(prevBarItem === nextBarItem, "#197 Dark Mode tint update reuses exact UIBarButtonItem instance")
+    check(nextBarItem.customView == nil, "#197 Dark Mode update keeps customView == nil")
+    check(nextBarItem.imageId != prevImageId, "#197 Dark Mode update swaps item.image in-place")
     checkEqual(SimHeaderSlotButtonResolver.renderCount, 2, "#197 Dark Mode tint change renders updated bitmap")
+    // Disabled state blocks tap and propagates to item.isEnabled
+    bell.enabled = false
+    bell.visualDirty = true
+    _ = bell.resolveBarItem()
+    check(!nextBarItem.isEnabled, "#197 disabled state propagates to UIBarButtonItem.isEnabled")
+    nextBarItem.action?()
+    checkEqual(bell.syntheticTaps, [208], "#197 disabled native UIBarButtonItem ignores taps")
   }
 
   // Wide text button ("Modal", 75x48) and center segmented control stay on DirectBarContainerView
   let modalSlot = SimHeaderSlotButtonResolver(slotKind: 2)
   modalSlot.slotSize = (75, 48)
-  _ = modalSlot.resolveBarItem()
-  check(!modalSlot.activeUsesFlatButton, "#197 wide Modal button keeps DirectBarContainerView for ios-parity")
+  let modalItem = modalSlot.resolveBarItem()
+  check(!modalSlot.activeUsesNativeImageItem && modalItem.customView != nil, "#197 wide Modal button keeps DirectBarContainerView for ios-parity")
   check(!modalSlot.activeUsesTamicAdaptor, "#197 wide Modal button still uses fixed 36pt constraints without _UITAMICAdaptorView")
   checkNear(modalSlot.activeBarHeight, 36.0, "#197 wide Modal button clamps height to 36pt")
 
   let centerSlot = SimHeaderSlotButtonResolver(slotKind: 1)
   centerSlot.slotSize = (279, 38)
   centerSlot.childCount = 2
-  _ = centerSlot.resolveBarItem()
-  check(!centerSlot.activeUsesFlatButton && centerSlot.activeUsesTamicAdaptor, "#197 center titleView slot preserves shrinkable bar container")
+  let centerItem = centerSlot.resolveBarItem()
+  check(!centerSlot.activeUsesNativeImageItem && centerItem.customView != nil && centerSlot.activeUsesTamicAdaptor, "#197 center titleView slot preserves shrinkable bar container")
 }
 
 private func testIssue198HeaderSubtitleAppliedAndCleared() {

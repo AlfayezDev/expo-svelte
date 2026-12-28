@@ -26,6 +26,14 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     contentInsetAdjustmentBehavior = .never
     delaysContentTouches = false
     delegate = self
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      topEdgeEffect.isHidden = true
+      bottomEdgeEffect.isHidden = true
+      leftEdgeEffect.isHidden = true
+      rightEdgeEffect.isHidden = true
+    }
+    #endif
   }
 
   required init?(coder: NSCoder) {
@@ -99,6 +107,14 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     contentInsetAdjustmentBehavior = .never
     delaysContentTouches = false
     delegate = self
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      topEdgeEffect.isHidden = true
+      bottomEdgeEffect.isHidden = true
+      leftEdgeEffect.isHidden = true
+      rightEdgeEffect.isHidden = true
+    }
+    #endif
     withSuppressedScrollDelegate {
       contentInset = .zero
       contentSize = .zero
