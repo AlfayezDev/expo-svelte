@@ -16,7 +16,7 @@ COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 
 FROM workspace AS ci
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      openjdk-17-jdk-headless g++ unzip curl ca-certificates git rsync && \
+      openjdk-17-jdk-headless g++ clang libclang-rt-14-dev unzip curl ca-certificates git rsync && \
     rm -rf /var/lib/apt/lists/* && \
     git config --global --add safe.directory '*'
 ENV BUN_INSTALL=/opt/bun
