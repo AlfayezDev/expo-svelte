@@ -4,6 +4,28 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.32 - 2026-12-28
+
+### Added
+
+- **Vite-native `expo-svelte export` for EAS Updates.** Exports Hermes bytecode bundles, hashed assets, source maps, `assetmap.json`, and `metadata.json` into `dist/` so apps can publish OTA updates via `eas update --skip-bundler` without Metro.
+- **Hermes `ReadableStream` polyfill in `fetch`.** Lazily installs a standards-compliant `ReadableStream` when missing on Hermes so streaming `response.body.getReader()`, SSE feeds, `AbortController` cancellation, and `Blob.stream()` work on both Android and iOS.
+- **TypeScript `"types"` export conditions in `@expo-svelte/foreign`.** Exposes typed entry points for `.`, `./svg`, and `./react`.
+
+### Fixed
+
+- **iOS navigation state restoration survives cold launch on iOS 27.** Guards `SvelteNavigationModule`'s foreground cleanup so persisted `state.json` is kept across `UIScene` startup until Hermes consumes `takeRestored()`.
+- **Stack mutations during active iOS transitions no longer crash.** Defers and coalesces `DirectStackView.flushStack()` calls while `UINavigationController.transitionCoordinator` is active instead of re-entering UIKit mid-transition.
+- **Faster iOS 27 Liquid Glass navigation headers and native `Screen.subtitle`.** Uses native `customView`-free `UIBarButtonItem(image:)` and cached bar-level `UINavigationBarAppearance` objects to cut navigation transition main-thread time, and renders `Screen.subtitle` natively on iOS 26+ (with a stacked title view fallback on earlier versions).
+- **iOS `<List>` holds its position and large-title height across device rotation.** Prevents scroll jumps while rotating under a large title and remembers expanded bar heights per width.
+- **Live and cold-launch RTL/LTR switching on iOS and Android.** Syncs iOS `DirectRootView`, navigation chrome, and `DirectInputView` with explicit `setDirection("ltr")`, and keeps Android `I18nManager.allowRTL` enabled so switching to LTR never breaks subsequent Arabic RTL cold starts.
+- **Android surface remounts no longer leak `EngineScreen` views or memory.** Detaches screen trees cleanly on `destroySurface()` / `remountSurfaces()` while preserving exit animations on live stacks.
+- **Eliminated first-push RenderThread veil stall and trim graphics growth on Android.** Pre-warms transition layers to avoid cold Mali GPU flushes on the initial push, avoids doubling HWUI graphics memory after `onTrimMemory(COMPLETE)` background returns, and keeps R8 view class names clean.
+- **Android live rotation with keyboard open, multi-line truncation, keyboard dismissal, live theme/RTL flips, and landscape cutouts.** Fixes `KeyboardAvoidingView` padding feedback loops across `portrait -> landscape -> portrait` rotations, bounds `DirectHost` microtask self-requeues, clamps multi-line `head`/`middle` ellipsize, dismisses stale IME focus when leaving a screen, skips measuring occluded screens during live Dark/RTL/font-scale flips, respects horizontal `displayCutout` insets in headers, and sets `IME_FLAG_NO_EXTRACT_UI` on text inputs.
+- **`expoSvelte({ target: "native" })` forwards options and `<Portal>` teardown is safe under Svelte 5 `{#if}` unmounts.** Attaches `_expoSvelteOptions` in native Vite configs, allows `expoSvelte()` to run without `@sveltejs/kit` installed, and synchronously gates portaled snippets on effect teardown so unmounting conditional portals never evaluates null-narrowed state.
+- **C++20 layout core sanitizes non-finite floats (`NaN`/`±Inf`).** Prevents UBSan float-cast overflows and non-finite layout propagation across `DirectEngineCore`, `MotionGraphCore`, `TextMeasurer`, and `ListAnchorCore`.
+- **iOS BiDi truncation, WebSocket close codes, temporary blob cleanup, CLI help, and `VideoView` teardown.** Avoids iOS BiDi head/middle truncation collisions, preserves WebSocket server close codes and prunes temporary `ObjectUrls` directories, adds `expo-svelte <subcmd> --help`, adds `expo-system-ui` during `expo-svelte init` when using automatic appearance, handles `{@const}` directly inside `<View>`, and clears `VideoView` player bindings on unmount.
+
 ## 0.4.0-rc.31 - 2026-12-27
 
 Four changes in behaviour that came with 0.4.0-rc.30 and were not in this file are now listed under 0.4.0-rc.29: the first `ScrollView` under a large title, `onCancel`, the start of a pinch, and the packages that `expo prebuild` leaves out on iOS.
