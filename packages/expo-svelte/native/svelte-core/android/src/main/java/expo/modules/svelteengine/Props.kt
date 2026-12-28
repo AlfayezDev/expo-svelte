@@ -94,6 +94,10 @@ internal const val VIEW_FLAG_OFFSCREEN_ALPHA = 1
 internal const val VIEW_FLAG_HARDWARE_TEXTURE = 2
 /** The node listens for `click` (a Pressable): clickable for accessibility services, see [A11y.setClickable]. */
 internal const val VIEW_FLAG_CLICKABLE = 4
+/** The image node has at least one JS load event listener (`onLoadStart`, `onLoad`, `onError`, `onLoadEnd`). */
+internal const val VIEW_FLAG_IMAGE_EVENTS = 8
+/** The list/scroll node has at least one JS scroll listener (`onScroll`, drag, or momentum callbacks). */
+internal const val VIEW_FLAG_SCROLL_EVENTS = 16
 
 /** Scratch holder for one decoded prop record list; reused across calls. */
 class PropSet {

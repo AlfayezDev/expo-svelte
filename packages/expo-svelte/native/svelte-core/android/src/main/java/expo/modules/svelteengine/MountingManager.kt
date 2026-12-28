@@ -38,6 +38,7 @@ import expo.modules.svelteengine.views.EngineSwitch
 import expo.modules.svelteengine.views.EngineTab
 import expo.modules.svelteengine.views.EngineTabIcon
 import expo.modules.svelteengine.views.EngineTabs
+import expo.modules.svelteengine.views.ViewWarmup
 import expo.modules.svelteengine.views.isRtlApp
 import expo.modules.svelteengine.core.DirectHandle.KIND_BLUR
 import expo.modules.svelteengine.core.DirectHandle.KIND_CANVAS
@@ -139,6 +140,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val scratch = PropSet()
   private val dirtyTexts = ArrayList<EngineText>()
   private val dirtyLists = ArrayList<EngineList>(4)
+  private val dirtyLayouts = ArrayList<View>(64)
+  private var layoutBatchSeq = 1
   private var native: SvelteEngineNative? = null
   private val pool = ViewPool()
 
@@ -268,6 +271,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     TextLayouts.clearCache()
     ImageLoader.clearMemoryCache()
     SoftCopies.clear()
+    ViewWarmup.trimMemory()
     EngineInput.discardSpare()
     val walk = trimWalkStack
     walk.clear()
@@ -551,6 +555,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       pool.sweep()
     }
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
+    if (ops.size >= 4000) boost.pulse()
+    layoutBatchSeq = if (layoutBatchSeq == Int.MAX_VALUE) 1 else layoutBatchSeq + 1
+    val batchSeq = layoutBatchSeq
     Trace.beginSection("SvelteEngine.mount")
     val t0 = System.nanoTime()
     var decodeNs = 0L
@@ -699,7 +706,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           OP_UPDATE_LAYOUT -> {
             val d0 = System.nanoTime()
             val tag = ops[i]
-            applyLayout(getView(tag), ops, i + 1)
+            applyLayout(getView(tag), ops, i + 1, batchSeq)
             i += 10
             layoutNs += System.nanoTime() - d0
             layout++
@@ -755,6 +762,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         textsNs = System.nanoTime() - t1
         Trace.endSection()
       }
+      val fl0 = System.nanoTime()
+      flushLayouts(batchSeq)
+      layoutNs += System.nanoTime() - fl0
       for (k in 0 until dirtyLists.size) dirtyLists[k].onBatchComplete()
       val t2 = System.nanoTime()
       flushScreens()
@@ -766,6 +776,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     } finally {
       dirtyTexts.clear()
       dirtyLists.clear()
+      for (k in 0 until dirtyLayouts.size) {
+        (dirtyLayouts[k] as? EngineNode)?.node?.layoutBatchGen = 0
+      }
+      dirtyLayouts.clear()
       pendingScreens.clear()
       pendingExits.clear()
       Trace.endSection()
@@ -869,8 +883,13 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       }
       KIND_INPUT -> if (lab.inputSpare) EngineInput.obtain(context) else EngineInput(context)
       KIND_SWITCH -> EngineSwitch(context)
-      KIND_PROGRESS -> EngineSpinner(context, p.views.spinnerStyle)
-      KIND_IMAGE -> EngineImage(context)
+      KIND_PROGRESS -> {
+        val styleCode = p.views.spinnerStyle
+        val slot = ViewPool.spinnerSlot(styleCode)
+        if (slot >= 0) pooled(slot) { EngineSpinner(context, styleCode) }
+        else EngineSpinner(context, styleCode)
+      }
+      KIND_IMAGE -> pooled(ViewPool.IMAGE) { EngineImage(context) }
       KIND_STACK -> EngineStack(context)
       KIND_SCREEN -> {
         boost.begin() // a screen is pushed: its mount and the frames that draw it run on the big cores
@@ -989,7 +1008,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
   }
 
-  private fun applyLayout(view: View?, ops: IntArray, at: Int) {
+  private fun applyLayout(view: View?, ops: IntArray, at: Int, batchSeq: Int) {
     if (view == null) return
     val node = (view as EngineNode).node
     val hadFrame = node.hasFrame
@@ -1012,6 +1031,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     node.padL = pl; node.padT = pt; node.padR = pr; node.padB = pb
     val vis = if (ops[at + 8] and 1 != 0) View.GONE else View.VISIBLE
     node.rtlScrollContent = ops[at + 8] and 2 != 0
+    var visChanged = false
     if (view is EngineScreen) {
       view.displayNone = vis == View.GONE
       view.stack?.refresh()
@@ -1027,7 +1047,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       // The `hd` flag hides the band as well as Yoga's `display: none`.
       view.displayNone = vis == View.GONE
       view.updateVisibility()
-    } else if (!node.swipeOverridesVisibility && view.visibility != vis) view.visibility = vis
+    } else if (!node.swipeOverridesVisibility && view.visibility != vis) {
+      view.visibility = vis
+      visChanged = true
+    }
     if (view is EngineText && (padChanged || view.builtWidth != (node.w - pl - pr).toInt() || view.heightMatters && view.builtHeight != (node.h - pt - pb).toInt())) markDirty(view)
     if (view is EngineInput) view.syncPadding()
     // A view of a detached subtree (a screen attached at the end of the batch, see flushScreens) is measured and laid
@@ -1035,12 +1058,45 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     if (!view.isAttachedToWindow) return
     val parent = view.parent
     if (parent is EngineList) markListDirty(parent)
-    else if (parent is EngineView || parent is EngineRoot) Frames.place(view)
-    else parent?.requestLayout()
+    else if (parent is EngineView || parent is EngineRoot) {
+      val needsPlace =
+        !hadFrame || visChanged || padChanged || view.isLayoutRequested ||
+        oldL != node.l || oldT != node.t || oldW != node.w || oldH != node.h ||
+        view.left != node.l || view.top != node.t || view.right != node.r || view.bottom != node.b
+      if (needsPlace && node.layoutBatchGen != batchSeq) {
+        node.layoutBatchGen = batchSeq
+        dirtyLayouts.add(view)
+      }
+    } else parent?.requestLayout()
     // Single-commit native FLIP: if armed and this attached view moved or resized, start the inverse transform now.
     if (hadFrame && motion.hasFlipArms) motion.onLayoutChanged(view, node, oldL, oldT, oldW, oldH)
     // A toolbar item puts its snippet icon where the icon would be, not at Yoga's frame.
     if (parent is EngineToolbarItem) parent.placeSnippet()
+  }
+
+  /**
+   * Places attached views whose Yoga frames changed in this batch in a single top-down O(N) pass:
+   * any view whose plain `EngineView` parent is also in `dirtyLayouts` is laid out by that parent's
+   * `Frames.place` instead of being measured and laid out redundantly.
+   */
+  private fun flushLayouts(batchSeq: Int) {
+    if (dirtyLayouts.isEmpty()) return
+    for (k in 0 until dirtyLayouts.size) {
+      val v = dirtyLayouts[k]
+      val st = (v as? EngineNode)?.node ?: continue
+      if (st.layoutBatchGen != batchSeq) continue
+      if (!v.isAttachedToWindow) {
+        st.layoutBatchGen = 0
+        continue
+      }
+      val parent = v.parent
+      if (parent != null && parent.javaClass == EngineView::class.java &&
+        (parent as EngineView).node.layoutBatchGen == batchSeq
+      ) {
+        continue
+      }
+      Frames.place(v)
+    }
   }
 }
 

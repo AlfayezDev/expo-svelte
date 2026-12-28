@@ -19,6 +19,7 @@ import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.ImageCacheRules
+import expo.modules.svelteengine.VIEW_FLAG_IMAGE_EVENTS
 import expo.modules.svelteengine.ViewEvents
 import expo.modules.svelteengine.ViewProps
 import java.io.ByteArrayOutputStream
@@ -49,7 +50,7 @@ object ImageLoader {
   private val memoryCache = object : LruCache<String, LoadedImage>(
     max(8 * 1024 * 1024, min(48 * 1024 * 1024, (Runtime.getRuntime().maxMemory() / 6).toInt()))
   ) {
-    override fun sizeOf(key: String, value: LoadedImage) = value.bitmap.byteCount
+    override fun sizeOf(key: String, value: LoadedImage) = value.bitmap.allocationByteCount
   }
 
   private val inFlightLock = Any()
@@ -289,8 +290,10 @@ object ImageLoader {
     else BitmapFactory.decodeByteArray(bytes!!, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
+    val reqW = ImageCacheRules.bucketDimension(w)
+    val reqH = ImageCacheRules.bucketDimension(h)
     val opts = BitmapFactory.Options().apply {
-      inSampleSize = ImageCacheRules.sampleSize(bounds.outWidth, bounds.outHeight, w, h)
+      inSampleSize = ImageCacheRules.sampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
       if (ImageCacheRules.useRgb565(decodeFormat, bounds.outMimeType)) {
         inPreferredConfig = Bitmap.Config.RGB_565
       }
@@ -380,6 +383,39 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
 
   init {
     scaleType = ScaleType.FIT_XY
+  }
+
+  /**
+   * Single-layer bitmap content does not overlap itself: multiply alpha into the bitmap draw instead of
+   * promoting fading images (`transition`) to offscreen HWUI FBO layers (`alpha caused saveLayer` / `flush layers`).
+   */
+  override fun hasOverlappingRendering(): Boolean = false
+
+  /** Drops image state so the view can be reused via [ViewPool] without re-allocating `ImageView`. */
+  fun clearForReuse() {
+    animate().cancel()
+    generation++
+    uri = null
+    headers = null
+    cacheKey = null
+    recyclingKey = null
+    cachePolicy = ImageCacheRules.CACHE_MEMORY_DISK
+    decodeFormat = ImageCacheRules.DECODE_ARGB
+    transitionMs = 0
+    loadedKey = null
+    loadedIdentity = null
+    requested = null
+    current = null
+    repeat = false
+    if (outlined && !node.outlineClip) {
+      clipToOutline = false
+      outlineProvider = ViewOutlineProvider.BACKGROUND
+    }
+    radius = 0f
+    outlined = false
+    setImageDrawable(null)
+    imageTintList = null
+    if (scaleType != ScaleType.FIT_XY) scaleType = ScaleType.FIT_XY
   }
 
   /**
@@ -496,6 +532,16 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
     maybeLoad()
   }
 
+  /**
+   * Pooled `EngineImage` views reused at the exact same pixel size as their prior life do not trigger
+   * `onSizeChanged(w, h, oldw, oldh)`; calling `maybeLoad()` on layout guarantees the load always starts
+   * (and is an O(1) key check once already loaded or in flight).
+   */
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    super.onLayout(changed, left, top, right, bottom)
+    maybeLoad()
+  }
+
   private fun maybeLoad() {
     val u = uri ?: return
     val w = node.w
@@ -510,7 +556,9 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
     if (key == loadedKey || key == requested) return
     requested = key
     val gen = ++generation
-    ViewEvents.image(node.tag, ViewEvents.IMAGE_LOAD_START, 0f, 0f, u, null)
+    if ((node.viewFlags and VIEW_FLAG_IMAGE_EVENTS) != 0) {
+      ViewEvents.image(node.tag, ViewEvents.IMAGE_LOAD_START, 0f, 0f, u, null)
+    }
     ImageLoader.cached(key, cachePolicy)?.let {
       finish(gen, key, identity, u, it, null, fromMemoryCache = true)
       return
@@ -552,11 +600,15 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
         alpha = 0f
         animate().alpha(node.baseOpacity).setDuration(fadeMs.toLong()).start()
       }
-      ViewEvents.image(node.tag, ViewEvents.IMAGE_LOAD, img.sourceWidth.toFloat(), img.sourceHeight.toFloat(), u, null)
-    } else {
+      if ((node.viewFlags and VIEW_FLAG_IMAGE_EVENTS) != 0) {
+        ViewEvents.image(node.tag, ViewEvents.IMAGE_LOAD, img.sourceWidth.toFloat(), img.sourceHeight.toFloat(), u, null)
+      }
+    } else if ((node.viewFlags and VIEW_FLAG_IMAGE_EVENTS) != 0) {
       ViewEvents.image(node.tag, ViewEvents.IMAGE_ERROR, 0f, 0f, u, error)
     }
-    ViewEvents.image(node.tag, ViewEvents.IMAGE_LOAD_END, 0f, 0f, u, null)
+    if ((node.viewFlags and VIEW_FLAG_IMAGE_EVENTS) != 0) {
+      ViewEvents.image(node.tag, ViewEvents.IMAGE_LOAD_END, 0f, 0f, u, null)
+    }
   }
 
   private fun showCurrent() {

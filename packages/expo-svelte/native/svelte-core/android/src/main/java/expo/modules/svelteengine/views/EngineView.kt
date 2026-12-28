@@ -350,6 +350,8 @@ class NodeState {
   var swipeRole = 0
   /** Non-negative Direct slot index held while an exiting screen/modal finishes animating before slot reclaim. */
   var exitingSlot = -1
+  /** Non-zero batch sequence stamped by `MountingManager.applyLayout` while deferred placement is pending. */
+  var layoutBatchGen = 0
 
   val w get() = r - l
   val h get() = b - t
@@ -394,6 +396,7 @@ class NodeState {
     swipeOverridesVisibility = false
     reanimated = null
     exitingSlot = -1
+    layoutBatchGen = 0
     bg = 0
     radii.fill(0f)
     border.fill(0f)
@@ -420,8 +423,26 @@ object Frames {
   fun place(child: View) {
     val st = (child as EngineNode).node
     if (!st.hasFrame) return
+    st.layoutBatchGen = 0
     child.measure(View.MeasureSpec.makeMeasureSpec(st.w, exact), View.MeasureSpec.makeMeasureSpec(st.h, exact))
     child.layout(st.l, st.t, st.r, st.b)
+    if (st.transformed) Props.applyPivot(child, st)
+  }
+
+  /**
+   * Positions a child already measured during its parent's `measureChildren` pass without re-entering
+   * `measure()` down the subtree (avoiding O(2^depth) recursive measure passes during `Frames.place`).
+   */
+  private fun placeLaidOut(child: View, st: NodeState) {
+    st.layoutBatchGen = 0
+    if (child.measuredWidth != st.w || child.measuredHeight != st.h) {
+      child.measure(View.MeasureSpec.makeMeasureSpec(st.w, exact), View.MeasureSpec.makeMeasureSpec(st.h, exact))
+    }
+    if (child.isLayoutRequested || child.left != st.l || child.top != st.t || child.right != st.r || child.bottom != st.b) {
+      child.layout(st.l, st.t, st.r, st.b)
+    } else if (child is EngineView) {
+      layoutChildren(child)
+    }
     if (st.transformed) Props.applyPivot(child, st)
   }
 
@@ -455,7 +476,9 @@ object Frames {
       val c = parent.getChildAt(i)
       val st = (c as? EngineNode)?.node ?: continue
       if (!st.hasFrame) continue
-      if (c.isLayoutRequested || c.left != st.l || c.top != st.t || c.right != st.r || c.bottom != st.b) place(c)
+      if (st.layoutBatchGen != 0 || c.isLayoutRequested || c.left != st.l || c.top != st.t || c.right != st.r || c.bottom != st.b) {
+        placeLaidOut(c, st)
+      }
     }
   }
 }

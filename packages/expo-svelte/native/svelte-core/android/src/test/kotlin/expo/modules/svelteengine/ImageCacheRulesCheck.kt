@@ -138,23 +138,47 @@ private fun diskLruDst() {
 
 private fun wiringChecks(mainDir: String) {
   val engineImage = File("$mainDir/views/EngineImage.kt").readText()
+  val engineList = File("$mainDir/views/EngineList.kt").readText()
+  val engineView = File("$mainDir/views/EngineView.kt").readText()
+  val viewPool = File("$mainDir/views/ViewPool.kt").readText()
   val propsViews = File("$mainDir/PropsViews.kt").readText()
   val module = File("$mainDir/SvelteEngineModule.kt").readText()
   val mounting = File("$mainDir/MountingManager.kt").readText()
+  val viewWarmup = File("$mainDir/views/ViewWarmup.kt").readText()
 
   check("PropsViews decodes record 84 (ImageOptions)",
     propsViews.contains("84 ->") && propsViews.contains("v.imageCacheKey") && propsViews.contains("v.imageRecyclingKey"))
-  check("EngineImage uses ImageCacheRules for disk LRU, RGB_565 guard, and recyclingKey clear",
+  check("EngineImage uses ImageCacheRules for disk LRU, RGB_565 guard, no eager prepareToDraw GPU bloat, no saveLayer, pooled onLayout reload, and listener gating",
     engineImage.contains("ImageCacheRules.planDiskEviction") &&
       engineImage.contains("ImageCacheRules.useRgb565") &&
       engineImage.contains("ImageCacheRules.shouldClearBeforeLoad") &&
+      !engineImage.contains("prepareToDraw()") &&
+      engineImage.contains("override fun hasOverlappingRendering(): Boolean = false") &&
+      engineImage.contains("override fun onLayout(") &&
+      engineImage.contains("VIEW_FLAG_IMAGE_EVENTS") &&
       engineImage.contains("inFlightLock"))
+  check("EngineImage and EngineSpinner are pooled in ViewPool and MountingManager",
+    viewPool.contains("EngineImage::class.java -> IMAGE") &&
+      viewPool.contains("EngineSpinner::class.java -> spinnerSlot") &&
+      viewPool.contains("clearForReuse()") &&
+      mounting.contains("pooled(ViewPool.IMAGE)") &&
+      mounting.contains("ViewPool.spinnerSlot("))
+  check("EngineList uses offsetTopAndBottom and gates dispatchScroll on VIEW_FLAG_SCROLL_EVENTS",
+    engineList.contains("offsetTopAndBottom(") &&
+      engineList.contains("VIEW_FLAG_SCROLL_EVENTS") &&
+      engineList.contains("updateScrollState("))
+  check("Frames avoids exponential re-measure and MountingManager defers batch layouts",
+    engineView.contains("placeLaidOut(") &&
+      mounting.contains("flushLayouts("))
   check("SvelteEngineModule exposes prefetchImage, clearImageMemoryCache, clearImageDiskCache",
     module.contains("AsyncFunction(\"prefetchImage\")") &&
       module.contains("AsyncFunction(\"clearImageMemoryCache\")") &&
       module.contains("AsyncFunction(\"clearImageDiskCache\")"))
-  check("MountingManager clears ImageLoader memory cache on memory trim",
-    mounting.contains("ImageLoader.clearMemoryCache()"))
+  check("MountingManager clears ImageLoader memory cache and ViewWarmup pins on memory trim",
+    mounting.contains("ImageLoader.clearMemoryCache()") &&
+      mounting.contains("ViewWarmup.trimMemory()") &&
+      viewWarmup.contains("for (styleCode in 0..2)") &&
+      viewWarmup.contains("warmedSpinnerStates"))
 }
 
 fun main(args: Array<String>) {

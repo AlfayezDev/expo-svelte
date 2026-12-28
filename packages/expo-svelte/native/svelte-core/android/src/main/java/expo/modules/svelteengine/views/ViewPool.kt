@@ -89,6 +89,8 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     EngineText::class.java -> TEXT
     EngineScroll::class.java -> SCROLL
     EngineHScroll::class.java -> HSCROLL
+    EngineImage::class.java -> IMAGE
+    EngineSpinner::class.java -> spinnerSlot((view as EngineSpinner).styleCode)
     else -> -1
   }
 
@@ -117,6 +119,8 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     (view.parent as? ViewGroup)?.removeView(view)
     if (view is ViewGroup) view.removeAllViews()
     if (view is EngineText) view.clearForReuse()
+    if (view is EngineImage) view.clearForReuse()
+    if (view is EngineSpinner) view.clearForReuse()
 
     if (view.hasFocus()) view.clearFocus()
     if (view.alpha != 1f) view.alpha = 1f
@@ -167,8 +171,19 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     const val TEXT = 1
     const val SCROLL = 2
     const val HSCROLL = 3
-    private const val SLOTS = 4
+    const val IMAGE = 4
+    const val SPINNER_DEFAULT = 5
+    const val SPINNER_SMALL = 6
+    const val SPINNER_LARGE = 7
+    private const val SLOTS = 8
     const val DEFAULT_CAPACITY = 512
     private const val MAX_HELD = 1024
+
+    fun spinnerSlot(styleCode: Int): Int = when (styleCode) {
+      0 -> SPINNER_DEFAULT
+      1 -> SPINNER_SMALL
+      2 -> SPINNER_LARGE
+      else -> -1
+    }
   }
 }

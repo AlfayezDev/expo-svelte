@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.RenderNode
+import android.graphics.drawable.Drawable
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
@@ -41,6 +42,8 @@ object ViewWarmup {
   /** True on the warm-up thread while it builds, so that its own instance is not taken for the first real one. */
   private val warming = ThreadLocal<Boolean>()
   @Volatile private var held: EngineSpinner? = null
+  /** Lightweight `Drawable.ConstantState` pins for default/small/large spinners so `Resources.mDrawableCache` keeps them warm without retaining a `View` or `Context`. */
+  @Volatile private var warmedSpinnerStates: Array<Drawable.ConstantState?>? = null
   @Volatile private var mounted = false
   private val pipelineWarmed = AtomicBoolean(false)
 
@@ -60,14 +63,29 @@ object ViewWarmup {
         Affinity.keepOffBigCores()
         // Preload bundled TTF/OTF typefaces off the JS thread before `SvelteEngineModule.install()` constructs `MountingManager`.
         TextLayouts.init(context.assets)
-        val view = EngineSpinner(context, 0)
-        if (!mounted) held = view
+        val states = arrayOfNulls<Drawable.ConstantState>(3)
+        // Warm default (0), small (1), and large (2) spinners off the main thread so pagination/load-more
+        // indicators never stall a fling frame on Samsung One UI animated vector XML inflation (~18 ms).
+        var firstView: EngineSpinner? = null
+        for (styleCode in 0..2) {
+          val v = EngineSpinner(context, styleCode)
+          if (styleCode == 0) firstView = v
+          states[styleCode] = v.indeterminateDrawable?.constantState
+        }
+        warmedSpinnerStates = states
+        if (!mounted) held = firstView
       } catch (error: Throwable) {
         Log.w("SvelteEngine", "ViewWarmup: could not build the indicator ahead of the first screen", error)
       } finally {
         warming.set(false)
       }
     }, "svelte-view-warm").apply { isDaemon = true }.start()
+  }
+
+  /** Drops pinned spinner drawable states under OS memory pressure. */
+  internal fun trimMemory() {
+    held = null
+    warmedSpinnerStates = null
   }
 
   /** An [EngineSpinner] was constructed. The first one that is not the warm-up's is the first screen's: the cache has what it needs, [held] goes. */

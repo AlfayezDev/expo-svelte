@@ -37,7 +37,12 @@ internal class MountBoost(private val handler: Handler) {
   private val release = Runnable { release() }
 
   /** A screen is being created in a batch, on the main thread. */
-  fun begin() {
+  fun begin() = boostFor(HOLD_MS)
+
+  /** Short big-core pulse for heavy non-screen mounts (e.g. cold tab switch) without starving subsequent JS ticks. */
+  fun pulse(holdMs: Long = PULSE_MS) = boostFor(holdMs)
+
+  private fun boostFor(holdMs: Long) {
     if (!probed) {
       probed = true
       mainTid = Process.myTid()
@@ -67,7 +72,7 @@ internal class MountBoost(private val handler: Handler) {
       if (renderBefore > 0 && renderBefore != mask) Affinity.setAffinity(render, mask) else renderBefore = 0L
     }
     handler.removeCallbacks(release)
-    handler.postDelayed(release, HOLD_MS)
+    handler.postDelayed(release, holdMs)
   }
 
   /** Gives the threads their masks back, and every thread that inherited the pinned mask. Main thread. */
@@ -84,5 +89,6 @@ internal class MountBoost(private val handler: Handler) {
 
   private companion object {
     const val HOLD_MS = 400L
+    const val PULSE_MS = 120L
   }
 }

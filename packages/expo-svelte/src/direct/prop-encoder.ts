@@ -292,7 +292,8 @@ export function encodeCommonAndKindProps(
     return;
   }
 
-  // View flags: bit 1 offscreenAlpha, bit 2 renderToHardwareTextureAndroid, bit 4 clickable (excluding nav tags).
+  // View flags: bit 0 offscreenAlpha, bit 1 renderToHardwareTextureAndroid, bit 2 clickable (excluding nav tags),
+  // bit 3 image load events attached, bit 4 scroll events attached.
   const hasPress =
     !NAV_TAG_NAMES.has(rec.node.name) &&
     (typeof attrs.onPress === "function" ||
@@ -306,10 +307,43 @@ export function encodeCommonAndKindProps(
       rec.node.listeners.has("longPress") ||
       rec.node.listeners.has("LongPress") ||
       rec.node.listeners.has("click"));
+  const hasImageEvents =
+    rec.kind === Kind.Image &&
+    (typeof attrs.onLoadStart === "function" ||
+      typeof attrs.onLoad === "function" ||
+      typeof attrs.onError === "function" ||
+      typeof attrs.onLoadEnd === "function" ||
+      rec.node.listeners.has("loadStart") ||
+      rec.node.listeners.has("LoadStart") ||
+      rec.node.listeners.has("load") ||
+      rec.node.listeners.has("Load") ||
+      rec.node.listeners.has("error") ||
+      rec.node.listeners.has("Error") ||
+      rec.node.listeners.has("loadEnd") ||
+      rec.node.listeners.has("LoadEnd"));
+  const hasScrollEvents =
+    (rec.kind === Kind.List || rec.kind === Kind.Scroll) &&
+    (typeof attrs.onScroll === "function" ||
+      typeof attrs.onScrollBeginDrag === "function" ||
+      typeof attrs.onScrollEndDrag === "function" ||
+      typeof attrs.onMomentumScrollBegin === "function" ||
+      typeof attrs.onMomentumScrollEnd === "function" ||
+      rec.node.listeners.has("scroll") ||
+      rec.node.listeners.has("Scroll") ||
+      rec.node.listeners.has("scrollBeginDrag") ||
+      rec.node.listeners.has("ScrollBeginDrag") ||
+      rec.node.listeners.has("scrollEndDrag") ||
+      rec.node.listeners.has("ScrollEndDrag") ||
+      rec.node.listeners.has("momentumScrollBegin") ||
+      rec.node.listeners.has("MomentumScrollBegin") ||
+      rec.node.listeners.has("momentumScrollEnd") ||
+      rec.node.listeners.has("MomentumScrollEnd"));
   const viewFlags =
     (attrs.needsOffscreenAlphaCompositing === true ? 1 : 0) |
     (attrs.renderToHardwareTextureAndroid === true ? 2 : 0) |
-    (hasPress ? 4 : 0);
+    (hasPress ? 4 : 0) |
+    (hasImageEvents ? 8 : 0) |
+    (hasScrollEvents ? 16 : 0);
   if (viewFlags !== rec.prevViewFlags || (!rec.committedOnCore && viewFlags !== 0)) {
     rec.prevViewFlags = viewFlags;
     w.beginSetProp(tag, StylePropId.ViewFlags);

@@ -16,6 +16,7 @@ import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.ListAnchorCoreJni
 import expo.modules.svelteengine.Props
 import expo.modules.svelteengine.SvelteEngineNative
+import expo.modules.svelteengine.VIEW_FLAG_SCROLL_EVENTS
 import expo.modules.svelteengine.ViewProps
 import kotlin.math.abs
 import kotlin.math.max
@@ -412,6 +413,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
     }
 
     var syncCount = 0
+    var needInvalidate = showsIndicator && thumbAlpha > 0.01f
     val exact = MeasureSpec.EXACTLY
     for (k in 0 until placedCount) {
       val idx = placedSlots[k]
@@ -426,11 +428,22 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
       val t = if (horizontal) st.t else startPx
       val r = l + cw
       val b = t + ch
-      if (c.isLayoutRequested || c.measuredWidth != cw || c.measuredHeight != ch) {
+      val layoutDirty = c.isLayoutRequested || c.measuredWidth != cw || c.measuredHeight != ch
+      if (layoutDirty) {
         c.measure(MeasureSpec.makeMeasureSpec(cw, exact), MeasureSpec.makeMeasureSpec(ch, exact))
       }
-      if (c.left != l || c.top != t || c.right != r || c.bottom != b) {
-        c.layout(l, t, r, b)
+      if (layoutDirty || c.left != l || c.top != t || c.right != r || c.bottom != b) {
+        // Pure scroll translation with unchanged dimensions: use RenderNode offset (like Android RecyclerView)
+        // instead of `c.layout()`, avoiding recursive `Frames.layoutChildren()` and child display-list invalidation.
+        if (!layoutDirty && (c.right - c.left) == cw && (c.bottom - c.top) == ch) {
+          val dx = l - c.left
+          val dy = t - c.top
+          if (dx != 0) c.offsetLeftAndRight(dx)
+          if (dy != 0) c.offsetTopAndBottom(dy)
+        } else {
+          c.layout(l, t, r, b)
+          needInvalidate = true
+        }
       }
       if (st.transformed) Props.applyPivot(c, st)
       if (st.tag != 0) {
@@ -448,7 +461,12 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
         val st = (c as? EngineNode)?.node ?: continue
         val off = -100000
         if (c.top != off) {
-          c.layout(st.l, off, st.l + st.w, off + st.h)
+          if (!c.isLayoutRequested && c.left == st.l && (c.right - c.left) == st.w && (c.bottom - c.top) == st.h) {
+            c.offsetTopAndBottom(off - c.top)
+          } else {
+            c.layout(st.l, off, st.l + st.w, off + st.h)
+            needInvalidate = true
+          }
         }
         if (st.tag != 0 && syncCount < offsetTags.size) {
           offsetTags[syncCount] = st.tag
@@ -462,7 +480,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
     if (syncCount > 0) {
       native?.updateListItemOffsets(syncCount, offsetTags, offsetXDp, offsetYDp)
     }
-    invalidate()
+    if (needInvalidate) invalidate()
   }
 
   private fun updateStickyVelocity(deltaPx: Int, rawVelocityPxPerSec: Float) {
@@ -720,6 +738,11 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
     val n = native ?: return
     if (tag == 0) return
     val offDp = currentScrollOffsetPx * invDensity
+    // Keep DirectEngineCore scroll offset synced via leaf-lock without waking JS when no scroll listener is attached.
+    if ((node.viewFlags and VIEW_FLAG_SCROLL_EVENTS) == 0) {
+      if (horizontal) n.updateScrollState(tag, offDp, 0f) else n.updateScrollState(tag, 0f, offDp)
+      return
+    }
     val extDp = currentContentExtentPx * invDensity
     val wDp = width * invDensity
     val hDp = height * invDensity

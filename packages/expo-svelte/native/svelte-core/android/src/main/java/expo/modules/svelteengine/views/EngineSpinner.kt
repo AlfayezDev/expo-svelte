@@ -14,7 +14,7 @@ import expo.modules.svelteengine.ViewProps
  * ProgressBarContainerView; the frame comes from Yoga, which measured that same style.
  */
 @Suppress("DEPRECATION")
-class EngineSpinner(context: Context, styleCode: Int) : ProgressBar(context, null, styleAttr(styleCode)), EngineNode {
+class EngineSpinner(context: Context, val styleCode: Int) : ProgressBar(context, null, styleAttr(styleCode)), EngineNode {
   override val node = NodeState()
   private var animating = true
   private var determinate = false
@@ -22,6 +22,15 @@ class EngineSpinner(context: Context, styleCode: Int) : ProgressBar(context, nul
   init {
     isIndeterminate = true
     ViewWarmup.spinnerBuilt()
+  }
+
+  /** Resets tint and mode so the framework `ProgressBar` can be reused via [ViewPool] without re-inflating OEM vector animators (~17 ms). */
+  fun clearForReuse() {
+    indeterminateTintList = null
+    progressTintList = null
+    animating = true
+    determinate = false
+    if (!isIndeterminate) isIndeterminate = true
   }
 
   fun apply(v: ViewProps) {
