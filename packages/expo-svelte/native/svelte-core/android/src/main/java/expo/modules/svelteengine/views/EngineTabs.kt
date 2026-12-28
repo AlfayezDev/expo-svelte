@@ -193,6 +193,8 @@ class EngineTab(context: Context) : EngineView(context) {
 class EngineTabs(context: Context) : EngineView(context) {
   private val density = resources.displayMetrics.density
   private val barPx = (BAR_DP * density).roundToInt()
+  private val compactBarPx = (COMPACT_BAR_DP * density).roundToInt()
+  private fun activeBarPx(): Int = if (labelsHidden) compactBarPx else barPx
 
   var selectedIndex = 0
     private set
@@ -221,10 +223,17 @@ class EngineTabs(context: Context) : EngineView(context) {
   internal fun activeColor() = if (hasTint) tint else if (dark) 0xFFE6E1E5.toInt() else 0xFF1C1B1F.toInt()
   internal fun inactiveColor() = if (hasInactiveTint) inactiveTint else if (dark) 0xFFCAC4D0.toInt() else 0xFF49454F.toInt()
   internal fun barColor() = if (hasBackground) background else if (dark) 0xFF211F26.toInt() else 0xFFF3EDF7.toInt()
-  internal fun lineColor() = if (dark) 0xFF49454F.toInt() else 0xFFCAC4D0.toInt()
+  internal fun lineColor() = if (hasBackground) {
+    if (dark) 0xFF2B3440.toInt() else 0xFFE2E8F0.toInt()
+  } else if (dark) {
+    0xFF49454F.toInt()
+  } else {
+    0xFFCAC4D0.toInt()
+  }
 
   fun apply(p: NavProps) {
     if (!p.tabsSeen) return
+    val labelsChanged = labelsHidden != p.labelsHidden
     hasTint = p.hasTabTint; tint = p.tabTint
     hasInactiveTint = p.hasInactiveTint; inactiveTint = p.inactiveTint
     hasBackground = p.hasTabBackground; background = p.tabBackground
@@ -235,6 +244,7 @@ class EngineTabs(context: Context) : EngineView(context) {
     appliedCount = p.selectCount
     bar.refreshItems()
     refresh()
+    if (labelsChanged) requestLayout()
   }
 
   fun tabs(): List<EngineTab> {
@@ -307,7 +317,7 @@ class EngineTabs(context: Context) : EngineView(context) {
     Frames.layoutChildren(this)
     cachedInset = SafeArea.bottom(this) ?: -1
     val inset = bottomInset()
-    val total = barPx + inset
+    val total = activeBarPx() + inset
     val w = r - l
     bar.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(total, MeasureSpec.EXACTLY))
     bar.layout(0, (b - t) - total, w, b - t)
@@ -317,7 +327,7 @@ class EngineTabs(context: Context) : EngineView(context) {
   private fun reportMetrics() {
     val inset = cachedInset
     if (inset < 0) return
-    val height = InsetRules.metric((barPx + inset).toFloat(), density)
+    val height = InsetRules.metric((activeBarPx() + inset).toFloat(), density)
     val dp = InsetRules.metric(inset.toFloat(), density)
     if (height == reportedHeight && dp == reportedInset) return
     reportedHeight = height
@@ -386,17 +396,19 @@ class EngineTabs(context: Context) : EngineView(context) {
       val w = MeasureSpec.getSize(widthMeasureSpec)
       setMeasuredDimension(w, MeasureSpec.getSize(heightMeasureSpec))
       val each = if (items.isEmpty()) 0 else w / items.size
-      for (item in items) item.measure(MeasureSpec.makeMeasureSpec(each, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(barPx, MeasureSpec.EXACTLY))
+      val rowH = activeBarPx()
+      for (item in items) item.measure(MeasureSpec.makeMeasureSpec(each, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(rowH, MeasureSpec.EXACTLY))
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
       if (items.isEmpty()) return
       val w = r - l
       val each = w / items.size
+      val rowH = activeBarPx()
       val rtl = isRtlLayout()
       for ((i, item) in items.withIndex()) {
         val x = if (rtl) w - (i + 1) * each else i * each
-        item.layout(x, 0, x + each, barPx)
+        item.layout(x, 0, x + each, rowH)
       }
     }
 
@@ -549,7 +561,8 @@ internal class TabItemView(context: Context, private val tabs: EngineTabs, priva
     // layout to the next (the parity suite saw the tab icons 1 px apart between launches).
     val iconTop = ((height - content) / 2f).roundToInt().toFloat()
 
-    if (selected) {
+    // Icon-only bars (`labels="never"`) omit the Material 3 oval pill so they match clean icon-only tab bars on iOS/Android.
+    if (selected && !tabs.labelsHidden) {
       paint.color = (color and 0x00FFFFFF) or (0x29 shl 24)
       rect.set(cx - PILL_W_DP * density / 2f, iconTop - PILL_PAD_DP * density, cx + PILL_W_DP * density / 2f, iconTop + icon + PILL_PAD_DP * density)
       canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, paint)
@@ -589,10 +602,10 @@ internal class TabItemView(context: Context, private val tabs: EngineTabs, priva
 
   private companion object {
     const val ICON_DP = 24f
-    const val GAP_DP = 4f
+    const val GAP_DP = 6f
     const val LABEL_SP = 12f
     const val PILL_W_DP = 56f
-    const val PILL_PAD_DP = 4f
+    const val PILL_PAD_DP = 3f
     const val MAX_FONT_SCALE = 1.3f
   }
 }
@@ -640,3 +653,4 @@ internal class BadgeDrawer(private val density: Float) {
 }
 
 private const val BAR_DP = 64f
+private const val COMPACT_BAR_DP = 54f

@@ -29,6 +29,16 @@ private fun header() {
   expect("a window that still has no inset leaves the header as it is", ChromeRules.insetStale(-1, null), false)
   expect("an inset that moved lays the header out again", ChromeRules.insetStale(128, 96), true)
   expect("a header in a sheet never has a window inset to be stale against", ChromeRules.insetStale(-1, ChromeRules.headerInset(true, 232)), false)
+
+  // Header title foreground ink: tint colours buttons only (matching iOS UINavigationBar), while titles stay readable surface ink.
+  val onLight = 0xFF1C1B1F.toInt()
+  val onDark = 0xFFE6E1E5.toInt()
+  expect("default light header uses dark title ink", ChromeRules.headerTitleColor(dark = false, hasBackground = false, background = 0), onLight)
+  expect("default dark header uses light title ink", ChromeRules.headerTitleColor(dark = true, hasBackground = false, background = 0), onDark)
+  expect("explicit white background in dark mode uses dark title ink", ChromeRules.headerTitleColor(dark = true, hasBackground = true, background = 0xFFFFFFFF.toInt()), onLight)
+  expect("explicit dark slate background in light mode uses light title ink", ChromeRules.headerTitleColor(dark = false, hasBackground = true, background = 0xFF161E27.toInt()), onDark)
+  expect("translucent/transparent custom background falls back to system dark/light surface ink", ChromeRules.headerTitleColor(dark = false, hasBackground = true, background = 0x00102030), onLight)
+  expect("mutation: brand tint blue (#0085FF) is never returned as header title ink", ChromeRules.headerTitleColor(dark = false, hasBackground = true, background = 0xFFFFFFFF.toInt()) == 0xFF0085FF.toInt(), false)
 }
 
 private fun sheet() {
@@ -118,6 +128,7 @@ private fun againstHeader(path: String) {
   expect("EngineHeader's window dispatch asks the same question", apply.contains("if (ChromeRules.insetStale(before, cachedInset)) requestLayout()"), true)
   expect("EngineHeader applies physical left/right SafeArea insets", text.contains("SafeArea.left(this)") && text.contains("SafeArea.right(this)"), true)
   expect("EngineHeader routes horizontal bounds through ChromeRules.headerSafeSpan", text.contains("ChromeRules.headerSafeSpan(") && text.contains("ChromeRules.headerTitleSpan(") && text.contains("ChromeRules.headerLargeSpan("), true)
+  expect("EngineHeader resolves title ink through ChromeRules.headerTitleColor instead of tint", text.contains("ChromeRules.headerTitleColor(dark, hasBackground, background)") && text.contains("build(main, TITLE_SP, 500, titleColor,"), true)
 }
 
 /** Landscape cutout + IME extract-UI rules (#204). */

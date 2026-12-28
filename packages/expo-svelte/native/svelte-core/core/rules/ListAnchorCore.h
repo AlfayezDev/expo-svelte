@@ -136,6 +136,7 @@ class AnchorState {
 
   bool initialized = false;
   float lastScrollOffset = 0.f;
+  float lastHeaderH = 0.f;
 
   void updatePadStart(float nextPadStart) noexcept {
     const float clamped = (std::isfinite(nextPadStart) && nextPadStart >= 0.f) ? std::min(nextPadStart, 1e6f) : 0.f;
@@ -152,6 +153,7 @@ class AnchorState {
     anchorOffset = padStart;
     initialized = false;
     lastScrollOffset = 0.f;
+    lastHeaderH = 0.f;
     pendingJumpIndex = -1;
     pinnedToEnd = alignToEnd;
   }
@@ -276,6 +278,7 @@ class AnchorState {
           ? (totalCount > 0 ? std::min<int32_t>(pendingJumpIndex, totalCount - 1) : 0)
           : (alignToEnd && totalCount > 0 ? totalCount - 1 : 0);
       const WindowRange req = computeRequestedWindow(target, target, totalCount, overscan, velocityUnitsPerSec);
+      lastHeaderH = headerH;
       return LayoutResult{
           placed_, placedCount, 0.f, std::max(contentTotal, vp),
           -1, -1, req.start, req.end, true, kEdgeClampNone, 0.f};
@@ -302,7 +305,8 @@ class AnchorState {
         const float rowH = rows_[exactPos].size;
         const float align = pendingJumpAlign < 0.f ? 0.f : (pendingJumpAlign > 1.f ? 1.f : pendingJumpAlign);
         const float avail = std::max(0.f, vp - padStart - effectivePadEnd);
-        anchorTop = padStart + (avail - rowH) * align - scrollDelta;
+        const float topHeaderOffset = (targetIdx == 0 && align <= 0.001f && coversTop) ? headerH : 0.f;
+        anchorTop = padStart + topHeaderOffset + (avail - rowH) * align - scrollDelta;
         pendingJumpIndex = -1;
         pinnedToEnd = alignToEnd && targetIdx == totalCount - 1 && align >= 0.9f;
       }
@@ -320,6 +324,10 @@ class AnchorState {
         }
       }
       if (anchorPos >= 0) {
+        if (initialized && !alignToEnd && coversTop && !pinnedToEnd &&
+            lastScrollOffset <= 0.5f && scrollDelta == 0.f && std::fabs(headerH - lastHeaderH) > 0.01f) {
+          anchorOffset += (headerH - lastHeaderH);
+        }
         anchorTop = anchorOffset - scrollDelta;
       } else {
         const bool datasetReplaced = !alignToEnd && coversTop && anchorKeyHash != 0ULL && !hadAnyKnownKey;
@@ -332,10 +340,11 @@ class AnchorState {
           }
         }
         anchorPos = bestIdx;
-        const float oldOffset = (datasetReplaced ||
-            (!initialized && anchorKeyHash == 0ULL && anchorOffset == 0.f) ||
-            (!alignToEnd && coversTop && bestIdx == 0 && (anchorIndex >= totalCount || bestDist > 2)))
-            ? padStart
+        const bool resetToTop = datasetReplaced ||
+            (!initialized && anchorKeyHash == 0ULL) ||
+            (!alignToEnd && coversTop && bestIdx == 0 && (anchorIndex >= totalCount || bestDist > 2));
+        const float oldOffset = resetToTop
+            ? (padStart + (coversTop ? headerH : 0.f))
             : anchorOffset;
         anchorTop = (alignToEnd && coversBottom && anchorIndex >= totalCount - 1)
             ? (vp - effectivePadEnd - footerH - rows_[bestIdx].size - scrollDelta)
@@ -431,6 +440,7 @@ class AnchorState {
     const float scrollOffset = std::max(0.f, -virtualContentTop);
     initialized = true;
     lastScrollOffset = scrollOffset;
+    lastHeaderH = headerH;
     const float totalRows = estimatedTotalRows();
     const float contentExtent = std::max(vp, padStart + headerH + totalRows + footerH + effectivePadEnd);
 
@@ -469,7 +479,7 @@ class AnchorState {
     mix((static_cast<uint64_t>(fbits(anchorOffset)) << 32) | fbits(lastScrollOffset));
     mix((static_cast<uint64_t>(static_cast<uint32_t>(pendingJumpIndex)) << 32) |
         static_cast<uint64_t>(fbits(pendingJumpAlign)));
-    mix((pinnedToEnd ? 2ULL : 0ULL) | (initialized ? 1ULL : 0ULL));
+    mix((static_cast<uint64_t>(fbits(lastHeaderH)) << 32) | (pinnedToEnd ? 2ULL : 0ULL) | (initialized ? 1ULL : 0ULL));
     mix(static_cast<uint64_t>(measuredByIndex_.size()));
     for (size_t i = 0; i < measuredByIndex_.size(); ++i) {
       if (measuredByIndex_[i] > 0.f) {

@@ -121,7 +121,7 @@ class EngineHeader(context: Context) : EngineView(context) {
   private var builtLargeW = -1
   private var builtRtl = false
   private var builtDark = false
-  private var builtInk = 0
+  private var builtTitleInk = 0
   private var reportedHeight = -1f
   private var reportedInset = -1f
 
@@ -174,13 +174,14 @@ class EngineHeader(context: Context) : EngineView(context) {
   private fun surface() = if (dark) 0xFF1C1B1F.toInt() else 0xFFFFFBFE.toInt()
   private fun outline() = if (dark) 0xFF49454F.toInt() else 0xFFCAC4D0.toInt()
   private fun ink() = if (hasTint) tint else onSurface()
+  private fun titleInk() = ChromeRules.headerTitleColor(dark, hasBackground, background)
 
   // Props ------------------------------------------------------------------------------------------------------------
 
   fun apply(p: NavProps) {
     if (!p.headerSeen) return
     val flags = p.headerFlags
-    if (title != p.title || subtitle != p.subtitle || large != (flags and 1 != 0)) textDirty = true
+    if (title != p.title || subtitle != p.subtitle || large != (flags and 1 != 0) || hasBackground != p.hasBackground || background != p.background) textDirty = true
     large = flags and 1 != 0
     translucent = flags and 2 != 0
     back = flags and 4 != 0
@@ -464,7 +465,7 @@ class EngineHeader(context: Context) : EngineView(context) {
     ChromeRules.headerTitleSpan(safeLeft, safeRight, start, end, rtl, titleSpan)
     val x0 = titleSpan[0]
     val areaW = titleSpan[1]
-    val ink = ink()
+    val titleColor = titleInk()
     val pad = dp(16f)
     ChromeRules.headerLargeSpan(safeLeft, safeRight, pad, largeSpan)
     val largeX = largeSpan[0]
@@ -472,16 +473,16 @@ class EngineHeader(context: Context) : EngineView(context) {
     // The text layouts only change with the text, its color and the width: a later layout pass of the same header (the
     // window's insets arriving, a slot changing) reuses them. The large title is only built for a large header.
     val night = dark
-    if (textDirty || areaW != builtAreaW || largeW != builtLargeW || rtl != builtRtl || night != builtDark || ink != builtInk) {
+    if (textDirty || areaW != builtAreaW || largeW != builtLargeW || rtl != builtRtl || night != builtDark || titleColor != builtTitleInk) {
       textDirty = false
-      builtAreaW = areaW; builtLargeW = largeW; builtRtl = rtl; builtDark = night; builtInk = ink
+      builtAreaW = areaW; builtLargeW = largeW; builtRtl = rtl; builtDark = night; builtTitleInk = titleColor
       // A subtitle alone is drawn as the title.
       val main = title ?: subtitle
       titleView.set(
-        build(main, TITLE_SP, 500, ink, areaW, title != null && subtitle != null),
-        if (title != null) build(subtitle, SUBTITLE_SP, 400, (ink and 0x00FFFFFF) or (0xB3 shl 24), areaW, false) else null,
+        build(main, TITLE_SP, 500, titleColor, areaW, title != null && subtitle != null),
+        if (title != null) build(subtitle, SUBTITLE_SP, 400, (titleColor and 0x00FFFFFF) or (0xB3 shl 24), areaW, false) else null,
       )
-      largeView.set(if (large) build(title, LARGE_SP, 400, ink, largeW, false) else null, null)
+      largeView.set(if (large) build(title, LARGE_SP, 400, titleColor, largeW, false) else null, null)
     }
     place(titleView, x0, barTop, areaW, barPx)
     place(largeView, largeX, barTop + barPx, largeW, largePx)
@@ -659,10 +660,10 @@ class EngineHeader(context: Context) : EngineView(context) {
     v.includeFontPadding = false
     v.fontSize = SEARCH_SP * density * fontScale
     v.hasColor = true
-    v.color = ink()
+    v.color = titleInk()
     v.placeholder = slot.placeholder
     v.hasPlaceholderColor = true
-    v.placeholderColor = (ink() and 0x00FFFFFF) or (0x99 shl 24)
+    v.placeholderColor = (titleInk() and 0x00FFFFFF) or (0x99 shl 24)
     v.returnKey = 5
     v.submitBehavior = 2
     v.autoCorrect = 0

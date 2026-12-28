@@ -163,4 +163,25 @@ object ChromeRules {
     out[0] = safeLeft + pad
     out[1] = kotlin.math.max(0, (safeRight - safeLeft) - 2 * pad)
   }
+
+  /**
+   * Primary ink colour for header title and subtitle text: matches iOS `UINavigationBar` where `tint` colours
+   * interactive controls (back arrow / bar buttons) while titles keep readable surface ink. When an opaque custom
+   * [background] is set, selects light or dark ink from perceived luminance so branded bars stay legible in both modes.
+   */
+  fun headerTitleColor(dark: Boolean, hasBackground: Boolean, background: Int): Int {
+    val onLight = 0xFF1C1B1F.toInt()
+    val onDark = 0xFFE6E1E5.toInt()
+    if (hasBackground) {
+      val alpha = (background ushr 24) and 0xFF
+      if (alpha >= 128) {
+        val r = (background ushr 16) and 0xFF
+        val g = (background ushr 8) and 0xFF
+        val b = background and 0xFF
+        val luma = (299 * r + 587 * g + 114 * b) / 1000
+        return if (luma < 128) onDark else onLight
+      }
+    }
+    return if (dark) onDark else onLight
+  }
 }

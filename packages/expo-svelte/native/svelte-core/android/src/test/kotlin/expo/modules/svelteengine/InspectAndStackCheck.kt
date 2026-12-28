@@ -207,6 +207,7 @@ private fun checkSources(androidDir: File) {
   expect("EngineTab defines paneHidden and defers dispatchConfigurationChanged/measure/layout until setPaneHidden(false)", tabs.contains("private var paneHidden = false") && tabs.contains("if (paneHidden) {"), true)
   val image = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineImage.kt").readText()
   expect("EngineTab still measures and places EngineTabIcon while paneHidden is true, and EngineTabIcon/EngineImage invalidate sibling TabItemView", tabs.contains("iconNode()?.let { icon ->") && tabs.contains("Frames.place(icon)") && tabs.contains("internal fun notifyBarItem()") && tabs.contains("(parent as? EngineTab)?.item?.invalidate()") && image.contains("if (p is EngineTabIcon)") && image.contains("p.notifyBarItem()"), true)
+  expect("EngineTabs omits M3 oval pill when labelsHidden, separates pill from label (GAP_DP > PILL_PAD_DP), and uses compact height for icon-only bars", tabs.contains("if (selected && !tabs.labelsHidden)") && tabs.contains("const val GAP_DP = 6f") && tabs.contains("const val PILL_PAD_DP = 3f") && tabs.contains("activeBarPx()"), true)
   expect("MountingManager coalesces onConfigurationChanged + appearanceChanged onto one pass", mounting.contains("scheduleConfigFlush()") && mounting.contains("InsetRules.shouldDispatchSurfaceConfig("), true)
 
   // #111 source pins (f00 fade-through warming without redundant veil/silhouette + ViewWarmup RenderThread pipeline warmup + 862:41 cleanup)

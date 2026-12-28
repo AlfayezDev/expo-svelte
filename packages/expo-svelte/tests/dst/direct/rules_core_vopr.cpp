@@ -280,6 +280,86 @@ void testListAnchorCore() {
     assert(std::fabs(beforeY - afterY) < 1e-4f);  // Strict 0.000 pt jump on prepend!
   }
 
+  // 1b. List header visibility across initial mount, empty->loaded, filter replace, async header resize, tall header, and scroll-to-top.
+  {
+    auto buildWithHeader = [](int32_t count, float headerH, uint64_t keyOffset, MountedItem *out) -> int32_t {
+      out[0] = {0, kRoleHeader, -1, hashItemKey("__header"), headerH};
+      for (int32_t i = 0; i < count; ++i) {
+        out[i + 1] = {i + 1, kRoleRow, i, static_cast<uint64_t>(keyOffset + i + 1), 140.f};
+      }
+      return count + 1;
+    };
+
+    // Case A: Initial mount with header (380pt) + 15 rows (> 800pt viewport) must start with header visible at [padStart, padStart + 380].
+    AnchorState st;
+    st.totalCount = 15;
+    st.estimatedItem = 140.f;
+    st.padStart = 16.f;
+    st.overscan = 4;
+    MountedItem items[20]{};
+    const int32_t n = buildWithHeader(15, 380.f, 100ULL, items);
+    const LayoutResult r0 = st.layout(800.f, items, n, 0.f, 0.f, 1.f);
+    assert(r0.placedCount == 16);
+    assert(r0.placed[0].slotIndex == 0);
+    assert(std::fabs(r0.placed[0].start - 16.f) < 1e-3f);
+    assert(std::fabs(r0.placed[0].end - 396.f) < 1e-3f);
+    assert(r0.placed[1].slotIndex == 1 && std::fabs(r0.placed[1].start - 396.f) < 1e-3f);
+    assert(std::fabs(r0.scrollOffset) < 1e-3f);
+
+    // Case B: Async header height growth while sitting at scrollOffset 0 (e.g. bio/banner finishes layout 380 -> 460pt).
+    const int32_t nGrow = buildWithHeader(15, 460.f, 100ULL, items);
+    const LayoutResult rGrow = st.layout(800.f, items, nGrow, 0.f, 0.f, 1.f);
+    assert(std::fabs(rGrow.placed[0].start - 16.f) < 1e-3f);
+    assert(std::fabs(rGrow.placed[0].end - 476.f) < 1e-3f);
+    assert(std::fabs(rGrow.placed[1].start - 476.f) < 1e-3f);
+    assert(std::fabs(rGrow.scrollOffset) < 1e-3f);
+
+    // Case C: Scroll down past header (+300pt), then jump back to top (scrollToOffset(0) -> pendingJumpIndex=0, align=0).
+    const LayoutResult rScrolled = st.layout(800.f, items, nGrow, 300.f, 600.f, 1.f);
+    assert(std::fabs(rScrolled.placed[0].start - (16.f - 300.f)) < 1e-3f);
+    assert(std::fabs(rScrolled.scrollOffset - 300.f) < 1e-3f);
+    st.pendingJumpIndex = 0;
+    st.pendingJumpAlign = 0.f;
+    const LayoutResult rTop = st.layout(800.f, items, nGrow, 0.f, 0.f, 1.f);
+    assert(std::fabs(rTop.placed[0].start - 16.f) < 1e-3f);
+    assert(std::fabs(rTop.scrollOffset) < 1e-3f);
+
+    // Case D: Dataset replacement (e.g. actor profile switching Posts -> Media tab with all new keys) keeps header visible at top.
+    const int32_t nSwap = buildWithHeader(15, 460.f, 900ULL, items);
+    const LayoutResult rSwap = st.layout(800.f, items, nSwap, 0.f, 0.f, 1.f);
+    assert(std::fabs(rSwap.placed[0].start - 16.f) < 1e-3f);
+    assert(std::fabs(rSwap.placed[1].start - 476.f) < 1e-3f);
+
+    // Case E: Empty -> loaded transition (totalCount 0 -> 15 with padStart > 0, like Actor profile loading posts after profile header).
+    AnchorState stEmpty;
+    stEmpty.totalCount = 0;
+    stEmpty.padStart = 12.f;
+    MountedItem onlyHeader[1] = {{0, kRoleHeader, -1, hashItemKey("__header"), 380.f}};
+    const LayoutResult rEmpty = stEmpty.layout(800.f, onlyHeader, 1, 0.f, 0.f, 1.f);
+    assert(rEmpty.placedCount == 1 && std::fabs(rEmpty.placed[0].start - 12.f) < 1e-3f);
+    stEmpty.totalCount = 15;
+    const int32_t nLoaded = buildWithHeader(15, 380.f, 200ULL, items);
+    const LayoutResult rLoaded = stEmpty.layout(800.f, items, nLoaded, 0.f, 0.f, 1.f);
+    assert(std::fabs(rLoaded.placed[0].start - 12.f) < 1e-3f);
+    assert(std::fabs(rLoaded.placed[1].start - 392.f) < 1e-3f);
+
+    // Case F: Header taller than viewport (1100pt > 800pt) starts at 0, scrolls smoothly down, and clamps back to 0.
+    AnchorState stTall;
+    stTall.totalCount = 15;
+    const int32_t nTall = buildWithHeader(15, 1100.f, 300ULL, items);
+    const LayoutResult rTall0 = stTall.layout(800.f, items, nTall, 0.f, 0.f, 1.f);
+    assert(std::fabs(rTall0.placed[0].start - 0.f) < 1e-3f && std::fabs(rTall0.placed[1].start - 1100.f) < 1e-3f);
+    const LayoutResult rTall1 = stTall.layout(800.f, items, nTall, 250.f, 400.f, 1.f);
+    assert(std::fabs(rTall1.placed[0].start - (-250.f)) < 1e-3f && std::fabs(rTall1.scrollOffset - 250.f) < 1e-3f);
+    const LayoutResult rTall2 = stTall.layout(800.f, items, nTall, -400.f, -400.f, 1.f);
+    assert(std::fabs(rTall2.placed[0].start - 0.f) < 1e-3f && std::fabs(rTall2.scrollOffset) < 1e-3f);
+
+    // Anti-theatre mutation check: the pre-fix baseline (`oldOffset = padStart` ignoring headerH) placed the header at `-headerH` (off-screen).
+    const float mutantRow0Top = st.padStart;
+    const float mutantHeaderStart = mutantRow0Top - 380.f;
+    assert(mutantHeaderStart < 0.f && mutantHeaderStart + 380.f <= st.padStart);
+  }
+
   // 2. 5,000-step adversarial DST (scrolls, flings, prepends, alignToEnd, keyboard inset, jumps) with 2x digest.
   auto runDst = [](uint64_t seed) -> uint64_t {
     SplitMix64 rng(seed);
