@@ -153,7 +153,14 @@
 
   const nativeInitRange = $derived.by(() => {
     if (count === 0) return { start: 0, end: -1 };
-    const win = Math.max(firstWindow, 16);
+    const est = Math.max(1, nativeEstimatedDp);
+    const effOverscan = Math.max(4, overscan);
+    const win =
+      initialNumToRender !== undefined
+        ? Math.max(1, initialNumToRender)
+        : styleSize
+          ? Math.max(1, Math.ceil(styleSize / est) + 1 + effOverscan)
+          : Math.min(16, Math.max(6, Math.ceil((horizontal ? 420 : 760) / est) + 1 + effOverscan));
     if (alignToEnd && initialScrollIndex === undefined) {
       return { start: Math.max(0, count - win), end: count - 1 };
     }
@@ -303,16 +310,17 @@
     } else {
       const s = Math.max(0, Math.min(count - 1, ev.reqStart));
       const e = Math.max(s, Math.min(count - 1, ev.reqEnd));
-      if (!nativeRange || nativeRange.start !== s || nativeRange.end !== e) {
-        // Hysteresis against tight shrink-bounce thrashing right after `scrollToIndex` or heterogeneous
-        // height re-measures: when `[s, e]` is already strictly covered by `nativeRange` with <= 8
-        // extra rows of slack and in-bounds, keep the mounted slots stable instead of churning them.
+      const cur = nativeRange ?? nativeInitRange;
+      if (cur.start !== s || cur.end !== e) {
+        // Hysteresis against tight shrink-bounce thrashing right after initial mount, `scrollToIndex`, or
+        // heterogeneous height re-measures: when `[s, e]` is already strictly covered by the active mounted
+        // range with <= 8 extra rows of slack and in-bounds, keep mounted slots stable instead of churning them.
         const coveredWithinSlack =
-          nativeRange !== null &&
-          nativeRange.end < count &&
-          s >= nativeRange.start &&
-          e <= nativeRange.end &&
-          (nativeRange.end - nativeRange.start) <= (e - s) + 8;
+          cur.end >= cur.start &&
+          cur.end < count &&
+          s >= cur.start &&
+          e <= cur.end &&
+          (cur.end - cur.start) <= (e - s) + 8;
         if (!coveredWithinSlack) {
           nativeRange = { start: s, end: e };
         }
@@ -380,7 +388,7 @@
     } else if (alignToEnd && nativeAtEnd && n > prevLength && firstKey === prevFirstKey) {
       const curRange = untrack(() => nativeRange);
       if (curRange !== null) {
-        const win = Math.max(firstWindow, 16);
+        const win = visibleWindowCount() + Math.max(4, overscan);
         nativeRange = {
           start: Math.max(0, Math.min(curRange.start, n - win)),
           end: n - 1,

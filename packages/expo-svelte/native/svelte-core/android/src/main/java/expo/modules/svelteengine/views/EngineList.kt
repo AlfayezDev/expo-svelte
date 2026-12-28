@@ -227,9 +227,11 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
 
   /** Called ONCE per mounting batch after all child inserts/removes/layouts finish. */
   fun onBatchComplete() {
-    if (!layoutDirty && !isAttachedToWindow) return
-    layoutDirty = false
-    relayout(0, stickyBiasVelocity, emitEvents = true)
+    if (!isAttachedToWindow) return
+    if (layoutDirty) {
+      layoutDirty = false
+      relayout(0, stickyBiasVelocity, emitEvents = true)
+    }
     maybeResumeHeldFling()
   }
 
@@ -244,8 +246,8 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    // applyPlacement() measures only placed rows once on demand; avoid eagerly measuring every child (including unplaced rows) twice.
     setMeasuredDimension(node.w, node.h)
-    Frames.measureChildren(this)
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -268,6 +270,12 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
     stopFling(emitEnd = false)
     recycleTracker()
     removeCallbacks(thumbHideRunnable)
+  }
+
+  override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+    // Hardware RecordingCanvas.quickReject() always returns false; skip unplaced offscreen rows so HWUI does not record DisplayLists for them.
+    if ((child as? EngineNode)?.node?.listUnplaced == true) return false
+    return super.drawChild(canvas, child, drawingTime)
   }
 
   override fun dispatchDraw(canvas: Canvas) {
@@ -428,7 +436,11 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
       val t = if (horizontal) st.t else startPx
       val r = l + cw
       val b = t + ch
-      val layoutDirty = c.isLayoutRequested || c.measuredWidth != cw || c.measuredHeight != ch
+      val rowBatchDirty = st.layoutBatchGen != 0
+      st.layoutBatchGen = 0
+      val wasUnplaced = st.listUnplaced
+      st.listUnplaced = false
+      val layoutDirty = rowBatchDirty || c.isLayoutRequested || c.measuredWidth != cw || c.measuredHeight != ch
       if (layoutDirty) {
         c.measure(MeasureSpec.makeMeasureSpec(cw, exact), MeasureSpec.makeMeasureSpec(ch, exact))
       }
@@ -440,10 +452,13 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
           val dy = t - c.top
           if (dx != 0) c.offsetLeftAndRight(dx)
           if (dy != 0) c.offsetTopAndBottom(dy)
+          if (wasUnplaced) needInvalidate = true
         } else {
           c.layout(l, t, r, b)
           needInvalidate = true
         }
+      } else if (wasUnplaced) {
+        needInvalidate = true
       }
       if (st.transformed) Props.applyPivot(c, st)
       if (st.tag != 0) {
@@ -454,20 +469,23 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
       }
     }
 
-    // Move unplaced children (e.g. header when scrolled past top, or rows awaiting unmount) offscreen cleanly.
+    // Move unplaced children (e.g. header when scrolled past top, or rows awaiting unmount) offscreen cleanly without recursive child layout.
     for (i in 0 until childCountNow) {
       if (!placedMask[i]) {
         val c = getChildAt(i)
         val st = (c as? EngineNode)?.node ?: continue
-        val off = -100000
-        if (c.top != off) {
-          if (!c.isLayoutRequested && c.left == st.l && (c.right - c.left) == st.w && (c.bottom - c.top) == st.h) {
-            c.offsetTopAndBottom(off - c.top)
-          } else {
-            c.layout(st.l, off, st.l + st.w, off + st.h)
-            needInvalidate = true
-          }
+        val wasUnplaced = st.listUnplaced
+        st.listUnplaced = true
+        if (st.layoutBatchGen != 0) {
+          st.layoutBatchGen = 0
+          c.requestLayout()
         }
+        val off = -100000
+        val dx = st.l - c.left
+        val dy = off - c.top
+        if (dx != 0) c.offsetLeftAndRight(dx)
+        if (dy != 0) c.offsetTopAndBottom(dy)
+        if (!wasUnplaced) needInvalidate = true
         if (st.tag != 0 && syncCount < offsetTags.size) {
           offsetTags[syncCount] = st.tag
           offsetXDp[syncCount] = st.l * invDensity

@@ -240,6 +240,14 @@ private fun checkSources(androidDir: File) {
   expect("TextLayouts uses common.ReactFontManager (not deprecated views.text.ReactFontManager)", !textLayouts.contains("com.facebook.react.views.text.ReactFontManager"), true)
   val input = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineInput.kt").readText()
   expect("EngineInput guards maybeSetText, selectRange, and setTextAndSelection against active IME composing spans via InputRules", input.contains("InputRules.shouldReplaceText(") && input.contains("InputRules.shouldApplySelection(") && input.contains("BaseInputConnection.getComposingSpanStart(editableText)"), true)
+
+  // EngineList single-pass layout & unplaced draw culling pins
+  val listSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineList.kt").readText()
+  expect("EngineList.onBatchComplete skips duplicate relayout when layoutDirty is false", listSrc.contains("if (!isAttachedToWindow) return") && listSrc.contains("if (layoutDirty) {") && !listSrc.contains("if (!layoutDirty && !isAttachedToWindow) return"), true)
+  val listMeasureBlock = listSrc.substringAfter("override fun onMeasure(").substringBefore("override fun onLayout(")
+  expect("EngineList.onMeasure avoids eager Frames.measureChildren double-measure pass", !listMeasureBlock.contains("Frames.measureChildren("), true)
+  expect("EngineList skips drawChild on listUnplaced rows and invalidates when transitioning unplaced -> placed", listSrc.contains("if ((child as? EngineNode)?.node?.listUnplaced == true) return false") && listSrc.contains("val wasUnplaced = st.listUnplaced") && listSrc.contains("if (wasUnplaced) needInvalidate = true"), true)
+  expect("MountingManager stamps layoutBatchGen on EngineList row wrappers (dirtyListRows) so flushLayouts avoids double-placing row descendants", mounting.contains("private val dirtyListRows = ArrayList<View>(32)") && mounting.contains("dirtyListRows.add(view)") && mounting.contains("dirtyListRows.clear()"), true)
 }
 
 private fun checkWave2StackRules() {

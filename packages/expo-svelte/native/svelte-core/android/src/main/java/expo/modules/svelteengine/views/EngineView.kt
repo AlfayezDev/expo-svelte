@@ -347,6 +347,7 @@ class NodeState {
   var listRole = 0
   var listItemIndex = -1
   var listItemKey: String? = null
+  var listUnplaced = false
   var swipeRole = 0
   /** Non-negative Direct slot index held while an exiting screen/modal finishes animating before slot reclaim. */
   var exitingSlot = -1
@@ -407,6 +408,7 @@ class NodeState {
     listRole = 0
     listItemIndex = -1
     listItemKey = null
+    listUnplaced = false
     swipeRole = 0
   }
 }

@@ -241,14 +241,15 @@ test("scrollToIndex uses viewport-aware window sizing without expanding recycle 
   const h = listHelpers(result.root);
 
   // Establish live viewport (660dp / 184dp = 4 visible rows + 1 = 5).
+  const rowWrappers = () => h.list().getSnapshot().children.filter((c) => c.name === "native-view");
   h.emitRange(0, 12, 0, 3, { viewport: 660, totalCount: 1000 });
   await result.tick();
-  const poolBefore = h.list().getSnapshot().children.length;
+  const poolBefore = rowWrappers().length;
 
   // Jump to index 220 with viewPosition=0.1 (near top): should mount a tight ~16-row window, NOT 27 rows.
   (app.jump as (idx: number, vp?: number) => void)(220, 0.1);
   await result.tick();
-  const poolAfterJump = h.list().getSnapshot().children.length;
+  const poolAfterJump = rowWrappers().length;
   expect(poolAfterJump).toBeLessThanOrEqual(Math.max(poolBefore, 17));
   expect(h.ids()).toContain("r220");
 
@@ -257,4 +258,20 @@ test("scrollToIndex uses viewport-aware window sizing without expanding recycle 
   h.emitRange(216, 225, 220, 222, { viewport: 660, totalCount: 1000 });
   await result.tick();
   expect(h.ids()).toEqual(idsBeforeSubset);
+});
+
+test("initial native window scales with estimatedRowHeight and respects initialNumToRender without over-mounting 16 tall cards", async () => {
+  const result = await load();
+  // Tall feed cards (240dp) with flex:1 (no fixed height): must mount ~9 rows (not 16) so Frame 0 does not over-mount and immediately delete rows on first onListRange.
+  result.start({ count: 30, rowHeight: null, estimatedRowHeight: 240, overscan: 4 });
+  await result.tick();
+  const h = listHelpers(result.root);
+  const initialIds = h.ids();
+  expect(initialIds.length).toBeLessThanOrEqual(10);
+  expect(initialIds.length).toBeGreaterThanOrEqual(7);
+
+  // First native range [0..6] (3 visible + 4 overscan) is covered within slack -> zero mount/unmount churn.
+  h.emitRange(0, 6, 0, 2, { viewport: 760, totalCount: 30 });
+  await result.tick();
+  expect(h.ids()).toEqual(initialIds);
 });

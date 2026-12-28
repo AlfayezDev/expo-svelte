@@ -140,6 +140,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val scratch = PropSet()
   private val dirtyTexts = ArrayList<EngineText>()
   private val dirtyLists = ArrayList<EngineList>(4)
+  private val dirtyListRows = ArrayList<View>(32)
   private val dirtyLayouts = ArrayList<View>(64)
   private var layoutBatchSeq = 1
   private var native: SvelteEngineNative? = null
@@ -857,9 +858,24 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       dirtyTexts.clear()
       dirtyLists.clear()
       for (k in 0 until dirtyLayouts.size) {
-        (dirtyLayouts[k] as? EngineNode)?.node?.layoutBatchGen = 0
+        val v = dirtyLayouts[k]
+        val st = (v as? EngineNode)?.node
+        if (st != null && st.layoutBatchGen != 0) {
+          st.layoutBatchGen = 0
+          // Skipped in flushLayouts because an ancestor list row was unplaced/detached: mark force-layout for next placement.
+          if (v.isAttachedToWindow) v.requestLayout()
+        }
       }
       dirtyLayouts.clear()
+      for (k in 0 until dirtyListRows.size) {
+        val v = dirtyListRows[k]
+        val st = (v as? EngineNode)?.node
+        if (st != null && st.layoutBatchGen != 0) {
+          st.layoutBatchGen = 0
+          if (v.isAttachedToWindow) v.requestLayout()
+        }
+      }
+      dirtyListRows.clear()
       pendingScreens.clear()
       pendingExits.clear()
       Trace.endSection()
@@ -1140,8 +1156,18 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     // out once, with its screen: placing each view now would be repeated by every ancestor's own pass.
     if (!view.isAttachedToWindow) return
     val parent = view.parent
-    if (parent is EngineList) markListDirty(parent)
-    else if (parent is EngineView || parent is EngineRoot) {
+    if (parent is EngineList) {
+      markListDirty(parent)
+      // Stamp layoutBatchGen on new/resized row wrappers so flushLayouts() skips their descendants and lets
+      // EngineList.applyPlacement() measure + lay out each placed row subtree exactly once.
+      val rowNeedsPlace =
+        !hadFrame || visChanged || padChanged || view.isLayoutRequested ||
+        oldW != node.w || oldH != node.h || view.measuredWidth != node.w || view.measuredHeight != node.h
+      if (rowNeedsPlace && node.layoutBatchGen != batchSeq) {
+        node.layoutBatchGen = batchSeq
+        dirtyListRows.add(view)
+      }
+    } else if (parent is EngineView || parent is EngineRoot) {
       val needsPlace =
         !hadFrame || visChanged || padChanged || view.isLayoutRequested ||
         oldL != node.l || oldT != node.t || oldW != node.w || oldH != node.h ||
