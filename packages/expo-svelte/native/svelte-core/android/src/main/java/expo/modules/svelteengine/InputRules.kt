@@ -270,4 +270,28 @@ object InputRules {
     }
     return action or IME_FLAG_NO_EXTRACT_UI
   }
+
+  /**
+   * True when programmatic text replacement is safe: JS has caught up to native edits (`eventCount >= nativeEventCount`),
+   * the string actually changed, and either the field is explicitly being cleared (`newText.isEmpty()`) or no Android IME
+   * composing span (`BaseInputConnection.getComposingSpanStart`) is active (`composingStart < 0`).
+   */
+  fun shouldReplaceText(
+    eventCount: Int,
+    nativeEventCount: Int,
+    current: String,
+    newText: String,
+    composingStart: Int,
+  ): Boolean {
+    if (eventCount < nativeEventCount) return false
+    if (current == newText) return false
+    if (newText.isNotEmpty() && composingStart >= 0) return false
+    return true
+  }
+
+  /**
+   * True when programmatic selection (`selectRange` / `setTextAndSelection`) may call `EditText.setSelection`
+   * without terminating an active Android IME composing span (matches iOS `DirectInputView.swift` `markedTextRange == nil`).
+   */
+  fun shouldApplySelection(composingStart: Int): Boolean = composingStart < 0
 }

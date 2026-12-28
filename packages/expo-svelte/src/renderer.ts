@@ -479,12 +479,12 @@ let refSink: ((node: NativeNode) => void) | null = null;
  */
 export function setRefSink(sink: ((node: NativeNode) => void) | null): void { refSink = sink; }
 
-let unlinkSink: ((node: NativeNode) => void) | null = null;
+let unlinkSink: ((node: NativeNode, prevParent: NativeNode | null) => void) | null = null;
 /**
  * The host hears every node taken out of its parent. Svelte removes the top node of a destroyed block this way and moves a node by unlinking and linking it
  * again, so a node that is unlinked is only a candidate for being gone: the host looks again when its flush has run.
  */
-export function setUnlinkSink(sink: ((node: NativeNode) => void) | null): void { unlinkSink = sink; }
+export function setUnlinkSink(sink: ((node: NativeNode, prevParent: NativeNode | null) => void) | null): void { unlinkSink = sink; }
 
 let hostStateReader: ((node: NativeNode) => unknown) | null = null;
 /** Lazy inspection reader for `NativeNode.hostState` so production commits allocate zero inspection snapshots. */
@@ -724,7 +724,7 @@ function unlink(node: NativeNode): void {
   else parent.lastChild = previousSibling;
   node.parent = node.previousSibling = node.nextSibling = null;
   parent.childrenChanged();
-  unlinkSink?.(node);
+  unlinkSink?.(node, parent);
 }
 
 function link(parent: NativeNode, node: NativeNode, anchor: NativeNode | null): void {

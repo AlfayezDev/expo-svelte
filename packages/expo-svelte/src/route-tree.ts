@@ -441,7 +441,7 @@ export function locate(stack: StackNode, href: string, id?: string): { route: Pa
 
 // Navigation plan.
 
-export type Navigation = { replaceState?: boolean; reset?: boolean; presentation?: Presentation };
+export type Navigation = { replaceState?: boolean; reset?: boolean; presentation?: Presentation; push?: boolean };
 /** The navigation state `plan` reads: a stack's entry hrefs (bottom first) or a tabs node's selected pane, by node id. */
 export type NodeState = { entries: readonly string[] } | { selected: string };
 export type State = Readonly<Record<string, NodeState>>;
@@ -478,15 +478,16 @@ export function plan(state: State, target: Resolution, navigation: Navigation): 
     const entries = (fresh ? undefined : entriesOf(state, node.id)) ?? (inPane ? [fillPath(node.path, params)] : []);
     if (at === chain.length - 1) {
       const presentation = navigation.presentation ?? target.page.presentation;
-      // A goto to an href the owner already holds goes back to that entry instead of stacking a copy of it (Expo Router's `navigate`).
-      if (!navigation.reset && !navigation.replaceState) {
+      // A goto to an href the owner already holds goes back to that entry instead of stacking a copy of it (Expo Router's `navigate`),
+      // unless `push: true` explicitly requests stacking a new screen entry (e.g. same-route detail drill-downs).
+      if (!navigation.reset && !navigation.replaceState && !navigation.push) {
         const held = entries.lastIndexOf(target.href);
         if (held >= 0) {
           if (held < entries.length - 1) operations.push({ node: node.id, op: "popTo", href: target.href });
           return;
         }
       }
-      if (!navigation.reset && entries[entries.length - 1] === target.href) return;
+      if (!navigation.reset && !navigation.push && entries[entries.length - 1] === target.href) return;
       // In a navigator the plan put on, the replacement has happened above: the target goes on its new stack.
       const op = navigation.reset ? "reset" : navigation.replaceState && !fresh ? "replace" : "push";
       operations.push({ node: node.id, op, href: target.href, presentation });

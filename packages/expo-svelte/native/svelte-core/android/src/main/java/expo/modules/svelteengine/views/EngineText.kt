@@ -45,6 +45,8 @@ class EngineText(context: Context) : View(context), EngineNode {
   /** Width the current layout was built for, -1 when it must be rebuilt. */
   var builtWidth = -1
   var builtHeight = -1
+  /** Generation stamp used by `MountingManager` for O(1) dirty-text deduplication and delete cancellation. */
+  internal var dirtyTextBatchGen = 0
 
   /** The layout depends on the box height (`textAlignVertical`, `adjustsFontSizeToFit`). */
   val heightMatters get() = spec?.let { it.prepared == null && (it.vAlign != 0 || it.fit) } == true

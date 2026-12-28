@@ -68,7 +68,7 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     alpha = 0f
     isClickable = true
     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    setOnClickListener { if (dismissibleFlag) stack?.dismissTop() }
+    setOnClickListener { if (!leaving && dismissibleFlag) stack?.dismissScreen(this@EngineSheet) }
   }
 
   private val grabberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66808080 }
@@ -413,6 +413,13 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
     if (!dragging) return super.onTouchEvent(event)
+    if (leaving || stack?.topScreen() !== this) {
+      downPointer.clear()
+      dragging = false
+      stack?.parent?.requestDisallowInterceptTouchEvent(false)
+      endDragLayer()
+      return false
+    }
     addSample(event)
     when (event.actionMasked) {
       MotionEvent.ACTION_POINTER_UP -> {
@@ -480,8 +487,8 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
     } else if (y - lowest > lowestVisible * DISMISS_FRACTION) {
       dismiss = true
     }
-    if (dismiss && dismissibleFlag) {
-      stack.dismissTop()
+    if (dismiss && dismissibleFlag && !leaving && stack.topScreen() === this) {
+      stack.dismissScreen(this)
       return
     }
     if (dismiss) target = lowest

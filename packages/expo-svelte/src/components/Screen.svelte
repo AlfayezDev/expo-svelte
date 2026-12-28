@@ -101,6 +101,7 @@
     class: (options as ClassProps).class,
     style: options.style,
     activityState: options.activityState,
+    pointerEvents: options.activityState === 0 || options.activityState === 1 ? "none" : undefined,
     stackPresentation: presentation,
     stackAnimation: options.animation,
     gestureEnabled: options.gestureEnabled,

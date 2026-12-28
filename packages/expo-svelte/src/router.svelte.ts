@@ -97,8 +97,12 @@ export interface Router {
    * drops it. See `PreparedNavigation` for what is prepared and what is not.
    */
   prepare(href: string, navigation?: NavigateOptions): PreparedNavigation;
-  /** Pops this navigator's top screen (a tabs router's: the selected pane's); at its base, the stack above gets to pop; `false` when nothing can (the app may leave). */
-  back(): boolean;
+  /**
+   * Pops this navigator's top screen (a tabs router's: the selected pane's); at its base, the stack above gets to pop;
+   * `false` when nothing can (the app may leave). Pass `expectedKey` (e.g. from a screen's own back button) to ensure
+   * a queued double-tap on a leaving or covered screen never pops the screen underneath it.
+   */
+  back(expectedKey?: number): boolean;
   /** Replaces the first entry of this stack with a page of this navigator. */
   replaceBase(href: string): void;
   /** Opens a link (`https:` or the app's scheme) when a screen matches it; `navigation` is `goto`'s (the launch link is opened with `reset`). */
@@ -287,10 +291,14 @@ function createStack(reportsExit: boolean, initial: readonly NativeLocation[] = 
         return canGoBack === screen.canGoBack ? screen : { ...screen, canGoBack };
       });
     },
-    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once (or parked if keepAlive). */
-    dismissed(key: number): void {
+    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once (or parked if keepAlive). Returns `true` if handled within this stack. */
+    dismissed(key: number): boolean {
       const index = entries.findIndex((entry) => entry.key === key);
-      if (index > 0) stack.set(entries.slice(0, index), false, true);
+      if (index > 0) {
+        stack.set(entries.slice(0, index), false, true);
+        return true;
+      }
+      return false;
     },
     /** The stack is not on screen (its `<Router>` unmounted): the screens still leaving have no native stack to report their exit, so they go at once. */
     dropLeaving(): void {
@@ -567,13 +575,15 @@ function createStore(tree: StackNode, keepAliveLimit = 0) {
    * or explicitly chooses a presentation: those go through the normal navigation plan. Otherwise going there does not add a screen: `navigate` changes that screen's `url` in place. A new screen for `?tab=2` would be a remount of the very page the user is on.
    */
   function inPlace(target: Resolution, navigation: Navigation): NativeLocation | undefined {
-    if (navigation.reset || navigation.presentation !== undefined) return undefined;
+    if (navigation.reset || navigation.push || navigation.presentation !== undefined) return undefined;
     const top = root.entries.at(-1);
     const shown = top && deepest(top);
     return shown && shown.route === target.page && shown.url.pathname === new URL(target.href, BASE).pathname ? shown : undefined;
   }
 
   let autoPrepared: { href: string; handle: PreparedNavigation } | undefined;
+  /** Timestamp (ms) of the last native `dismissed()` event so a queued Back press in the same burst does not exit the app. */
+  let lastDismissedAt = -Infinity;
 
   /** Core navigation implementation without consuming an auto-prepared touch-down handle (called by `PreparedNavigation.commit` fallback). */
   function navigateRaw(href: string, navigation: Navigation): void {
@@ -602,7 +612,11 @@ function createStore(tree: StackNode, keepAliveLimit = 0) {
       handle.commit();
       return;
     }
-    autoPrepared = undefined;
+    if (autoPrepared) {
+      const stale = autoPrepared.handle;
+      autoPrepared = undefined;
+      stale.discard();
+    }
     navigateRaw(href, navigation);
   }
 
@@ -811,6 +825,8 @@ function createStore(tree: StackNode, keepAliveLimit = 0) {
       // and the drop would put the old screens back. A microtask reads the stack as the flush left it.
       if (!value) queueMicrotask(() => { if (!shown) root.dropLeaving(); });
     },
+    markDismissed() { lastDismissedAt = Date.now(); },
+    recentlyDismissed(windowMs = 250): boolean { return Date.now() - lastDismissedAt <= windowMs; },
     dispose() { disposed = true; preparing?.drop(); root.dispose(); },
   };
 }
@@ -853,12 +869,16 @@ function makeRouter({ store, node, scope, above, navigator, active, entry }: Spe
     loading: store.loading,
     goto(href, navigation = {}) { store.navigate(href, navigation); },
     prepare(href, navigation = {}) { return store.prepare(href, navigation); },
-    back() {
+    back(expectedKey) {
       // This router's own stack first (a tabs router's is the selected pane's), then the stacks above it: a pane at its base hands the pop up, it does not pop its sibling.
       const stacks = [shown()];
       for (let above = bindings.get(router)?.above; above; above = bindings.get(above)?.above) stacks.push(bindings.get(above)?.stack);
       const top = stacks.find((candidate) => candidate && candidate.entries.length > 1);
       if (!top) return false;
+      if (expectedKey !== undefined) {
+        const topEntry = top.entries.at(-1);
+        if (!topEntry || (topEntry.key !== expectedKey && deepest(topEntry).key !== expectedKey)) return false;
+      }
       top.set(top.entries.slice(0, -1), undefined, true);
       return true;
     },
@@ -867,7 +887,17 @@ function makeRouter({ store, node, scope, above, navigator, active, entry }: Spe
       store.replaceBase(stack, node, href);
     },
     openURL(href, navigation) { return store.openURL(router, href, navigation); },
-    dismissed(key) { stack?.dismissed(key); },
+    dismissed(key) {
+      if (!stack) return;
+      if (stack.dismissed(key)) {
+        store.markDismissed();
+        return;
+      }
+      // Nested stack with `baseBack = true`: native dismissed its index-0 screen, so pop the hosting navigator entry above.
+      if (entry && above && stack.entries[0]?.key === key) {
+        above.router.dismissed(entry.key);
+      }
+    },
     exited(key) { stack?.exited(key); },
     trimKeepAlive() {
       stack?.trimKeepAlive();
@@ -904,7 +934,13 @@ function innermost(router: Router): Router {
 export function connectHost(router: Router): () => void {
   const binding = bindings.get(router);
   if (!binding || router.nested) return () => {};
-  const unbindBack = registerBackHandler(() => router.active() && innermost(router).back(), { priority: ROUTER_BACK_PRIORITY });
+  const unbindBack = registerBackHandler(() => {
+    if (!router.active()) return false;
+    if (innermost(router).back()) return true;
+    // Absorb a duplicate queued Back press immediately after a native `dismissed` popped depth 2 -> 1
+    // so Android does not finish the Activity behind a native dismissal burst.
+    return binding.store.recentlyDismissed();
+  }, { priority: ROUTER_BACK_PRIORITY });
   const links = Linking.addEventListener("url", ({ url }) => { if (router.active() && router.openURL(url)) binding.store.linkOpened(url); });
   binding.store.markShown(true);
   binding.store.openLaunchURL(router).catch((error: unknown) => { console.error("[Svelte router] the launch link could not be read", error); });

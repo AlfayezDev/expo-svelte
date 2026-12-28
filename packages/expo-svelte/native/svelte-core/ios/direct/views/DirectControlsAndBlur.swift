@@ -359,6 +359,17 @@ public final class DirectModalView: UIView, DirectNodeView {
         guard let self else { return }
         SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 0, width: 0, height: 0)
       }
+      vc.onExternalDismiss = { [weak self, weak vc] in
+        guard let self, let vc, self.modalVC === vc else { return }
+        if self.modalState == .presented || self.modalState == .presenting {
+          self.modalState = .idle
+          self.modalVC = nil
+          self.wantsVisible = false
+          self.updateRootOcclusion(false)
+          SvelteDirectBridge.dispatchModalEvent(forTag: self.directState.tag, kind: 2, width: 0, height: 0)
+          self.finishExitIfNeeded()
+        }
+      }
       modalVC = vc
       DirectRootView.installTouchObserver(on: vc.view, rootView: DirectMountingManager.shared.rootView)
       let animated = (animationType != 0)
@@ -479,6 +490,7 @@ private final class DirectModalViewController: UIViewController {
   private let contentHost: DirectModalContentContainer
   private var transparent: Bool
   var onEscapeRequestClose: (() -> Void)?
+  var onExternalDismiss: (() -> Void)?
 
   init(contentHost: DirectModalContentContainer, transparent: Bool) {
     self.contentHost = contentHost
@@ -527,6 +539,16 @@ private final class DirectModalViewController: UIViewController {
   func detachContentHostIfOwned() {
     if isViewLoaded && contentHost.superview === view {
       contentHost.removeFromSuperview()
+    }
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    // Detect external dismissal (e.g. an ancestor sheet/modal VC dismissed underneath this modal)
+    // so `DirectModalView` resets `modalState` and releases `opaqueModalCount` instead of wedging.
+    if isBeingDismissed || presentingViewController == nil {
+      detachContentHostIfOwned()
+      onExternalDismiss?()
     }
   }
 

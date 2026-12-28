@@ -410,11 +410,22 @@ ${settings.trimStart().replace("autolinkLibrariesFromCommand(expoAutolinking.rnC
 });
 
 describe("the React Native flags every app gets", () => {
-  test("view preallocation is off and prepared text layouts are on without any option, and an app can still override either", async () => {
+  test("view preallocation and idle Fabric VSYNC re-arm loops are off and prepared text layouts are on without any option, and an app can still override any flag", async () => {
     const { androidFeatureFlagsFor, defaultAndroidFeatureFlags } = await import("../../src/expo.ts");
-    expect(defaultAndroidFeatureFlags).toEqual({ disableViewPreallocationAndroid: true, enablePreparedTextLayout: true });
-    expect(androidFeatureFlagsFor()).toEqual({ disableViewPreallocationAndroid: true, enablePreparedTextLayout: true });
-    expect(androidFeatureFlagsFor({ androidFeatureFlags: { enablePreparedTextLayout: false } })).toEqual({ disableViewPreallocationAndroid: true, enablePreparedTextLayout: false });
+    const expected = {
+      disableViewPreallocationAndroid: true,
+      disableImageViewPreallocationAndroid: true,
+      disableIdleEventDispatchFrameCallbackRearmAndroid: true,
+      disableIdleMountItemFrameCallbackRearmAndroid: true,
+      cxxNativeAnimatedEnabled: false,
+      enablePreparedTextLayout: true,
+    };
+    expect(defaultAndroidFeatureFlags).toEqual(expected);
+    expect(androidFeatureFlagsFor()).toEqual(expected);
+    expect(androidFeatureFlagsFor({ androidFeatureFlags: { enablePreparedTextLayout: false } })).toEqual({
+      ...expected,
+      enablePreparedTextLayout: false,
+    });
   });
 });
 

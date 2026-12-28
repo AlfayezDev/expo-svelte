@@ -228,6 +228,7 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
   private var shownPushIds: [Int32] = []
   private var activeTopTag: Int32 = 0
   private var presentedModal: DirectScreenView?
+  private var modalPresentRetryCount = 0
   private var needsSync = false
   private var installedInParentVC = false
   private var isTransitioningStack = false
@@ -451,16 +452,28 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
       // Reconcile modal/sheet presentation
       if let modal = desiredModal, modal !== presentedModal {
         if let prev = presentedModal {
-          prev.dismissPresentation(animated: false) { [weak self] in
-            self?.presentScreenModal(modal)
+          presentedModal = nil
+          prev.isDismissingPresentation = true
+          prev.dismissPresentation(animated: false) { [weak self, weak prev] in
+            prev?.isDismissingPresentation = false
+            prev?.emitExitedOnce()
+            guard let self else { return }
+            if self.screens.contains(where: { $0 === modal && $0.activityState != 0 && !$0.directState.exiting }) {
+              self.presentScreenModal(modal)
+            } else {
+              self.scheduleSync()
+            }
           }
         } else {
           presentScreenModal(modal)
         }
       } else if desiredModal == nil, let prev = presentedModal {
         presentedModal = nil
-        prev.dismissPresentation(animated: prev.animation != 1) {
-          prev.emitExitedOnce()
+        prev.isDismissingPresentation = true
+        prev.dismissPresentation(animated: prev.animation != 1) { [weak self, weak prev] in
+          prev?.isDismissingPresentation = false
+          prev?.emitExitedOnce()
+          self?.scheduleSync()
         }
       } else if let modal = presentedModal {
         modal.applyChromeToController()
@@ -469,10 +482,11 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
 
       // Notify any screens transitioned to `activityState == 0` that are already off-stack.
       // Defer exit emission until any active UINavigationController transition finishes so JS
-      // teardown never races with UIKit's deferred fromView removal.
+      // teardown never races with UIKit's deferred fromView removal. Skip modals actively
+      // running `dismissPresentation` (their completion closure owns `emitExitedOnce()`).
       for s in screens where s.activityState == 0 {
         let stillInNav = navController.viewControllers.contains(s.controller)
-        if !stillInNav && s !== presentedModal {
+        if !stillInNav && s !== presentedModal && !s.isDismissingPresentation {
           if let coordinator = navController.transitionCoordinator {
             coordinator.animate(alongsideTransition: nil) { [weak s] _ in
               s?.emitExitedOnce()
@@ -491,16 +505,55 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     }
   }
 
+  private func scheduleModalPresentRetry(afterMs delayMs: Int) {
+    guard modalPresentRetryCount < 40 else { return }
+    modalPresentRetryCount += 1
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
+      self?.scheduleSync()
+    }
+  }
+
   private func presentScreenModal(_ screen: DirectScreenView) {
+    guard screen.activityState != 0 && !screen.directState.exiting else { return }
+    // Never call `present(_:animated:)` while `navController` or its current presented VC is mid-transition:
+    // UIKit silently refuses without running completion and would wedge `presentedModal`.
+    if let blocking = navController.presentedViewController, blocking.isBeingDismissed {
+      if let coord = blocking.transitionCoordinator ?? navController.transitionCoordinator {
+        coord.animate(alongsideTransition: nil) { [weak self] _ in self?.scheduleSync() }
+      } else {
+        scheduleModalPresentRetry(afterMs: 40)
+      }
+      return
+    }
+    if navController.isBeingPresented || navController.isBeingDismissed || navController.transitionCoordinator != nil {
+      if let coord = navController.transitionCoordinator {
+        coord.animate(alongsideTransition: nil) { [weak self] _ in self?.scheduleSync() }
+      } else {
+        scheduleModalPresentRetry(afterMs: 40)
+      }
+      return
+    }
+
     presentedModal = screen
+    modalPresentRetryCount = 0
     screen.preparePresentation()
     let animated = (screen.animation != 1)
     let vc = screen.presentedController ?? screen.controller
     DirectRootView.installTouchObserver(on: vc.view, rootView: DirectMountingManager.shared.rootView)
-    navController.present(vc, animated: animated) {
+    navController.present(vc, animated: animated) { [weak self, weak screen] in
+      guard let self, let screen else { return }
+      if self.presentedModal !== screen || screen.activityState == 0 || screen.directState.exiting {
+        self.scheduleSync()
+        return
+      }
       screen.markPresentationModal()
       screen.syncNativeBarItemAccessibility()
       SvelteDirectBridge.dispatchNavEvent(forTag: screen.directState.tag, kind: 2, intArg: 0, f0: 0, f1: 0, key: nil)
+    }
+    // Roll back if UIKit synchronously refused presentation so `presentedModal` never wedges.
+    if vc.presentingViewController == nil && navController.presentedViewController !== vc {
+      presentedModal = nil
+      scheduleModalPresentRetry(afterMs: 50)
     }
   }
 
@@ -747,6 +800,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   public var activityState: Int32 = 2
   public var dismissedByNative = false
   fileprivate var userDismissEmitted = false
+  fileprivate var isDismissingPresentation = false
   public var presentation: Int32 = 0 // 0 push, 1 modal, 2 transparentModal, 3 sheet, 4 formSheet
   public var gestureEnabled = true
   public var animation: Int32 = 0
@@ -758,6 +812,11 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   private var grabber = true
   public private(set) var dismissible = true
   private var backdropNone = false
+  private var appliedSheetDetents: [Float]?
+  private var appliedSheetInitialDetent: Int32 = -1
+  private var appliedSheetGrabber: Bool?
+  private var appliedSheetBackdropNone: Bool?
+  private var appliedSheetHeight: Float = -1
 
   private var exitReported = false
   private var headerView: DirectHeaderView?
@@ -828,6 +887,12 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
       _controller = nil
     }
     presentedController = nil
+    isDismissingPresentation = false
+    appliedSheetDetents = nil
+    appliedSheetInitialDetent = -1
+    appliedSheetGrabber = nil
+    appliedSheetBackdropNone = nil
+    appliedSheetHeight = -1
   }
 
   public func applyScreenProps(from props: DirectPropSet) {
@@ -980,6 +1045,12 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   }
 
   public func preparePresentation() {
+    isDismissingPresentation = false
+    appliedSheetDetents = nil
+    appliedSheetInitialDetent = -1
+    appliedSheetGrabber = nil
+    appliedSheetBackdropNone = nil
+    appliedSheetHeight = -1
     applyChromeToController()
     let target: UIViewController
     if headerView != nil {
@@ -1021,9 +1092,27 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   public func updateSheetConfiguration() {
     guard let sheet = presentedController?.sheetPresentationController else { return }
     sheet.delegate = self
+    let height = directState.height
+    if appliedSheetDetents == detents &&
+      appliedSheetInitialDetent == initialDetent &&
+      appliedSheetGrabber == grabber &&
+      appliedSheetBackdropNone == backdropNone &&
+      appliedSheetHeight == height {
+      return
+    }
+    let resetSelection =
+      appliedSheetDetents == nil ||
+      appliedSheetInitialDetent != initialDetent ||
+      appliedSheetDetents?.count != detents.count
+    appliedSheetDetents = detents
+    appliedSheetInitialDetent = initialDetent
+    appliedSheetGrabber = grabber
+    appliedSheetBackdropNone = backdropNone
+    appliedSheetHeight = height
+
     sheet.prefersGrabberVisible = grabber
     if !detents.isEmpty {
-      let contentH = Double(directState.height)
+      let contentH = Double(height)
       var uiDetents: [UISheetPresentationController.Detent] = []
       for (idx, frac) in detents.enumerated() {
         let f = Double(frac)
@@ -1036,11 +1125,11 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
         uiDetents.append(d)
       }
       sheet.detents = uiDetents
-      let selIdx = max(0, min(Int(initialDetent), uiDetents.count - 1))
-      sheet.selectedDetentIdentifier = uiDetents[selIdx].identifier
-      if backdropNone {
-        sheet.largestUndimmedDetentIdentifier = uiDetents.last?.identifier
+      if resetSelection {
+        let selIdx = max(0, min(Int(initialDetent), uiDetents.count - 1))
+        sheet.selectedDetentIdentifier = uiDetents[selIdx].identifier
       }
+      sheet.largestUndimmedDetentIdentifier = backdropNone ? uiDetents.last?.identifier : nil
     }
   }
 

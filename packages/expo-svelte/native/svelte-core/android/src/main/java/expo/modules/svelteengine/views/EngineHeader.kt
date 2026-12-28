@@ -21,6 +21,7 @@ import expo.modules.svelteengine.GestureRules
 import expo.modules.svelteengine.InsetRules
 import expo.modules.svelteengine.NavEvents
 import expo.modules.svelteengine.NavProps
+import expo.modules.svelteengine.StackRules
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.TextSpec
 import expo.modules.svelteengine.ViewProps
@@ -696,8 +697,8 @@ class EngineHeader(context: Context) : EngineView(context) {
     slotOf(3)?.let { slotChanged(it) }
     input.visibility = VISIBLE
     searchButton?.let { it.glyph = Glyph.CLOSE; it.contentDescription = "Close search" }
-    ensureSearchBack()
-    searchBack.isEnabled = true
+    ensureSearchBack(forceTop = true)
+    updateSearchBack()
     updateTitleVisibility()
     updateTraversal()
     requestLayout()
@@ -709,6 +710,8 @@ class EngineHeader(context: Context) : EngineView(context) {
     if (!searchActive) return
     searchActive = false
     searchBack.isEnabled = false
+    searchBack.remove()
+    searchBackRegistered = false
     searchInput?.let { input ->
       input.blur()
       input.visibility = GONE
@@ -725,29 +728,58 @@ class EngineHeader(context: Context) : EngineView(context) {
     scroll?.let { onScrolled(it.scrollY) }
   }
 
-  private fun ensureSearchBack() {
-    if (searchBackRegistered || !isAttachedToWindow) return
+  private fun isHeaderActive(): Boolean {
+    if (engineRoot()?.layerAbove(this) == true) return false
+    var p = parent
+    while (p != null) {
+      if (p is EngineTab && !p.isSelectedPane()) return false
+      if (p is EngineScreen) {
+        if (p.leaving || p.hidden || p.exited) return false
+        val st = p.parent as? EngineStack
+        if (st != null && st.topScreen() !== p) return false
+      }
+      p = p.parent
+    }
+    return true
+  }
+
+  internal fun updateSearchBack() {
+    if (searchActive && isAttachedToWindow) ensureSearchBack(forceTop = false)
+    searchBack.isEnabled = StackRules.shouldEnableSearchBack(
+      searchActive = searchActive,
+      attached = isAttachedToWindow,
+      headerActive = isHeaderActive(),
+    )
+  }
+
+  private fun ensureSearchBack(forceTop: Boolean = false) {
+    if (!isAttachedToWindow) return
+    if (searchBackRegistered && !forceTop) return
     val owner = findViewTreeOnBackPressedDispatcherOwner() ?: return
+    searchBack.remove()
     owner.onBackPressedDispatcher.addCallback(owner, searchBack)
     searchBackRegistered = true
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    if (!attached.contains(this)) attached.add(this)
     // The screen's first layout ran detached (`MountingManager.flushScreens` places its whole subtree before the stack attaches it), where the window
     // reports no insets: lay out again with the real one, whether the screen is the first of its stack or pushed onto it. `adopt` only re-pads the
     // screen's scroll view and lays no header out again, so every header, large, translucent or inline, relies on this relayout for its bar offset.
     if (ChromeRules.insetStale(cachedInset, windowInset())) requestLayout()
     else if (ChromeRules.insetStale(cachedLeftInset, windowLeftInset()) || ChromeRules.insetStale(cachedRightInset, windowRightInset())) requestLayout()
     queueAdopt()
-    if (searchActive) ensureSearchBack()
+    updateSearchBack()
   }
 
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
+    attached.remove(this)
     if (adoptQueued) viewTreeObserver.removeOnPreDrawListener(adoptDraw)
     adoptQueued = false
     releaseScroll()
+    searchBack.isEnabled = false
     searchBack.remove()
     searchBackRegistered = false
     // The screen is gone, and so is its search: an open one must not come back with the next attach.
@@ -852,18 +884,24 @@ class EngineHeader(context: Context) : EngineView(context) {
     }
   }
 
-  private companion object {
-    const val BAR_DP = 56f
-    const val LARGE_DP = 56f
-    const val ICON_BOX_DP = 48f
-    const val TITLE_SP = 22f
-    const val SUBTITLE_SP = 12f
-    const val LARGE_SP = 28f
-    const val SEARCH_SP = 16f
+  companion object {
+    private const val BAR_DP = 56f
+    private const val LARGE_DP = 56f
+    private const val ICON_BOX_DP = 48f
+    private const val TITLE_SP = 22f
+    private const val SUBTITLE_SP = 12f
+    private const val LARGE_SP = 28f
+    private const val SEARCH_SP = 16f
     /** With a subtitle the title shrinks so both lines fit the 56 dp bar. */
-    const val COMPACT_RATIO = 0.77f
-    const val MAX_FONT_SCALE = 1.3f
-    const val CENTER_BIT = 2
-    const val SEARCH_BIT = 8
+    private const val COMPACT_RATIO = 0.77f
+    private const val MAX_FONT_SCALE = 1.3f
+    private const val CENTER_BIT = 2
+    private const val SEARCH_BIT = 8
+
+    private val attached = ArrayList<EngineHeader>(4)
+
+    internal fun refreshBackCallbacks() {
+      for (i in attached.indices) attached[i].updateSearchBack()
+    }
   }
 }

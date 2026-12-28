@@ -81,8 +81,12 @@ export interface Router {
      * drops it. See `PreparedNavigation` for what is prepared and what is not.
      */
     prepare(href: string, navigation?: NavigateOptions): PreparedNavigation;
-    /** Pops this navigator's top screen (a tabs router's: the selected pane's); at its base, the stack above gets to pop; `false` when nothing can (the app may leave). */
-    back(): boolean;
+    /**
+     * Pops this navigator's top screen (a tabs router's: the selected pane's); at its base, the stack above gets to pop;
+     * `false` when nothing can (the app may leave). Pass `expectedKey` (e.g. from a screen's own back button) to ensure
+     * a queued double-tap on a leaving or covered screen never pops the screen underneath it.
+     */
+    back(expectedKey?: number): boolean;
     /** Replaces the first entry of this stack with a page of this navigator. */
     replaceBase(href: string): void;
     /** Opens a link (`https:` or the app's scheme) when a screen matches it; `navigation` is `goto`'s (the launch link is opened with `reset`). */
@@ -119,8 +123,8 @@ declare function createStack(reportsExit: boolean, initial?: readonly NativeLoca
     set(next: readonly NativeLocation[], retire?: boolean, park?: boolean): void;
     /** Whether the first screen of this stack can go back changed: its own screen moved in the stack above (see `set`). */
     setBaseBack(value: boolean): void;
-    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once (or parked if keepAlive). */
-    dismissed(key: number): void;
+    /** The user dismissed the screen natively (after its transition): it and the ones above it are gone already, so they are dropped at once (or parked if keepAlive). Returns `true` if handled within this stack. */
+    dismissed(key: number): boolean;
     /** The stack is not on screen (its `<Router>` unmounted): the screens still leaving have no native stack to report their exit, so they go at once. */
     dropLeaving(): void;
     /** The native stack finished taking a popped screen away: its page unmounts now, or transitions to parked keep-alive. */

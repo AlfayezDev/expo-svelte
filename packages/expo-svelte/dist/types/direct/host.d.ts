@@ -27,6 +27,7 @@ export declare class DirectHost {
     private readonly earlyRefRaw;
     private readonly earlyRefFn;
     private readonly pendingRefOps;
+    private readonly pendingRefOpCounts;
     private slotRecords;
     private slotTags;
     private slotImplicit;
@@ -36,6 +37,7 @@ export declare class DirectHost {
     private readonly virtualSpanNodeByTag;
     private readonly virtualSpanTagByNode;
     private readonly virtualSpanOwner;
+    private readonly virtualSpanHostMeta;
     private readonly committedVirtualSpans;
     private readonly spanActiveRefs;
     private nextVirtualSpanTag;
@@ -91,12 +93,14 @@ export declare class DirectHost {
     stopSurface(surfaceId: number): void;
     /** Receives Svelte renderer invalidations (`setInvalidationSink`). */
     onInvalidate(node: NativeNode, reason: Invalidation): void;
+    /** Queues a pre-commit handle op for `node` with O(1) presence tracking for `purgePendingRefOps`. */
+    private enqueuePendingRefOp;
     /** Removes any queued pre-commit handle operations for `node`. */
     private purgePendingRefOps;
     /** Drops pre-commit refs and queued handle ops for a subtree unlinked before ever mounting on core. */
     private purgeUnmountedSubtree;
-    /** Handles node unlink (`setUnlinkSink`). */
-    onUnlink(node: NativeNode): void;
+    /** Handles node unlink (`setUnlinkSink`), receiving the former `prevParent` captured before `node.parent` was cleared. */
+    onUnlink(node: NativeNode, prevParent?: NativeNode | null): void;
     /** Marks `rec`'s surface dirty and schedules a flush after propagating `subtreeDirty` to its ancestors. */
     private markDirty;
     /** Bubbles `subtreeDirty` up to the surface root, stopping at the first ancestor already marked dirty (O(depth)). */

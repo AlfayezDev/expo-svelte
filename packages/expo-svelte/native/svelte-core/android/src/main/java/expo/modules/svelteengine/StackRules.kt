@@ -25,6 +25,40 @@ object StackRules {
   ): Boolean = !(isScreen && parentIsStack && screenLeaving && stackAttached)
 
   /**
+   * Whether `OP_DELETE` on a non-screen descendant should call `parent.removeView(view)`:
+   * - Returns `false` when an ancestor `EngineScreen` is actively `leaving` on an attached `EngineStack`
+   *   (keeps the exiting screen intact during its pop animation; `ViewPool`/held views reclaim after detach).
+   * - Returns `false` when the view is already detached from the window and belongs to a dead/deleted
+   *   parent or an already-detached `leaving`/`exited` screen (eliminates O(K²) `removeView` storms on
+   *   large screen teardowns; `ViewPool.reset` detaches only the <=512 views it recycles).
+   */
+  fun shouldDetachDescendantOnDelete(
+    attachedToWindow: Boolean,
+    ancestorScreenLeavingAttached: Boolean,
+    parentAlreadyDeleted: Boolean,
+    ancestorScreenDeadDetached: Boolean,
+  ): Boolean {
+    if (attachedToWindow && ancestorScreenLeavingAttached) return false
+    if (!attachedToWindow && (parentAlreadyDeleted || ancestorScreenDeadDetached)) return false
+    return true
+  }
+
+  /** Whether a sheet scrim tap or drag-dismiss may dismiss its owning sheet. */
+  fun canDismissSheet(
+    isTop: Boolean,
+    isLeaving: Boolean,
+    dismissible: Boolean,
+    canDismissStack: Boolean,
+  ): Boolean = isTop && !isLeaving && dismissible && canDismissStack
+
+  /** Whether an `EngineHeader`'s `searchBack` callback should intercept Back presses. */
+  fun shouldEnableSearchBack(
+    searchActive: Boolean,
+    attached: Boolean,
+    headerActive: Boolean,
+  ): Boolean = searchActive && attached && headerActive
+
+  /**
    * Cold-start installation unconditionally resets stale `I18nUtil` RTL overrides so app/OS locale always drives direction (#195).
    */
   fun shouldResetRtlAtColdStart(): Boolean = true
@@ -68,4 +102,16 @@ object StackRules {
     shown: Float,
     underHidden: Boolean,
   ): Boolean = entering && veiled && shown <= 0f && !underHidden
+
+  /**
+   * Whether `EngineStack`'s `OnBackPressedCallback` must stay enabled: either the stack has a dismissible top screen
+   * (`canDismiss`), or an earlier dismissal/exit is still leaving (`hasPendingDismissal && isActive`), so a second
+   * back gesture during the exit transition or JS commit round-trip is absorbed rather than falling through to
+   * `ReactActivity` and finishing the Activity.
+   */
+  fun shouldEnableBackCallback(
+    canDismiss: Boolean,
+    hasPendingDismissal: Boolean,
+    isActive: Boolean,
+  ): Boolean = canDismiss || (hasPendingDismissal && isActive)
 }

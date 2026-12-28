@@ -126,6 +126,90 @@ object ImageCacheRules {
     uri.startsWith("http://") || uri.startsWith("https://")
 
   /**
+   * True when an in-flight image load task has zero remaining active view listeners and can be
+   * cancelled (skipping queued execution, HTTP reads, and offscreen WebP/JPEG decoding).
+   */
+  fun shouldCancelInFlightTask(remainingListeners: Int): Boolean = remainingListeners <= 0
+
+  /** True when an EXIF orientation code rotates by 90°/270° and swaps source width/height. */
+  fun exifDimensionsSwapped(orientation: Int): Boolean = orientation in 5..8
+
+  /**
+   * Pure-Kotlin bounds-checked JPEG EXIF Orientation (TIFF IFD0 tag `0x0112`) reader.
+   * Returns 1..8 (1 = normal / no EXIF / non-JPEG / malformed). Zero Android or external deps.
+   */
+  fun parseJpegExifOrientation(bytes: ByteArray): Int {
+    val n = bytes.size
+    if (n < 12) return 1
+    if ((bytes[0].toInt() and 0xFF) != 0xFF || (bytes[1].toInt() and 0xFF) != 0xD8) return 1
+    var pos = 2
+    while (pos + 4 <= n) {
+      if ((bytes[pos].toInt() and 0xFF) != 0xFF) return 1
+      while (pos < n && (bytes[pos].toInt() and 0xFF) == 0xFF) pos++
+      if (pos >= n) return 1
+      val marker = bytes[pos++].toInt() and 0xFF
+      if (marker == 0xD9 || marker == 0xDA) return 1 // EOI / SOS
+      if (marker == 0x01 || marker in 0xD0..0xD7) continue // standalone markers
+      if (pos + 2 > n) return 1
+      val segLen = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
+      if (segLen < 2 || pos + segLen > n) return 1
+      if (marker == 0xE1 && segLen >= 16) {
+        val hdr = pos + 2
+        if (
+          bytes[hdr].toInt() == 'E'.code &&
+          bytes[hdr + 1].toInt() == 'x'.code &&
+          bytes[hdr + 2].toInt() == 'i'.code &&
+          bytes[hdr + 3].toInt() == 'f'.code &&
+          bytes[hdr + 4].toInt() == 0 &&
+          bytes[hdr + 5].toInt() == 0
+        ) {
+          val tiff = hdr + 6
+          val segEnd = pos + segLen
+          if (tiff + 8 > segEnd) return 1
+          val littleEndian = when {
+            bytes[tiff].toInt() == 'I'.code && bytes[tiff + 1].toInt() == 'I'.code -> true
+            bytes[tiff].toInt() == 'M'.code && bytes[tiff + 1].toInt() == 'M'.code -> false
+            else -> return 1
+          }
+          fun u16(off: Int): Int = if (littleEndian) {
+            (bytes[off].toInt() and 0xFF) or ((bytes[off + 1].toInt() and 0xFF) shl 8)
+          } else {
+            ((bytes[off].toInt() and 0xFF) shl 8) or (bytes[off + 1].toInt() and 0xFF)
+          }
+          fun u32(off: Int): Long = if (littleEndian) {
+            (bytes[off].toLong() and 0xFFL) or
+              ((bytes[off + 1].toLong() and 0xFFL) shl 8) or
+              ((bytes[off + 2].toLong() and 0xFFL) shl 16) or
+              ((bytes[off + 3].toLong() and 0xFFL) shl 24)
+          } else {
+            ((bytes[off].toLong() and 0xFFL) shl 24) or
+              ((bytes[off + 1].toLong() and 0xFFL) shl 16) or
+              ((bytes[off + 2].toLong() and 0xFFL) shl 8) or
+              (bytes[off + 3].toLong() and 0xFFL)
+          }
+          if (u16(tiff + 2) != 0x002A) return 1
+          val ifdOff = u32(tiff + 4)
+          if (ifdOff < 8L || ifdOff > (segEnd - tiff - 2).toLong()) return 1
+          val ifd = tiff + ifdOff.toInt()
+          val count = u16(ifd).coerceAtMost(256)
+          var entry = ifd + 2
+          for (i in 0 until count) {
+            if (entry + 12 > segEnd) return 1
+            if (u16(entry) == 0x0112) {
+              val orient = u16(entry + 8)
+              return if (orient in 1..8) orient else 1
+            }
+            entry += 12
+          }
+          return 1
+        }
+      }
+      pos += segLen
+    }
+    return 1
+  }
+
+  /**
    * Deterministic LRU disk-cache eviction planner:
    * - If total size <= [capBytes], returns empty list.
    * - Otherwise evicts oldest `(lastModifiedMs asc, name asc)` non-pinned entries until total <= [targetBytes].

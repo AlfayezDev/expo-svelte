@@ -537,6 +537,37 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     },
   });
 
+  /**
+   * Returns `false` when `node` sits inside an inactive/leaving/covered `<native-screen>` or a hidden
+   * `<native-modal visible={false}>`, preventing queued touches/clicks in a `DirectEventRing` batch from
+   * firing `onPress` on a screen or modal that was just dismissed, pushed over, or hidden.
+   */
+  const isTouchReachable = (node: NativeNode): boolean => {
+    for (let p: NativeNode | null = node; p; p = p.parent) {
+      if (p.kind !== "element") continue;
+      if (p.name === "native-modal") {
+        const attrs = mergeHostProps(p.peekProps());
+        if (attrs.visible === false) return false;
+      } else if (p.name === "native-screen") {
+        const attrs = mergeHostProps(p.peekProps());
+        if (attrs.activityState === 0 || attrs.activityState === 1 || attrs.pointerEvents === "none") return false;
+        const parent = p.parent;
+        if (parent && parent.kind === "element" && parent.name === "native-stack") {
+          for (let sib = p.nextSibling; sib; sib = sib.nextSibling) {
+            if (sib.kind !== "element" || sib.name !== "native-screen") continue;
+            const sibAttrs = mergeHostProps(sib.peekProps());
+            if (sibAttrs.activityState === 0 || sibAttrs.activityState === 1 || sibAttrs.pointerEvents === "none") continue;
+            if (sibAttrs.sheetBackdrop === "none") continue;
+            const st = sibAttrs.style;
+            if (st && typeof st === "object" && !Array.isArray(st) && (st as Record<string, unknown>).display === "none") continue;
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  };
+
   const handleDirectEvent = (tag: number, name: string, rawPayload: string | Record<string, unknown>): boolean => {
     const payload = parseEventPayload(rawPayload, options.onError);
     if (name === "surfaceConfig") {
@@ -576,11 +607,18 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     if (!node) return false;
     const topTouch = TOUCH_TOP_LEVEL[name];
     if (topTouch !== undefined) {
+      if (!isTouchReachable(node)) {
+        if (topTouch === "topTouchStart") return false;
+        if (topTouch === "topTouchEnd") {
+          return responder.touch(node, "topTouchCancel", payload);
+        }
+      }
       const consumed = responder.touch(node, topTouch, payload);
       const direct = host.dispatchNativeEvent(tag, name, payload);
       return consumed || direct;
     }
     if (name === "click") {
+      if (!isTouchReachable(node)) return false;
       if (responder.click(node, payload)) return true;
       return host.dispatchNativeEvent(tag, "click", payload);
     }
@@ -608,12 +646,26 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     drainingEvents = true;
     try {
       const batch = drainEventsFn();
+      let firstUnhandledError: unknown;
+      let hasUnhandledError = false;
       for (let i = 0; i < batch.length; i++) {
         const ev = batch[i]!;
         if (typeof ev.tag === "number" && typeof ev.name === "string") {
-          handleDirectEvent(ev.tag, ev.name, ev.payload ?? EMPTY_EVENT_PAYLOAD);
+          try {
+            handleDirectEvent(ev.tag, ev.name, ev.payload ?? EMPTY_EVENT_PAYLOAD);
+          } catch (err) {
+            if (options.onError) {
+              options.onError(err);
+            } else if (!hasUnhandledError) {
+              firstUnhandledError = err;
+              hasUnhandledError = true;
+            } else {
+              console.error(`[DirectRuntime] additional unhandled event error (${ev.name} tag=${ev.tag}):`, err);
+            }
+          }
         }
       }
+      if (hasUnhandledError) throw firstUnhandledError;
     } finally {
       drainingEvents = false;
     }
@@ -680,7 +732,7 @@ export function createDirectRuntime(options: DirectRuntimeOptions): DirectRuntim
     setInvalidationSink((node, reason) => host.onInvalidate(node, reason));
     setHostStateReader((node) => host.readHostState(node));
     setTransitionSink(acquireTransitionHold);
-    setUnlinkSink((node) => untrack(() => host.onUnlink(node)));
+    setUnlinkSink((node, prevParent) => untrack(() => host.onUnlink(node, prevParent)));
     setAnimationDriver(animationDriver);
     setRefSink((node) => untrack(() => host.deliverEarlyRef(node)));
     registerHostResizeObserver((target, listener) => {

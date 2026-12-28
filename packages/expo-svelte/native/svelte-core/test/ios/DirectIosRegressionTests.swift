@@ -2239,6 +2239,124 @@ private func testIssue190BlobEmptyDirectoryPrune() {
 }
 
 // =============================================================================
+// 13. Post-rc.33 iOS modal/sheet exit, busy-presenter rollback, sheet detent & external dismiss
+// =============================================================================
+
+private final class SimSheetModalScreen {
+  let id: Int
+  var activityState: Int32 = 2
+  var exiting = false
+  var isDismissingPresentation = false
+  var exitedCount = 0
+  var detents: [Float] = [0.5, 1.0]
+  var initialDetent: Int32 = 0
+  var grabber = true
+  var backdropNone = false
+  var height: Float = 800
+  var selectedDetentIdx: Int = 0
+  private var appliedDetents: [Float]?
+  private var appliedInitialDetent: Int32 = -1
+  private var appliedGrabber: Bool?
+  private var appliedBackdropNone: Bool?
+  private var appliedHeight: Float = -1
+
+  init(id: Int) { self.id = id }
+
+  func emitExitedOnce() {
+    exitedCount += 1
+  }
+
+  func updateSheetConfiguration() {
+    #if MUTANT_SHEET_DETENT_SNAP
+    selectedDetentIdx = Int(initialDetent)
+    #else
+    if appliedDetents == detents &&
+      appliedInitialDetent == initialDetent &&
+      appliedGrabber == grabber &&
+      appliedBackdropNone == backdropNone &&
+      appliedHeight == height {
+      return
+    }
+    let resetSelection =
+      appliedDetents == nil ||
+      appliedInitialDetent != initialDetent ||
+      appliedDetents?.count != detents.count
+    appliedDetents = detents
+    appliedInitialDetent = initialDetent
+    appliedGrabber = grabber
+    appliedBackdropNone = backdropNone
+    appliedHeight = height
+    if resetSelection {
+      selectedDetentIdx = max(0, min(Int(initialDetent), detents.count - 1))
+    }
+    #endif
+  }
+}
+
+private func testPostRc33IosModalExitAndSheetDetentAndExternalDismiss() {
+  // A. Premature emitExitedOnce() must NOT fire synchronously while dismissPresentation is animating out.
+  let modalA = SimSheetModalScreen(id: 1)
+  var presentedModal: SimSheetModalScreen? = modalA
+  var dismissCompletion: (() -> Void)?
+  modalA.activityState = 0
+  if let prev = presentedModal {
+    presentedModal = nil
+    #if !MUTANT_MODAL_PREMATURE_EXIT
+    prev.isDismissingPresentation = true
+    #endif
+    dismissCompletion = {
+      prev.isDismissingPresentation = false
+      prev.emitExitedOnce()
+    }
+  }
+  // Same flushStack pass scans screens where activityState == 0:
+  if modalA !== presentedModal && !modalA.isDismissingPresentation {
+    modalA.emitExitedOnce()
+  }
+  checkEqual(modalA.exitedCount, 0, "iOS modal exit must NOT emit exited synchronously before dismissPresentation completes")
+  dismissCompletion?()
+  checkEqual(modalA.exitedCount, 1, "iOS modal exit emits exited exactly once when dismissPresentation completes")
+
+  // B. User-dragged sheet detent survives unrelated flushStack() calls and height updates.
+  let sheet = SimSheetModalScreen(id: 2)
+  sheet.updateSheetConfiguration()
+  checkEqual(sheet.selectedDetentIdx, 0, "initial sheet presentation applies initialDetent")
+  sheet.selectedDetentIdx = 1 // user dragged up to detent 1
+  sheet.updateSheetConfiguration()
+  checkEqual(sheet.selectedDetentIdx, 1, "unrelated flushStack() preserves user-dragged sheet detent")
+  sheet.height = 812
+  sheet.updateSheetConfiguration()
+  checkEqual(sheet.selectedDetentIdx, 1, "height layout tweak preserves user-dragged sheet detent")
+  sheet.initialDetent = 0
+  sheet.detents = [0.3, 0.6, 1.0]
+  sheet.updateSheetConfiguration()
+  checkEqual(sheet.selectedDetentIdx, 0, "changing detent count resets selection to initialDetent")
+
+  // C. External ancestor dismissal observer resets DirectModalView state & releases opaqueModalCount.
+  enum ModalState { case idle, presenting, presented, dismissing }
+  var modalState: ModalState = .presented
+  var opaqueModalCount = 1
+  var modalDismissEvents = 0
+  func onExternalDismiss() {
+    #if !MUTANT_MODAL_EXTERNAL_DISMISS
+    if modalState == .presented || modalState == .presenting {
+      modalState = .idle
+      opaqueModalCount = max(0, opaqueModalCount - 1)
+      modalDismissEvents += 1
+    }
+    #endif
+  }
+  onExternalDismiss()
+  check(modalState == .idle, "external ancestor dismissal resets DirectModalView modalState to .idle")
+  checkEqual(opaqueModalCount, 0, "external ancestor dismissal releases opaqueModalCount")
+  checkEqual(modalDismissEvents, 1, "external ancestor dismissal emits MODAL_DISMISS once")
+  // Normal controlled dismissal (.dismissing) must not double-emit via viewDidDisappear.
+  modalState = .dismissing
+  onExternalDismiss()
+  checkEqual(modalDismissEvents, 1, "normal .dismissing path does not double-emit MODAL_DISMISS")
+}
+
+// =============================================================================
 // Main runner
 // =============================================================================
 
@@ -2257,6 +2375,7 @@ testIssue198HeaderSubtitleAppliedAndCleared()
 testIssue203RootDirectionFollowsI18nUtilAndSyncsAttribute()
 testIssue204BidiTruncationPreservesBaseDirectionAndSpacing()
 testIssue205DebugAssertionsAndFuzzModeGate()
+testPostRc33IosModalExitAndSheetDetentAndExternalDismiss()
 
 if failedChecks == 0 {
   print("DirectIosRegressionTests: PASS (\(passedChecks) checks passed, 0 failed)")

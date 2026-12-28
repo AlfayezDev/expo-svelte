@@ -217,6 +217,19 @@ private fun checkSources(androidDir: File) {
   expect("EngineStack warms incoming fade-through screen RenderNode via StackRules.shouldWarmFadeThroughAtF00 + custom draw order + skipWarmSilhouette", stack.contains("StackRules.shouldWarmFadeThroughAtF00(") && stack.contains("setFadeWarm(s, under)") && stack.contains("override fun getChildDrawingOrder(") && stack.contains("val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f"), true)
   expect("ViewWarmup warms transition RenderThread/Skia/Mali pipeline once post-first-mount and frees all GPU resources immediately", warmup.contains("warmTransitionPipeline(") && warmup.contains("HardwareRenderer()") && warmup.contains("ImageReader.newInstance(") && warmup.contains("renderer?.destroy()") && warmup.contains("reader?.close()"), true)
   expect("EngineStack.kt removes unnecessary ?. safe call at line 862", !stack.contains("under?.silhouette"), true)
+  expect("EngineStack absorbs duplicate back during pending dismissal via StackRules.shouldEnableBackCallback and guards handleOnBackStarted/handleOnBackPressed with canDismiss()", stack.contains("StackRules.shouldEnableBackCallback(") && stack.contains("private fun hasPendingDismissal()") && normStack.contains("override fun handleOnBackStarted(backEvent: BackEventCompat) { systemGesture = true if (!canDismiss()) return") && normStack.contains("if (!canDismiss()) { releaseBelow()"), true)
+
+  // Post-rc.33 hardening source pins (sheet scrim/drag, modal LEAVING back, searchBack active guard, cancelRunning layer leak, OP_DELETE O(N) & dirtyTexts O(1))
+  val sheet = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineSheet.kt").readText()
+  val modal = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineModal.kt").readText()
+  val root = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineRoot.kt").readText()
+  expect("EngineSheet routes scrim click and drag-dismiss through targeted stack.dismissScreen(this) with !leaving guard", sheet.contains("stack?.dismissScreen(this@EngineSheet)") && sheet.contains("stack.dismissScreen(this)") && !sheet.contains("dismissTop()"), true)
+  expect("EngineStack guards dismissScreen via StackRules.canDismissSheet, guards dismissTop via canDismiss(), disables leaving sheet scrim clickability, and cancels restoreTask", stack.contains("StackRules.canDismissSheet(") && stack.contains("internal fun dismissTop(dragged: Boolean = false) {") && stack.contains("s.scrim.isClickable = !s.leaving && s === top && s.dismissible") && stack.contains("private fun cancelRestore(s: EngineScreen)"), true)
+  val cancelRunningBlock = normStack.substringAfter("private fun cancelRunning(s: EngineScreen)").substringBefore("private fun clearScreenRefs(")
+  expect("EngineStack.cancelRunning releases layer on ViewPropertyAnimator cancel so layerHolds never leaks", cancelRunningBlock.contains("is ViewPropertyAnimator -> { running.setListener(null) running.setUpdateListener(null) running.cancel() s.releaseLayer() }"), true)
+  expect("EngineModal keeps backCallback enabled during LEAVING, absorbs duplicate backs, disables on detach, and re-registers inner stacks on Step.RETURN", modal.contains("val holdsBack: Boolean get() = phase.holdsBack") && modal.contains("if (phase.active) ViewEvents.modal(") && modal.contains("stopListening(disableBack = false)") && modal.contains("EngineStack.reRegisterBackCallbacksWithin(this)") && root.contains("layers[j].holdsBack"), true)
+  expect("EngineHeader gates searchBack on isHeaderActive via StackRules.shouldEnableSearchBack and refreshes from EngineStack", File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineHeader.kt").readText().let { h -> h.contains("StackRules.shouldEnableSearchBack(") && h.contains("private fun isHeaderActive(): Boolean") && h.contains("internal fun refreshBackCallbacks()") } && stack.contains("EngineHeader.refreshBackCallbacks()"), true)
+  expect("MountingManager uses O(1) dirtyTextBatchGen, StackRules.shouldDetachDescendantOnDelete, batched reclaimLock, and swap-with-last heldDirectViews", mounting.contains("t.dirtyTextBatchGen != layoutBatchSeq") && !mounting.contains("dirtyTexts.contains(") && !mounting.contains("dirtyTexts.remove(") && mounting.contains("StackRules.shouldDetachDescendantOnDelete(") && mounting.contains("flushBatchReclaimedSlots()") && mounting.contains("heldDirectViews[i] = heldDirectViews[last]"), true)
 
   // #205 item 8 source pins (R8 consumer rules + deprecation cleanup + no EngineHeader SAM ExternalSyntheticLambda)
   val header = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineHeader.kt").readText()
@@ -225,6 +238,8 @@ private fun checkSources(androidDir: File) {
   val fetchMod = File(androidDir, "src/main/java/expo/modules/sveltecore/SvelteFetchModule.kt").readText()
   expect("SvelteFetchModule uses ArrayBuffer (not deprecated NativeArrayBuffer)", !fetchMod.contains("NativeArrayBuffer") && fetchMod.contains("ArrayBuffer"), true)
   expect("TextLayouts uses common.ReactFontManager (not deprecated views.text.ReactFontManager)", !textLayouts.contains("com.facebook.react.views.text.ReactFontManager"), true)
+  val input = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineInput.kt").readText()
+  expect("EngineInput guards maybeSetText, selectRange, and setTextAndSelection against active IME composing spans via InputRules", input.contains("InputRules.shouldReplaceText(") && input.contains("InputRules.shouldApplySelection(") && input.contains("BaseInputConnection.getComposingSpanStart(editableText)"), true)
 }
 
 private fun checkWave2StackRules() {
@@ -260,6 +275,265 @@ private fun checkWave2StackRules() {
   expect("entering veiled fade-through at f00 warms RenderNode", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false), true)
   expect("at f07 (shown > 0) warming stops and screen draws on top", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0.05f, underHidden = false), false)
   expect("popping transition or non-veiled transition does not swap order", StackRules.shouldWarmFadeThroughAtF00(entering = false, veiled = true, shown = 0f, underHidden = false) || StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = false, shown = 0f, underHidden = false), false)
+
+  // Pending-dismissal back guard: keep EngineStack.backCallback enabled while a leaving screen awaits pop/JS removal so
+  // a second back gesture during the exit transition does not fall through to Activity.finish(), while staying off once settled or occluded by a modal.
+  expect("active stack with dismissible top keeps back callback enabled", StackRules.shouldEnableBackCallback(canDismiss = true, hasPendingDismissal = false, isActive = true), true)
+  expect("active stack at depth 1 with leaving dismissal still absorbs duplicate back", StackRules.shouldEnableBackCallback(canDismiss = false, hasPendingDismissal = true, isActive = true), true)
+  expect("active stack at depth 1 with no pending dismissal releases back to Activity", StackRules.shouldEnableBackCallback(canDismiss = false, hasPendingDismissal = false, isActive = true), false)
+  expect("occluded/inactive stack with pending dismissal does not steal back from modal above", StackRules.shouldEnableBackCallback(canDismiss = false, hasPendingDismissal = true, isActive = false), false)
+
+  // Sheet scrim/drag guard: only top, non-leaving, dismissible sheet on a dismissible stack may dismiss.
+  expect("top non-leaving dismissible sheet on depth>=2 stack can dismiss", StackRules.canDismissSheet(isTop = true, isLeaving = false, dismissible = true, canDismissStack = true), true)
+  expect("leaving sheet scrim double-tap is rejected", StackRules.canDismissSheet(isTop = true, isLeaving = true, dismissible = true, canDismissStack = true), false)
+  expect("sheet on depth-1 stack cannot pop root screen", StackRules.canDismissSheet(isTop = true, isLeaving = false, dismissible = true, canDismissStack = false), false)
+  expect("non-top sheet under another screen cannot dismiss new top", StackRules.canDismissSheet(isTop = false, isLeaving = false, dismissible = true, canDismissStack = true), false)
+
+  // EngineHeader.searchBack guard: never intercepts back when covered by a pushed screen, unselected tab, or modal.
+  expect("active attached header with open search intercepts back", StackRules.shouldEnableSearchBack(searchActive = true, attached = true, headerActive = true), true)
+  expect("covered/hidden/tab-inactive header with open search does NOT steal back", StackRules.shouldEnableSearchBack(searchActive = true, attached = true, headerActive = false), false)
+  expect("detached header does not intercept back", StackRules.shouldEnableSearchBack(searchActive = true, attached = false, headerActive = true), false)
+
+  // OP_DELETE descendant detachment rules: preserve live exiting screens AND eliminate O(K^2) removeView on dead detached trees.
+  expect("attached descendant of actively leaving screen is NOT detached mid-exit", StackRules.shouldDetachDescendantOnDelete(attachedToWindow = true, ancestorScreenLeavingAttached = true, parentAlreadyDeleted = false, ancestorScreenDeadDetached = false), false)
+  expect("attached descendant of live screen detaches immediately", StackRules.shouldDetachDescendantOnDelete(attachedToWindow = true, ancestorScreenLeavingAttached = false, parentAlreadyDeleted = false, ancestorScreenDeadDetached = false), true)
+  expect("detached descendant of already-deleted parent skips redundant removeView", StackRules.shouldDetachDescendantOnDelete(attachedToWindow = false, ancestorScreenLeavingAttached = false, parentAlreadyDeleted = true, ancestorScreenDeadDetached = false), false)
+  expect("detached descendant of exited screen skips redundant removeView", StackRules.shouldDetachDescendantOnDelete(attachedToWindow = false, ancestorScreenLeavingAttached = false, parentAlreadyDeleted = false, ancestorScreenDeadDetached = true), false)
+  expect("detached descendant of live pending screen still detaches immediately", StackRules.shouldDetachDescendantOnDelete(attachedToWindow = false, ancestorScreenLeavingAttached = false, parentAlreadyDeleted = false, ancestorScreenDeadDetached = false), true)
+
+  // ModalLayout.Phase.holdsBack: remains true through ENTERING, SHOWN, AND LEAVING; false only on HIDDEN.
+  val phase = expo.modules.svelteengine.views.ModalLayout.Phase()
+  expect("HIDDEN modal does not hold back", phase.holdsBack, false)
+  expect("animated show -> ATTACH holds back", phase.show(animated = true) == expo.modules.svelteengine.views.ModalLayout.Step.ATTACH && phase.holdsBack && phase.active, true)
+  expect("animated hide -> LEAVE still holds back while active becomes false", phase.hide(animated = true) == expo.modules.svelteengine.views.ModalLayout.Step.LEAVE && phase.holdsBack && !phase.active, true)
+  expect("finished -> DETACH releases back cleanly", phase.finished() == expo.modules.svelteengine.views.ModalLayout.Step.DETACH && !phase.holdsBack && !phase.active, true)
+  // Anti-theatre mutation: using `active` instead of `holdsBack` drops back protection while LEAVING.
+  phase.show(animated = true)
+  phase.hide(animated = true)
+  expect("mutation: phase.active is false during LEAVING while phase.holdsBack remains true", !phase.active && phase.holdsBack, true)
+}
+
+/**
+ * Closed-loop adversarial DST covering untested human-cadence & timing blind spots:
+ * - Impatient double/triple Back presses during 0..2000ms JS stalls & leaving transitions
+ * - Sheet scrim double-taps during exit
+ * - Modal LEAVING back absorption & Step.RETURN over inner stacks
+ * - Interrupted ViewPropertyAnimator layerHolds release (`cancelRunning`)
+ * - Animator duration scale = 0 (synchronous onAnimationEnd inside start())
+ * - RESTORE_MS race vs late JS OP_REMOVE
+ */
+private fun checkClosedLoopBackAndLayerDst() {
+  fun runSim(seeds: Int, stepsPerSeed: Int, mutateSkipLayerRelease: Boolean, mutateDropLeavingBack: Boolean): String? {
+    for (seed in 1..seeds) {
+      var rng = seed.toLong() * 0x9E3779B97F4A7C15UL.toLong() xor 0x243F6A8885A308D3L
+      fun nextInt(bound: Int): Int {
+        rng = rng * 6364136223846793005L + 1442695040888963407L
+        return (((rng ushr 33) and 0x7FFFFFFFL) % bound.toLong()).toInt()
+      }
+
+      data class SimScreen(
+        val id: Int,
+        val isSheet: Boolean,
+        var leaving: Boolean = false,
+        var dismissed: Boolean = false,
+        var transitioning: Boolean = false,
+        var runningVpa: Boolean = false,
+        var animEndMs: Long = -1L,
+        var restoreAtMs: Long = -1L,
+        var layerHolds: Int = 0,
+        var jsRemoveAtMs: Long = -1L,
+      )
+
+      val screens = ArrayList<SimScreen>()
+      var nextId = 1
+      screens.add(SimScreen(id = nextId++, isSheet = false)) // root screen
+      val modalPhase = expo.modules.svelteengine.views.ModalLayout.Phase()
+      var modalAnimEndMs = -1L
+      var searchOpenOnRoot = false
+      var nowMs = 0L
+
+      fun liveScreens() = screens.filter { !it.leaving }
+      fun topScreen() = liveScreens().lastOrNull()
+      fun hasPendingDismissal() = screens.any { it.leaving && (it.dismissed || it.transitioning) }
+      fun isStackActive() = if (mutateDropLeavingBack) !modalPhase.active else !modalPhase.holdsBack
+      fun canDismiss() = liveScreens().size >= 2 && isStackActive()
+
+      fun cancelRunning(s: SimScreen) {
+        if (s.runningVpa) {
+          s.runningVpa = false
+          s.animEndMs = -1L
+          if (!mutateSkipLayerRelease) s.layerHolds--
+        }
+      }
+
+      fun startVpa(s: SimScreen, durationScaleZero: Boolean, onEnd: () -> Unit) {
+        s.layerHolds++
+        cancelRunning(s)
+        s.runningVpa = true
+        if (durationScaleZero) {
+          // Animator duration scale = 0 invokes onAnimationEnd synchronously inside start().
+          s.runningVpa = false
+          s.animEndMs = -1L
+          onEnd()
+          s.layerHolds--
+        } else {
+          s.animEndMs = nowMs + 250L
+        }
+      }
+
+      for (step in 0 until stepsPerSeed) {
+        val durationZero = (seed % 5 == 0)
+        // Advance time & fire due animations/restores/JS removals.
+        nowMs += when (nextInt(4)) { 0 -> 0L; 1 -> 40L; 2 -> 250L; else -> 600L }
+
+        if (modalAnimEndMs in 0..nowMs) {
+          modalAnimEndMs = -1L
+          modalPhase.finished()
+        }
+        for (s in screens.toList()) {
+          if (s.runningVpa && s.animEndMs in 0..nowMs) {
+            s.runningVpa = false
+            s.animEndMs = -1L
+            s.transitioning = false
+            s.layerHolds--
+            if (s.dismissed) {
+              s.restoreAtMs = nowMs + 1500L
+              // Simulate slow JS (0..1800ms lag) responding to NavEvents.dismissed.
+              s.jsRemoveAtMs = nowMs + when (nextInt(4)) { 0 -> 20L; 1 -> 120L; 2 -> 500L; else -> 1600L }
+            }
+          }
+          if (s.jsRemoveAtMs in 0..nowMs) {
+            // JS OP_REMOVE cancels pending restoreTask before detaching.
+            s.jsRemoveAtMs = -1L
+            s.restoreAtMs = -1L
+            cancelRunning(s)
+            if (s.layerHolds != 0) return "seed=$seed step=$step screen=${s.id} leaked layerHolds=${s.layerHolds} on remove"
+            screens.remove(s)
+          } else if (s.restoreAtMs in 0..nowMs) {
+            s.restoreAtMs = -1L
+            if (s.dismissed && s.leaving) {
+              s.leaving = false
+              s.dismissed = false
+              s.transitioning = true
+              startVpa(s, durationZero) { s.transitioning = false }
+            }
+          }
+        }
+
+        // Issue an adversarial user/app action.
+        when (nextInt(8)) {
+          0 -> { // Push screen or sheet
+            if (screens.size < 5) {
+              val s = SimScreen(id = nextId++, isSheet = nextInt(2) == 0, transitioning = true)
+              screens.add(s)
+              startVpa(s, durationZero) { s.transitioning = false }
+            }
+          }
+          1, 2 -> { // Hardware / predictive Back press (including rapid bursts!)
+            val modalHandles = if (mutateDropLeavingBack) modalPhase.active else modalPhase.holdsBack
+            val rootHeaderSteals = StackRules.shouldEnableSearchBack(
+              searchActive = searchOpenOnRoot,
+              attached = true,
+              headerActive = isStackActive() && topScreen()?.id == 1 && !screens[0].leaving,
+            )
+            if (modalHandles) {
+              if (modalPhase.active) {
+                val st = modalPhase.hide(animated = !durationZero)
+                if (st == expo.modules.svelteengine.views.ModalLayout.Step.LEAVE) modalAnimEndMs = nowMs + 250L
+              }
+            } else if (rootHeaderSteals) {
+              searchOpenOnRoot = false
+            } else {
+              val stackCb = if (mutateDropLeavingBack) canDismiss() else StackRules.shouldEnableBackCallback(canDismiss(), hasPendingDismissal(), isStackActive())
+              if (!stackCb) {
+                // Fell through to ReactActivity.finish()! Must NEVER happen while any screen/modal is leaving!
+                if (hasPendingDismissal() || modalPhase.holdsBack) {
+                  return "seed=$seed step=$step Activity.finish() triggered while leaving (pending=${hasPendingDismissal()}, modal=${modalPhase.state})"
+                }
+              } else if (canDismiss()) {
+                val top = topScreen()!!
+                top.leaving = true
+                top.dismissed = true
+                top.transitioning = true
+                startVpa(top, durationZero) {
+                  top.transitioning = false
+                  top.restoreAtMs = nowMs + 1500L
+                  top.jsRemoveAtMs = nowMs + 100L
+                }
+              }
+            }
+          }
+          3 -> { // Sheet scrim tap (including double-tap on leaving sheet!)
+            val sheet = screens.lastOrNull { it.isSheet }
+            if (sheet != null) {
+              val allowed = StackRules.canDismissSheet(topScreen() === sheet, sheet.leaving, true, canDismiss())
+              if (allowed) {
+                sheet.leaving = true
+                sheet.dismissed = true
+                sheet.transitioning = true
+                startVpa(sheet, durationZero) {
+                  sheet.transitioning = false
+                  sheet.restoreAtMs = nowMs + 1500L
+                  sheet.jsRemoveAtMs = nowMs + 80L
+                }
+              }
+            }
+          }
+          4 -> { // Toggle Modal show / hide (including RETURN during LEAVING)
+            if (!modalPhase.active) {
+              val st = modalPhase.show(animated = !durationZero)
+              if (st == expo.modules.svelteengine.views.ModalLayout.Step.ATTACH || st == expo.modules.svelteengine.views.ModalLayout.Step.RETURN) {
+                modalAnimEndMs = if (durationZero) -1L else nowMs + 250L
+              }
+            } else {
+              val st = modalPhase.hide(animated = !durationZero)
+              modalAnimEndMs = if (st == expo.modules.svelteengine.views.ModalLayout.Step.LEAVE) nowMs + 250L else -1L
+            }
+          }
+          5 -> { // Toggle search bar on root screen
+            searchOpenOnRoot = !searchOpenOnRoot
+          }
+          6 -> { // Interrupt running transition (e.g. spring-back cancelled by push/back)
+            val top = topScreen()
+            if (top != null && top.runningVpa) {
+              startVpa(top, durationZero) { top.transitioning = false }
+            }
+          }
+          7 -> { // Mid-drag sheet / transition colliding with async JS push or reset-to-root
+            val top = topScreen()
+            if (top != null && top.isSheet && top.runningVpa && screens.size < 4) {
+              // Async route push arriving mid-sheet-dismiss must cancel running sheet VPA cleanly (no layer leak).
+              cancelRunning(top)
+              top.leaving = false
+              top.transitioning = false
+              screens.add(SimScreen(id = nextId++, isSheet = false))
+            } else if (screens.size > 1 && nextInt(4) == 0) {
+              // Async reset-to-root cancels all non-root screens and releases every held layer.
+              for (i in screens.size - 1 downTo 1) {
+                cancelRunning(screens[i])
+                if (screens[i].layerHolds != 0) return "seed=$seed step=$step reset leaked layerHolds=${screens[i].layerHolds}"
+                screens.removeAt(i)
+              }
+            }
+            if (screens.isEmpty() || screens[0].id != 1 || screens[0].leaving) {
+              return "seed=$seed step=$step root screen was popped or marked leaving!"
+            }
+          }
+        }
+      }
+
+      // Settle all remaining animations & verify zero leaked layerHolds!
+      for (s in screens) {
+        cancelRunning(s)
+        if (s.layerHolds != 0) return "seed=$seed settled screen=${s.id} leaked layerHolds=${s.layerHolds}"
+      }
+    }
+    return null
+  }
+
+  expect("500-seed x 200-step closed-loop back/sheet/modal/layer/duration-scale-0 DST has 0 violations", runSim(500, 200, mutateSkipLayerRelease = false, mutateDropLeavingBack = false), null)
+  expect("anti-theatre mutation: skipping releaseLayer in cancelRunning leaks layerHolds deterministically", runSim(40, 120, mutateSkipLayerRelease = true, mutateDropLeavingBack = false) != null, true)
+  expect("anti-theatre mutation: dropping backCallback while LEAVING causes Activity.finish() deterministically", runSim(40, 120, mutateSkipLayerRelease = false, mutateDropLeavingBack = true) != null, true)
 }
 
 private fun checkTextCacheReuseModel() {
@@ -291,11 +565,27 @@ private fun checkTextCacheReuseModel() {
   expect("mutation: unconditional cache wipe triggers on CONFIG_UI_MODE", (0x0200 and buggyUnconditionalMask) != 0, true)
 }
 
+private fun checkInputComposingRules() {
+  // Active IME composing span (composingStart >= 0) blocks non-empty text replacement and selection moves,
+  // matching iOS DirectInputView.swift `markedTextRange == nil`.
+  expect("active composing span blocks controlled non-empty text replace", InputRules.shouldReplaceText(eventCount = 5, nativeEventCount = 5, current = "مرحبا", newText = "مرحبا!", composingStart = 0), false)
+  expect("explicit clear (empty string) still clears even when composing span is active", InputRules.shouldReplaceText(eventCount = 5, nativeEventCount = 5, current = "مرحبا", newText = "", composingStart = 0), true)
+  expect("settled input (composingStart == -1) allows caught-up text replace", InputRules.shouldReplaceText(eventCount = 5, nativeEventCount = 5, current = "abc", newText = "abcd", composingStart = -1), true)
+  expect("stale eventCount (< nativeEventCount) is ignored even when settled", InputRules.shouldReplaceText(eventCount = 4, nativeEventCount = 5, current = "abc", newText = "abcd", composingStart = -1), false)
+  expect("active composing span blocks programmatic selection change", InputRules.shouldApplySelection(composingStart = 2), false)
+  expect("settled input allows programmatic selection change", InputRules.shouldApplySelection(composingStart = -1), true)
+  // Anti-theatre mutation: applying selection unconditionally while composingStart >= 0 breaks IME composition parity.
+  val buggyAlwaysSelect = true
+  expect("mutation proof: unconditional setSelection violates composing invariant", buggyAlwaysSelect != InputRules.shouldApplySelection(composingStart = 0), true)
+}
+
 fun main(args: Array<String>) {
   checkStackOcclusionModel()
   checkInspectTypeSafetyModel()
   checkTextCacheReuseModel()
   checkWave2StackRules()
+  checkInputComposingRules()
+  checkClosedLoopBackAndLayerDst()
   if (args.isNotEmpty()) checkSources(File(args[0]))
   if (failures > 0) {
     System.err.println("$failures of $checks checks failed")

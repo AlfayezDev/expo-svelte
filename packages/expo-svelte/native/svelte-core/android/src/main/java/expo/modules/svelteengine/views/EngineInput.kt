@@ -306,6 +306,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   }
 
   private fun selectRange(start: Int, end: Int) {
+    if (!InputRules.shouldApplySelection(BaseInputConnection.getComposingSpanStart(editableText))) return
     val (from, to) = InputRules.clampSelection(start, end, length())
     if (selectionStart != from || selectionEnd != to) setSelection(from, to)
   }
@@ -499,10 +500,9 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
 
   /** React Native's ReactEditText.maybeSetText: never replaces text the user has edited since [eventCount] or while IME composition is active. */
   fun maybeSetText(newText: String, eventCount: Int) {
-    if (eventCount < nativeEventCount) return
     val current = text?.toString() ?: ""
-    if (current == newText) return
-    if (newText.isNotEmpty() && BaseInputConnection.getComposingSpanStart(editableText) >= 0) return
+    val composingStart = BaseInputConnection.getComposingSpanStart(editableText)
+    if (!InputRules.shouldReplaceText(eventCount, nativeEventCount, current, newText, composingStart)) return
     val start = selectionStart
     settingText = true
     try {
@@ -523,7 +523,7 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
   fun setTextAndSelection(eventCount: Int, text: String?, start: Int, end: Int) {
     if (eventCount < nativeEventCount) return
     if (text != null) maybeSetText(text, eventCount)
-    if (start >= 0) {
+    if (start >= 0 && InputRules.shouldApplySelection(BaseInputConnection.getComposingSpanStart(editableText))) {
       val e = if (end >= 0) end else start
       val len = length()
       setSelection(max(0, min(start, len)), max(0, min(e, len)))

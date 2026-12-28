@@ -211,7 +211,7 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
     var child: View = view
     while (child.parent !== this) child = child.parent as? View ?: return false
     val index = if (child is ModalLayer) layers.indexOf(child) else -1
-    for (j in index + 1 until layers.size) if (layers[j].active) return true
+    for (j in index + 1 until layers.size) if (layers[j].holdsBack) return true
     return false
   }
 

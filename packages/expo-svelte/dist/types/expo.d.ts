@@ -80,10 +80,13 @@ export declare const headlessExcludedPackages: string[];
 /** TurboModules the headless `MainReactPackage` replacement does not offer. Fresco is `needsEagerInit`; ImageLoader and ImageStore need it. */
 export declare const headlessDroppedTurboModules: string[];
 /**
- * The React Native flags the engine is built and measured with, which every app gets unless it overrides one: view preallocation off (the
- * engine mounts its own views; React Native's preallocation creates views when shadow nodes are made, before the eager modules exist, so an
- * `Image` on the first screen reached Fresco before `FrescoModule` initialised it and the app crashed: the showcase, 9 Nov 2026), and
- * prepared text layouts (the engine draws React Native's `PreparedLayout` as is).
+ * The React Native flags the engine is built and measured with, which every app gets unless it overrides one:
+ * - view & image view preallocation off (the engine mounts its own views; React Native's preallocation creates views
+ *   before eager modules initialize, which crashed Image on the first screen before FrescoModule existed),
+ * - idle Fabric event-dispatch and mount-item Choreographer re-arm off (without these, React Native's unused
+ *   `FabricEventDispatcher$ScheduleDispatchFrameCallback` wakes the UI thread on every 90/120 Hz VSYNC forever,
+ *   burning 15–27% of UI CPU even while visually idle — verified via `simpleperf` on Galaxy A16),
+ * - prepared text layouts on.
  */
 export declare const defaultAndroidFeatureFlags: Readonly<Record<string, boolean>>;
 /** The flags the plugin writes: the library's defaults, then the app's own `androidFeatureFlags`. */

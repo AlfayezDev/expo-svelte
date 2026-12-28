@@ -117,6 +117,7 @@ export type Navigation = {
     replaceState?: boolean;
     reset?: boolean;
     presentation?: Presentation;
+    push?: boolean;
 };
 /** The navigation state `plan` reads: a stack's entry hrefs (bottom first) or a tabs node's selected pane, by node id. */
 export type NodeState = {

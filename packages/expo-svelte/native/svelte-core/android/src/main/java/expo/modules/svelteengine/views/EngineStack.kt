@@ -186,6 +186,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   private val backCallback = object : OnBackPressedCallback(false) {
     override fun handleOnBackStarted(backEvent: BackEventCompat) {
       systemGesture = true
+      if (!canDismiss()) return
       val top = top() ?: return
       if (!top.gestureEnabled || !top.dismissible) return
       // The screen below a push that is cut is where the push had moved it, and the cut puts it in place at once; it is drawn there until the gesture brings it. A gesture that begins while
@@ -255,6 +256,14 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       if (finish == TransitionRules.Finish.ABANDONED) return
       // A sheet that is not dismissible takes the key and does nothing.
       if (top()?.dismissible == false) {
+        releaseBelow()
+        if (previewed != null) restoreAbandoned(previewed)
+        releaseGesture()
+        return
+      }
+      // A duplicate back press arriving while an earlier dismissal is still leaving (and no further
+      // screen can be dismissed) is absorbed here so it does not fall through to Activity.finish().
+      if (!canDismiss()) {
         releaseBelow()
         if (previewed != null) restoreAbandoned(previewed)
         releaseGesture()
@@ -422,7 +431,10 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     downPointer.clear()
     // A landing may remove the screen (a pop cut short), so the list is taken first.
     val screens = (0 until childCount).mapNotNull { getChildAt(it) as? EngineScreen }
-    for (s in screens) land(s)
+    for (s in screens) {
+      cancelRestore(s)
+      land(s)
+    }
   }
 
   /**
@@ -437,9 +449,11 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     landing?.invoke()
   }
 
-  private fun ensureBackCallback() {
-    if (backRegistered || !isAttachedToWindow) return
+  private fun ensureBackCallback(forceTop: Boolean = false) {
+    if (!isAttachedToWindow) return
+    if (backRegistered && !forceTop) return
     val owner = findViewTreeOnBackPressedDispatcherOwner() ?: return
+    if (forceTop) backCallback.remove()
     owner.onBackPressedDispatcher.addCallback(owner, backCallback)
     backRegistered = true
   }
@@ -485,9 +499,21 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     return screens.size >= 2 && screens.first() !== top && top.backDismissal && isActive()
   }
 
+  private fun hasPendingDismissal(): Boolean {
+    for (i in 0 until childCount) {
+      val s = getChildAt(i) as? EngineScreen ?: continue
+      if (s.leaving && (s.dismissed || s.transitioning)) return true
+    }
+    return false
+  }
+
   private fun updateBackCallback() {
     ensureBackCallback()
-    val enabled = canDismiss()
+    val enabled = StackRules.shouldEnableBackCallback(
+      canDismiss = canDismiss(),
+      hasPendingDismissal = hasPendingDismissal(),
+      isActive = isActive(),
+    )
     // The callback is back (a sheet that could not be dismissed left) with no gesture on the screen: an abandoned gesture's end went to the sheet or nowhere, and the next back key is a key.
     if (enabled && !backCallback.isEnabled && !predictive && previewTarget.screen == null) previewTarget.end()
     backCallback.isEnabled = enabled
@@ -530,6 +556,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       // Keep an outgoing screen driven as `under` by an entering replace/reset transition visible until `putBack`.
       s.setHidden(!s.displayNone && ((!s.leaving && s.mover == null && (s.activityState == 0 || covered(screens, s))) || s.exited))
       s.touchable = !s.leaving && s === top
+      if (s is EngineSheet) s.scrim.isClickable = !s.leaving && s === top && s.dismissible
     }
     // Below a sheet that has no scrim the screens stay interactive, down to the first screen that blocks them.
     if (top != null) {
@@ -547,6 +574,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       if (s.presentation in 1..4 && !(s is EngineSheet && s.backdropNone)) hidden = true
     }
     updateBackCallback()
+    EngineHeader.refreshBackCallbacks()
     if (top !== lastTop) {
       lastTop = top
       // A gesture that began on another screen is over the moment the stack changes in front (a push, a modal, a pop of JavaScript's): not at its next step.
@@ -698,6 +726,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
    * to animate. A screen already leaving (dismissed by the user, or exited) is not animated again.
    */
   fun exitScreen(child: EngineScreen) {
+    cancelRestore(child)
     if (child.exited || child.parent !== this) return
     if (child.dismissed) {
       // The user is dismissing it and JavaScript retired it meanwhile (a back of its own at the same time): the dismissal's
@@ -745,6 +774,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   }
 
   fun removeScreen(child: EngineScreen) {
+    cancelRestore(child)
     val others = live().filter { it !== child }
     val index = indexOfChild(child)
     var above = false
@@ -764,6 +794,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   }
 
   private fun detach(child: EngineScreen) {
+    cancelRestore(child)
     cancelRunning(child)
     child.transitioning = false
     // The screen below appears first, then this one disappears; both before the view goes.
@@ -1041,6 +1072,9 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         running.setListener(null)
         running.setUpdateListener(null)
         running.cancel()
+        // `animate()` acquired `s.holdLayer()` and only released it in `onAnimationEnd`; stripping the
+        // listener before `cancel()` skips `onAnimationEnd`, so release the layer explicitly here.
+        s.releaseLayer()
       }
       is ValueAnimator -> {
         running.cancel()
@@ -1087,6 +1121,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
    * non-leaving or detached screen (#192).
    */
   internal fun cancelAndDetachForDelete(screen: EngineScreen) {
+    cancelRestore(screen)
     if (previewTarget.screen === screen) { abandonPreview(); previewTarget.end() }
     if (dragTarget.screen === screen) { abandonDrag(); dragTarget.end() }
     if (gestureScreen === screen) releaseGesture()
@@ -1125,6 +1160,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     for (i in 0 until childCount) snapshot.add(getChildAt(i))
     for (child in snapshot) {
       if (child is EngineScreen) {
+        cancelRestore(child)
         cancelRunning(child)
         clearScreenRefs(child)
         (child as? EngineSheet)?.let { sheet ->
@@ -1138,9 +1174,29 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
 
   // User dismissal -----------------------------------------------------------------------------------------------
 
+  private fun cancelRestore(s: EngineScreen) {
+    val task = s.restoreTask ?: return
+    s.restoreTask = null
+    removeCallbacks(task)
+  }
+
+  /** Targeted dismissal for a specific screen (used by `EngineSheet` scrim & drag-dismiss). */
+  internal fun dismissScreen(target: EngineScreen, dragged: Boolean = false) {
+    if (!StackRules.canDismissSheet(
+        isTop = top() === target,
+        isLeaving = target.leaving,
+        dismissible = target.dismissible,
+        canDismissStack = canDismiss(),
+      )
+    ) return
+    dismissTop(dragged = dragged)
+  }
+
   /** Plays the exit of the top screen from its current position, then tells JavaScript. */
   internal fun dismissTop(dragged: Boolean = false) {
+    if (!canDismiss()) return
     val s = top() ?: return
+    if (!s.dismissible) return
     var kind = s.transitionKind().let { if (it == 0) 2 else it }
     val byGesture = s.gesturing
     // Android 14+ predictive back calls onBackStarted -> onBackInvoked even on a plain back key press (zero progress).
@@ -1174,12 +1230,19 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       // The screen below appears and this one disappears before JavaScript hears it was dismissed.
       syncAppearance()
       NavEvents.dismissed(s.node.tag)
-      postDelayed({ if (s.parent === this && s.dismissed) restore(s) }, RESTORE_MS)
+      cancelRestore(s)
+      val task = Runnable {
+        s.restoreTask = null
+        if (s.parent === this && s.dismissed && s.leaving && !s.exited) restore(s)
+      }
+      s.restoreTask = task
+      postDelayed(task, RESTORE_MS)
     }
   }
 
   /** JavaScript did not remove a dismissed screen (the router refused): bring it back. */
   private fun restore(s: EngineScreen) {
+    cancelRestore(s)
     s.leaving = false
     s.dismissed = false
     s.transitioning = true
@@ -1325,6 +1388,16 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
 
     fun refreshBackCallbacks() {
       for (i in attached.indices) attached[i].updateBackCallback()
+      EngineHeader.refreshBackCallbacks()
+    }
+
+    /** Re-registers attached stacks inside [root] at top of the back dispatcher LIFO (e.g. after `ModalLayer` `Step.RETURN`). */
+    fun reRegisterBackCallbacksWithin(root: ViewGroup) {
+      for (i in 0 until root.childCount) {
+        val child = root.getChildAt(i)
+        if (child is EngineStack && child.isAttachedToWindow) child.ensureBackCallback(forceTop = true)
+        if (child is ViewGroup) reRegisterBackCallbacksWithin(child)
+      }
     }
 
     /** Runs [syncAppearance] for every stack below [root] (and [root] itself when [self]); outer stacks first. */

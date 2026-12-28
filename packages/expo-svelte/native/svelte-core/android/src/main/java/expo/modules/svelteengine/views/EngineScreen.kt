@@ -87,6 +87,8 @@ open class EngineScreen(context: Context) : EngineView(context) {
   internal var veilOf: EngineScreen? = null
   /** Where the running transition lands and what its end does; the stack runs it when it leaves the window mid-transition. */
   internal var landing: (() -> Unit)? = null
+  /** Pending `RESTORE_MS` runnable scheduled after native `dismissed` while awaiting JS removal; cancelled on exit/detach. */
+  internal var restoreTask: Runnable? = null
 
   /**
    * Hidden by the stack: inactive, or settled under another settled push screen. The view keeps its subtree and every

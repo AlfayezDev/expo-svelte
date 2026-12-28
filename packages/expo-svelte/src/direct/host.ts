@@ -176,6 +176,7 @@ export class DirectHost {
   private readonly earlyRefRaw = new WeakMap<NativeNode, unknown>();
   private readonly earlyRefFn = new WeakMap<NativeNode, (h: DirectHostHandle | null) => void>();
   private readonly pendingRefOps: Array<{ node: NativeNode; fn: () => void }> = [];
+  private readonly pendingRefOpCounts = new WeakMap<NativeNode, number>();
   // Unified O(1) slot-indexed arena mirroring C++20 `NodeArena` (0 Map hash lookups on events/teardown).
   private slotRecords: Array<NodeRecord | undefined> = new Array(INITIAL_SLOT_CAPACITY);
   private slotTags = new Int32Array(INITIAL_SLOT_CAPACITY);
@@ -186,6 +187,10 @@ export class DirectHost {
   private readonly virtualSpanNodeByTag = new Map<number, NativeNode>();
   private readonly virtualSpanTagByNode = new WeakMap<NativeNode, number>();
   private readonly virtualSpanOwner = new WeakMap<NativeNode, NodeRecord>();
+  private readonly virtualSpanHostMeta = new WeakMap<
+    NativeNode,
+    { tag: number; attrs: Record<string, unknown>; style: StyleObject; color: number; fontSizeDp: number; fontWeight: number }
+  >();
   private readonly committedVirtualSpans = new WeakSet<NativeNode>();
   private readonly spanActiveRefs = new Map<NativeNode, { raw: unknown; fn: ((h: DirectHostHandle | null) => void) | null }>();
   private nextVirtualSpanTag = 0x60000002;
@@ -350,23 +355,39 @@ export class DirectHost {
   /** Lazily constructs the QA/inspection `hostState` snapshot only when explicitly read (0 allocs on hot paths). */
   readHostState(node: NativeNode): unknown {
     const rec = this.nodeMap.get(node);
-    if (!rec || rec.lastAttrs === null) return null;
-    const style = rec.prevStyle ?? EMPTY_STYLE;
-    const inh = rec.lastDerivedInherited;
-    const builtStyle =
-      rec.kind === Kind.Text && inh !== null
-        ? {
-            ...style,
-            color: argbToCssHex(inh.color),
-            fontSize: inh.fontSizeDp,
-            fontWeight: String(inh.fontWeight),
-          }
-        : style;
+    if (rec && rec.lastAttrs !== null) {
+      const style = rec.prevStyle ?? EMPTY_STYLE;
+      const inh = rec.lastDerivedInherited;
+      const builtStyle =
+        rec.kind === Kind.Text && inh !== null
+          ? {
+              ...style,
+              color: argbToCssHex(inh.color),
+              fontSize: inh.fontSizeDp,
+              fontWeight: String(inh.fontWeight),
+            }
+          : style;
+      return {
+        tag: rec.tag,
+        viewName: kindToHostViewName(rec.kind),
+        flex: rec.isHtmlFlex,
+        props: { ...rec.lastAttrs, style: builtStyle },
+      };
+    }
+    const spanMeta = this.virtualSpanHostMeta.get(node);
+    if (!spanMeta) return null;
     return {
-      tag: rec.tag,
-      viewName: kindToHostViewName(rec.kind),
-      flex: rec.isHtmlFlex,
-      props: { ...rec.lastAttrs, style: builtStyle },
+      tag: spanMeta.tag,
+      viewName: "RCTVirtualText",
+      props: {
+        ...spanMeta.attrs,
+        style: {
+          ...spanMeta.style,
+          color: argbToCssHex(spanMeta.color),
+          fontSize: spanMeta.fontSizeDp,
+          fontWeight: String(spanMeta.fontWeight),
+        },
+      },
     };
   }
 
@@ -531,9 +552,18 @@ export class DirectHost {
     this.scheduleFlush();
   }
 
+  /** Queues a pre-commit handle op for `node` with O(1) presence tracking for `purgePendingRefOps`. */
+  private enqueuePendingRefOp(node: NativeNode, fn: () => void): void {
+    this.pendingRefOps.push({ node, fn });
+    this.pendingRefOpCounts.set(node, (this.pendingRefOpCounts.get(node) ?? 0) + 1);
+  }
+
   /** Removes any queued pre-commit handle operations for `node`. */
   private purgePendingRefOps(node: NativeNode): void {
     if (this.pendingRefOps.length === 0) return;
+    const count = this.pendingRefOpCounts.get(node);
+    if (!count) return;
+    this.pendingRefOpCounts.delete(node);
     let w = 0;
     for (let i = 0; i < this.pendingRefOps.length; i++) {
       const entry = this.pendingRefOps[i]!;
@@ -544,7 +574,9 @@ export class DirectHost {
 
   /** Drops pre-commit refs and queued handle ops for a subtree unlinked before ever mounting on core. */
   private purgeUnmountedSubtree(node: NativeNode): void {
-    if (!this.nodeMap.has(node) && !this.virtualSpanTagByNode.has(node)) {
+    // Already-mounted nodes (and their mounted descendants) are torn down by `teardownSubtree` during flush.
+    if (this.nodeMap.has(node)) return;
+    if (!this.virtualSpanTagByNode.has(node)) {
       this.purgePendingRefOps(node);
       const earlyFn = this.earlyRefFn.get(node);
       if (earlyFn) {
@@ -558,10 +590,10 @@ export class DirectHost {
     }
   }
 
-  /** Handles node unlink (`setUnlinkSink`). */
-  onUnlink(node: NativeNode): void {
+  /** Handles node unlink (`setUnlinkSink`), receiving the former `prevParent` captured before `node.parent` was cleared. */
+  onUnlink(node: NativeNode, prevParent: NativeNode | null = node.parent): void {
     this.purgeUnmountedSubtree(node);
-    const anc = this.nearestNativeRecord(node.parent);
+    const anc = this.nearestNativeRecord(prevParent);
     if (anc) {
       if (anc.kind === Kind.Text) anc.textDirty = true;
       else anc.childrenDirty = true;
@@ -1064,8 +1096,13 @@ export class DirectHost {
         const isReadySpan = this.virtualSpanTagByNode.has(entry.node) && this.committedVirtualSpans.has(entry.node);
         if (isReadyNode || isReadySpan) {
           ready.push(entry.fn);
+          const c = (this.pendingRefOpCounts.get(entry.node) ?? 1) - 1;
+          if (c <= 0) this.pendingRefOpCounts.delete(entry.node);
+          else this.pendingRefOpCounts.set(entry.node, c);
         } else if (this.isLiveNode(entry.node)) {
           remaining.push(entry);
+        } else {
+          this.pendingRefOpCounts.delete(entry.node);
         }
       }
       this.pendingRefOps.length = 0;
@@ -2293,19 +2330,25 @@ export class DirectHost {
     }
     this.virtualSpanNodeByTag.set(spanTag, ch);
     this.virtualSpanOwner.set(ch, owner);
-    ch.hostState = {
-      tag: spanTag,
-      viewName: "RCTVirtualText",
-      props: {
-        ...attrs,
-        style: {
-          ...spanStyle,
-          color: argbToCssHex(spanInherited.color),
-          fontSize: spanInherited.fontSizeDp,
-          fontWeight: String(spanInherited.fontWeight),
-        },
-      },
-    };
+    // Record lightweight metadata for lazy `readHostState()` instead of eagerly cloning props/style on every flush.
+    const existingMeta = this.virtualSpanHostMeta.get(ch);
+    if (existingMeta) {
+      existingMeta.tag = spanTag;
+      existingMeta.attrs = attrs;
+      existingMeta.style = spanStyle;
+      existingMeta.color = spanInherited.color;
+      existingMeta.fontSizeDp = spanInherited.fontSizeDp;
+      existingMeta.fontWeight = spanInherited.fontWeight;
+    } else {
+      this.virtualSpanHostMeta.set(ch, {
+        tag: spanTag,
+        attrs,
+        style: spanStyle,
+        color: spanInherited.color,
+        fontSizeDp: spanInherited.fontSizeDp,
+        fontWeight: spanInherited.fontWeight,
+      });
+    }
     if (!owner.inlineSpanTags) owner.inlineSpanTags = [spanTag];
     else owner.inlineSpanTags.push(spanTag);
     if (!owner.inlineSpanNodes) owner.inlineSpanNodes = [ch];
@@ -2361,19 +2404,16 @@ export class DirectHost {
         fn(spanTag, null);
         return;
       }
-      this.pendingRefOps.push({
-        node,
-        fn: () => {
-          const liveRec = this.nodeMap.get(node);
-          if (liveRec && liveRec.committedOnCore) {
-            fn(liveRec.tag, liveRec);
-            return;
-          }
-          const liveSpan = this.virtualSpanTagByNode.get(node);
-          if (liveSpan !== undefined && this.committedVirtualSpans.has(node)) {
-            fn(liveSpan, null);
-          }
-        },
+      this.enqueuePendingRefOp(node, () => {
+        const liveRec = this.nodeMap.get(node);
+        if (liveRec && liveRec.committedOnCore) {
+          fn(liveRec.tag, liveRec);
+          return;
+        }
+        const liveSpan = this.virtualSpanTagByNode.get(node);
+        if (liveSpan !== undefined && this.committedVirtualSpans.has(node)) {
+          fn(liveSpan, null);
+        }
       });
     };
     const getTag = () => {
@@ -2391,13 +2431,10 @@ export class DirectHost {
         return () => {};
       }
       let cancelled = false;
-      this.pendingRefOps.push({
-        node,
-        fn: () => {
-          if (cancelled) return;
-          const nextTag = getTag();
-          if (nextTag > 0) fn(nextTag);
-        },
+      this.enqueuePendingRefOp(node, () => {
+        if (cancelled) return;
+        const nextTag = getTag();
+        if (nextTag > 0) fn(nextTag);
       });
       return () => {
         cancelled = true;

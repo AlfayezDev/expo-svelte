@@ -1296,7 +1296,17 @@ var xcodeViteBegin = "# Svelte native: Vite 8 / Rolldown bundler (generated, do 
 var xcodeViteEnd = "# Svelte native: end of Vite 8 / Rolldown bundler";
 var libraryPackage = "expo-svelte";
 var escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var defaultAndroidFeatureFlags = { disableViewPreallocationAndroid: true, enablePreparedTextLayout: true };
+var defaultAndroidFeatureFlags = {
+  disableViewPreallocationAndroid: true,
+  disableImageViewPreallocationAndroid: true,
+  disableIdleEventDispatchFrameCallbackRearmAndroid: true,
+  disableIdleMountItemFrameCallbackRearmAndroid: true,
+  // RN 0.89 defaults cxxNativeAnimatedEnabled=true, which short-circuits
+  // disableIdleMountItemFrameCallbackRearmAndroid in FabricUIManager$DispatchUIFrameCallback
+  // and keeps waking the UI thread at 90/120 Hz forever even while idle (simpleperf proven).
+  cxxNativeAnimatedEnabled: false,
+  enablePreparedTextLayout: true
+};
 function androidFeatureFlagsFor(options) {
   return {
     ...defaultAndroidFeatureFlags,

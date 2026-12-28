@@ -101,11 +101,15 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
 
   /** Shown or on its way in: takes touches, the back key and accessibility focus. */
   val active: Boolean get() = phase.active
+  /** Attached on screen (including `LEAVING`): continues absorbing Back until `detach()` completes. */
+  val holdsBack: Boolean get() = phase.holdsBack
   val isTransparentModal: Boolean get() = transparent
 
   private val backCallback = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
-      ViewEvents.modal(owner.node.tag, ViewEvents.MODAL_REQUEST_CLOSE)
+      // Absorb duplicate Back presses while `LEAVING` without re-emitting MODAL_REQUEST_CLOSE
+      // or letting Back fall through to underlying stacks / `Activity.finish()`.
+      if (phase.active) ViewEvents.modal(owner.node.tag, ViewEvents.MODAL_REQUEST_CLOSE)
     }
   }
 
@@ -169,10 +173,12 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
       }
       ModalLayout.Step.RETURN -> {
         // Shown again while still leaving: it is in front of anything shown since, and its key handler runs first again.
+        // Re-register any inner EngineStack callbacks after this modal so inner screens still pop before closing the modal.
         node.pointer = 0
         backCallback.isEnabled = true
         root.bringLayerToFront(this)
         registerBack()
+        EngineStack.reRegisterBackCallbacksWithin(this)
         if (animated) animateTo(1f) else { cancelAnimation(); setProgress(1f) }
         announce()
         releaseFocusBelow()
@@ -185,12 +191,12 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
   fun hide() {
     when (phase.hide(animationType != ModalLayout.ANIMATION_NONE)) {
       ModalLayout.Step.LEAVE -> {
-        stopListening()
+        stopListening(disableBack = false)
         animateTo(0f)
         EngineStack.refreshBackCallbacks()
       }
       ModalLayout.Step.DETACH -> {
-        stopListening()
+        stopListening(disableBack = true)
         detach(true)
       }
       else -> {}
@@ -200,14 +206,14 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
   /** The host was deleted: off at once, nobody is told. */
   fun drop() {
     if (!phase.drop()) return
-    stopListening()
+    stopListening(disableBack = true)
     detach(false)
   }
 
-  /** From here on the layer takes no touch and no key; what is below is reachable again. */
-  private fun stopListening() {
+  /** From here on the layer takes no touch (and optionally no key once detached). */
+  private fun stopListening(disableBack: Boolean) {
     node.pointer = 1
-    backCallback.isEnabled = false
+    if (disableBack) backCallback.isEnabled = false
     // A focused input of the modal takes its keyboard with it, as closing the dialog's window did.
     if (findFocus() != null) {
       (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(windowToken, 0)
@@ -226,6 +232,7 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
   }
 
   private fun detach(dismissed: Boolean) {
+    backCallback.isEnabled = false
     cancelAnimation()
     viewTreeObserver.removeOnPreDrawListener(firstFrame)
     root.removeLayer(this)

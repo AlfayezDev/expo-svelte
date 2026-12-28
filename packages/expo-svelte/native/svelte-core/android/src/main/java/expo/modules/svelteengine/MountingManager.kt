@@ -152,6 +152,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private val reclaimLock = Any()
   private var reclaimedRing = IntArray(RECLAIM_RING_CAP)
   private var reclaimedCount = 0
+  private var batchReclaimedSlots = IntArray(64)
+  private var batchReclaimedCount = 0
   private val heldDirectViews = ArrayList<View>(8)
 
   private fun enqueueReclaimedSlot(slot: Int) {
@@ -160,6 +162,29 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         reclaimedRing = reclaimedRing.copyOf(reclaimedRing.size shl 1)
       }
       reclaimedRing[reclaimedCount++] = slot
+    }
+  }
+
+  private fun bufferBatchReclaimedSlot(slot: Int) {
+    if (batchReclaimedCount == batchReclaimedSlots.size) {
+      batchReclaimedSlots = batchReclaimedSlots.copyOf(batchReclaimedSlots.size shl 1)
+    }
+    batchReclaimedSlots[batchReclaimedCount++] = slot
+  }
+
+  private fun flushBatchReclaimedSlots() {
+    val n = batchReclaimedCount
+    if (n == 0) return
+    batchReclaimedCount = 0
+    synchronized(reclaimLock) {
+      val needed = reclaimedCount + n
+      if (needed > reclaimedRing.size) {
+        var newCap = reclaimedRing.size
+        while (newCap < needed) newCap = newCap shl 1
+        reclaimedRing = reclaimedRing.copyOf(newCap)
+      }
+      System.arraycopy(batchReclaimedSlots, 0, reclaimedRing, reclaimedCount, n)
+      reclaimedCount = needed
     }
   }
 
@@ -526,11 +551,56 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         val node = (view as? EngineNode)?.node
         val slot = node?.exitingSlot ?: -1
         if (node != null) node.exitingSlot = -1
-        if (slot >= 0) enqueueReclaimedSlot(slot)
-        heldDirectViews.removeAt(i)
+        if (slot >= 0) bufferBatchReclaimedSlot(slot)
+        val last = heldDirectViews.size - 1
+        if (i != last) heldDirectViews[i] = heldDirectViews[last]
+        heldDirectViews.removeAt(last)
       }
       i--
     }
+    flushBatchReclaimedSlots()
+  }
+
+  private fun classifyDescendantDelete(view: View, parent: ViewGroup): Boolean {
+    val attached = view.isAttachedToWindow
+    if (attached) {
+      var p: View? = parent
+      while (p != null) {
+        if (p is EngineScreen && p.leaving && (p.parent as? EngineStack)?.isAttachedToWindow == true) {
+          return StackRules.shouldDetachDescendantOnDelete(
+            attachedToWindow = true,
+            ancestorScreenLeavingAttached = true,
+            parentAlreadyDeleted = false,
+            ancestorScreenDeadDetached = false,
+          )
+        }
+        p = p.parent as? View
+      }
+      return true
+    }
+    val parentTag = (parent as? EngineNode)?.node?.tag ?: 0
+    val parentDeleted = parentTag != 0 && getView(parentTag) !== parent
+    if (parentDeleted) {
+      return StackRules.shouldDetachDescendantOnDelete(
+        attachedToWindow = false,
+        ancestorScreenLeavingAttached = false,
+        parentAlreadyDeleted = true,
+        ancestorScreenDeadDetached = false,
+      )
+    }
+    var p: View? = parent
+    while (p != null) {
+      if (p is EngineScreen && (p.leaving || p.exited)) {
+        return StackRules.shouldDetachDescendantOnDelete(
+          attachedToWindow = false,
+          ancestorScreenLeavingAttached = false,
+          parentAlreadyDeleted = false,
+          ancestorScreenDeadDetached = true,
+        )
+      }
+      p = p.parent as? View
+    }
+    return true
   }
 
   private fun scheduleSweep() {
@@ -603,12 +673,18 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               if (view is EngineStack) {
                 view.teardownAllForDelete()
               }
-              val detachNow = StackRules.shouldDetachOnDelete(
-                isScreen = view is EngineScreen,
-                parentIsStack = parent is EngineStack,
-                screenLeaving = (view as? EngineScreen)?.leaving == true,
-                stackAttached = parent?.isAttachedToWindow == true,
-              )
+              val detachNow = if (view is EngineScreen) {
+                StackRules.shouldDetachOnDelete(
+                  isScreen = true,
+                  parentIsStack = parent is EngineStack,
+                  screenLeaving = view.leaving,
+                  stackAttached = parent?.isAttachedToWindow == true,
+                )
+              } else if (parent != null) {
+                classifyDescendantDelete(view, parent)
+              } else {
+                false
+              }
               if (detachNow) {
                 if (view is EngineScreen && parent is EngineStack) {
                   parent.cancelAndDetachForDelete(view)
@@ -634,8 +710,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
                 st.reanimated = null
               }
               viewsDeleted++
-              // A text queued for a rebuild keeps its marker until the rebuild; forget it before the pool clears it.
-              if (view is EngineText && view.builtWidth == -1) dirtyTexts.remove(view)
+              // O(1) delete cancellation: clears the batch generation stamp so the rebuild pass skips it.
+              if (view is EngineText) view.dirtyTextBatchGen = 0
               if (view is EngineList) {
                 dirtyLists.remove(view)
                 view.destroy()
@@ -648,14 +724,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
                   node.exitingSlot = slot
                   heldDirectViews.add(view)
                 } else {
-                  enqueueReclaimedSlot(slot)
+                  bufferBatchReclaimedSlot(slot)
                 }
                 scheduleSweep()
               } else {
-                enqueueReclaimedSlot(slot)
+                bufferBatchReclaimedSlot(slot)
               }
             } else if (DirectHandle.isDirectTag(tag)) {
-              enqueueReclaimedSlot(DirectHandle.slotOf(tag))
+              bufferBatchReclaimedSlot(DirectHandle.slotOf(tag))
             }
             deleteNs += System.nanoTime() - d0
             delete++
@@ -756,6 +832,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       try {
         for (k in 0 until dirtyTexts.size) {
           val t = dirtyTexts[k]
+          if (t.dirtyTextBatchGen != batchSeq) continue
+          t.dirtyTextBatchGen = 0
           t.rebuild()
         }
       } finally {
@@ -774,6 +852,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     } catch (t: Throwable) {
       Log.e("SvelteEngine", "MountingManager.apply failed at opIndex=$i surface=$surfaceId", t)
     } finally {
+      flushBatchReclaimedSlots()
+      for (k in 0 until dirtyTexts.size) dirtyTexts[k].dirtyTextBatchGen = 0
       dirtyTexts.clear()
       dirtyLists.clear()
       for (k in 0 until dirtyLayouts.size) {
@@ -850,7 +930,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
 
   private fun markDirty(t: EngineText) {
     t.builtWidth = -1
-    if (!dirtyTexts.contains(t)) dirtyTexts.add(t)
+    if (t.dirtyTextBatchGen != layoutBatchSeq) {
+      t.dirtyTextBatchGen = layoutBatchSeq
+      dirtyTexts.add(t)
+    }
   }
 
   private fun markListDirty(list: EngineList) {

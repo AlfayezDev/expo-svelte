@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
@@ -31,6 +32,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
@@ -53,12 +56,68 @@ object ImageLoader {
     override fun sizeOf(key: String, value: LoadedImage) = value.bitmap.allocationByteCount
   }
 
+  internal class InFlightTask(val key: String) {
+    val listeners = ArrayList<(LoadedImage?, String?) -> Unit>(2)
+    val cancelled = AtomicBoolean(false)
+    @Volatile var future: Future<*>? = null
+  }
+
+  /** Cancellable subscription returned by [load]; cancels the shared worker task once the last listener detaches. */
+  class CancelToken internal constructor(
+    private val task: InFlightTask,
+    private val listener: (LoadedImage?, String?) -> Unit,
+  ) {
+    private var done = false
+
+    fun cancel() {
+      if (done) return
+      done = true
+      var futureToCancel: Future<*>? = null
+      synchronized(inFlightLock) {
+        task.listeners.remove(listener)
+        if (ImageCacheRules.shouldCancelInFlightTask(task.listeners.size)) {
+          if (inFlight[task.key] === task) inFlight.remove(task.key)
+          task.cancelled.set(true)
+          futureToCancel = task.future
+        }
+      }
+      futureToCancel?.cancel(false)
+    }
+  }
+
   private val inFlightLock = Any()
-  private val inFlight = HashMap<String, ArrayList<(LoadedImage?, String?) -> Unit>>()
+  private val inFlight = HashMap<String, InFlightTask>()
 
   private val diskLock = Any()
-  private val pinnedDiskNames = HashSet<String>()
+  private val pinnedDiskCounts = HashMap<String, Int>()
+  private val evictingDiskNames = HashSet<String>()
+  private val evictionRunning = AtomicBoolean(false)
   private val diskWriteCounter = AtomicInteger(0)
+
+  private fun tryPinDisk(name: String): Boolean = synchronized(diskLock) {
+    if (name in evictingDiskNames) return false
+    pinnedDiskCounts[name] = (pinnedDiskCounts[name] ?: 0) + 1
+    true
+  }
+
+  private fun unpinDisk(name: String) = synchronized(diskLock) {
+    val next = (pinnedDiskCounts[name] ?: 0) - 1
+    if (next <= 0) pinnedDiskCounts.remove(name) else pinnedDiskCounts[name] = next
+  }
+
+  private fun snapshotPinnedNames(): Set<String> = synchronized(diskLock) {
+    if (pinnedDiskCounts.isEmpty()) emptySet() else HashSet(pinnedDiskCounts.keys)
+  }
+
+  private fun tryBeginEvict(name: String): Boolean = synchronized(diskLock) {
+    if (pinnedDiskCounts.containsKey(name) || name in evictingDiskNames) return false
+    evictingDiskNames.add(name)
+    true
+  }
+
+  private fun endEvict(name: String) = synchronized(diskLock) {
+    evictingDiskNames.remove(name)
+  }
 
   fun key(uri: String, w: Int, h: Int): String =
     memoryKey(uri, null, w, h, ImageCacheRules.DECODE_ARGB)
@@ -81,11 +140,16 @@ object ImageLoader {
     val appCtx = context.applicationContext
     executor.execute {
       var ok = true
-      synchronized(diskLock) {
-        val dir = File(appCtx.cacheDir, DISK_DIR_NAME)
-        if (dir.exists()) {
-          dir.listFiles()?.forEach { file ->
-            if (file.name !in pinnedDiskNames && !file.delete()) ok = false
+      val dir = File(appCtx.cacheDir, DISK_DIR_NAME)
+      if (dir.exists()) {
+        dir.listFiles()?.forEach { file ->
+          val name = file.name
+          if (tryBeginEvict(name)) {
+            try {
+              if (!file.delete() && file.exists()) ok = false
+            } finally {
+              endEvict(name)
+            }
           }
         }
       }
@@ -111,11 +175,21 @@ object ImageLoader {
       val ok = try {
         val identity = ImageCacheRules.cacheIdentity(uri, cacheKey)
         if (ImageCacheRules.isRemoteHttp(uri) && ImageCacheRules.canWriteDisk(policy)) {
-          val cachedFile = File(diskDir(appCtx), ImageCacheRules.diskFileName(identity))
-          if (cachedFile.exists() && cachedFile.length() > 0L) {
-            cachedFile.setLastModified(System.currentTimeMillis())
-          } else {
-            val bytes = readBytes(appCtx, uri, headers)
+          val name = ImageCacheRules.diskFileName(identity)
+          var hitDisk = false
+          if (tryPinDisk(name)) {
+            try {
+              val cachedFile = File(diskDir(appCtx), name)
+              if (cachedFile.exists() && cachedFile.length() > 0L) {
+                cachedFile.setLastModified(System.currentTimeMillis())
+                hitDisk = true
+              }
+            } finally {
+              unpinDisk(name)
+            }
+          }
+          if (!hitDisk) {
+            val bytes = readBytes(appCtx, uri, headers) ?: ByteArray(0)
             writeDiskBytes(appCtx, identity, bytes)
           }
           if (ImageCacheRules.canWriteMemory(policy)) {
@@ -143,13 +217,12 @@ object ImageLoader {
   }
 
   /** Convenience overload for internal chrome icons (`EngineToolbar`, `EngineTabIcon`). */
-  fun load(context: Context, uri: String, headers: Array<String>?, w: Int, h: Int, done: (LoadedImage?, String?) -> Unit) {
+  fun load(context: Context, uri: String, headers: Array<String>?, w: Int, h: Int, done: (LoadedImage?, String?) -> Unit): CancelToken =
     load(context, uri, headers, null, ImageCacheRules.CACHE_MEMORY_DISK, ImageCacheRules.DECODE_ARGB, w, h, done)
-  }
 
   /**
-   * Loads [uri] decoded to roughly [w] x [h] with in-flight request deduplication.
-   * [done] runs on the main thread with the image or an error message.
+   * Loads [uri] decoded to roughly [w] x [h] with in-flight request deduplication and refcounted cancellation.
+   * [done] runs on the main thread with the image or an error message unless cancelled before delivery.
    */
   fun load(
     context: Context,
@@ -161,63 +234,78 @@ object ImageLoader {
     w: Int,
     h: Int,
     done: (LoadedImage?, String?) -> Unit,
-  ) {
+  ): CancelToken {
     val appCtx = context.applicationContext
     val policy = ImageCacheRules.normalizePolicy(cachePolicy)
     val key = memoryKey(uri, cacheKey, w, h, decodeFormat)
 
     // Coalesce concurrent callers requesting the exact same decoded image key.
-    val shouldStart = synchronized(inFlightLock) {
+    var shouldStart = false
+    val task = synchronized(inFlightLock) {
       val existing = inFlight[key]
-      if (existing != null) {
-        existing.add(done)
-        false
+      if (existing != null && !existing.cancelled.get()) {
+        existing.listeners.add(done)
+        existing
       } else {
-        inFlight[key] = ArrayList<(LoadedImage?, String?) -> Unit>(2).also { it.add(done) }
-        true
+        val created = InFlightTask(key).also { it.listeners.add(done) }
+        inFlight[key] = created
+        shouldStart = true
+        created
       }
     }
-    if (!shouldStart) return
+    val token = CancelToken(task, done)
+    if (!shouldStart) return token
 
-    executor.execute {
+    val future = executor.submit {
+      if (task.cancelled.get()) return@submit
       var result: LoadedImage? = null
       var error: String? = null
       try {
-        result = decode(appCtx, uri, headers, cacheKey, policy, decodeFormat, w, h)
+        result = decode(appCtx, uri, headers, cacheKey, policy, decodeFormat, w, h, task.cancelled)
+        if (task.cancelled.get()) return@submit
         if (result == null) {
           error = "Could not decode image"
         } else if (ImageCacheRules.canWriteMemory(policy)) {
           synchronized(memoryCache) { memoryCache.put(key, result) }
         }
       } catch (t: Throwable) {
+        if (task.cancelled.get()) return@submit
         error = t.message ?: t.javaClass.simpleName
       }
-      val listeners = synchronized(inFlightLock) { inFlight.remove(key) }
+      val listeners = synchronized(inFlightLock) {
+        if (inFlight[key] === task) inFlight.remove(key)
+        if (task.cancelled.get() || task.listeners.isEmpty()) null else ArrayList(task.listeners)
+      }
       if (listeners != null) {
         main.post {
           for (i in 0 until listeners.size) listeners[i](result, error)
         }
       }
     }
+    var cancelNow = false
+    synchronized(inFlightLock) {
+      task.future = future
+      cancelNow = task.cancelled.get()
+    }
+    if (cancelNow) future.cancel(false)
+    return token
   }
 
   private fun diskDir(context: Context): File = File(context.cacheDir, DISK_DIR_NAME)
 
   private fun readDiskBytes(context: Context, identity: String): ByteArray? {
     val name = ImageCacheRules.diskFileName(identity)
+    if (!tryPinDisk(name)) return null
     val file = File(diskDir(context), name)
-    synchronized(diskLock) {
-      if (!file.exists() || file.length() <= 0L) return null
-      pinnedDiskNames.add(name)
-    }
     return try {
-      val bytes = FileInputStream(file).use { it.readAllBytes2() }
+      if (!file.exists() || file.length() <= 0L) return null
+      val bytes = FileInputStream(file).use { it.readAllBytes2() } ?: return null
       file.setLastModified(System.currentTimeMillis())
       if (bytes.isNotEmpty()) bytes else null
     } catch (_: IOException) {
       null
     } finally {
-      synchronized(diskLock) { pinnedDiskNames.remove(name) }
+      unpinDisk(name)
     }
   }
 
@@ -225,13 +313,11 @@ object ImageLoader {
     if (bytes.isEmpty()) return
     val dir = diskDir(context)
     val name = ImageCacheRules.diskFileName(identity)
+    if (!tryPinDisk(name)) return
     val target = File(dir, name)
-    synchronized(diskLock) {
-      if (!dir.exists()) dir.mkdirs()
-      pinnedDiskNames.add(name)
-    }
     val tmp = File(dir, "$name.tmp.${Process.myTid()}")
     try {
+      if (!dir.exists()) dir.mkdirs()
       FileOutputStream(tmp).use { it.write(bytes) }
       if (!tmp.renameTo(target)) {
         target.delete()
@@ -240,7 +326,7 @@ object ImageLoader {
     } catch (_: IOException) {
       tmp.delete()
     } finally {
-      synchronized(diskLock) { pinnedDiskNames.remove(name) }
+      unpinDisk(name)
     }
     if (diskWriteCounter.incrementAndGet() % EVICT_CHECK_INTERVAL == 0) {
       evictDiskIfNeeded(dir)
@@ -248,7 +334,10 @@ object ImageLoader {
   }
 
   private fun evictDiskIfNeeded(dir: File) {
-    synchronized(diskLock) {
+    // Run filesystem scan, stat collection, and deletes strictly outside `diskLock` so other
+    // SvelteEngineImage worker threads never stall behind 180ms+ eviction I/O.
+    if (!evictionRunning.compareAndSet(false, true)) return
+    try {
       val files = dir.listFiles() ?: return
       val entries = ArrayList<ImageCacheRules.DiskEntry>(files.size)
       for (f in files) {
@@ -256,8 +345,17 @@ object ImageLoader {
           entries.add(ImageCacheRules.DiskEntry(f.name, f.length(), f.lastModified()))
         }
       }
-      val victims = ImageCacheRules.planDiskEviction(entries, pinnedNames = pinnedDiskNames)
-      for (victim in victims) File(dir, victim).delete()
+      val victims = ImageCacheRules.planDiskEviction(entries, pinnedNames = snapshotPinnedNames())
+      for (victim in victims) {
+        if (!tryBeginEvict(victim)) continue
+        try {
+          File(dir, victim).delete()
+        } finally {
+          endEvict(victim)
+        }
+      }
+    } finally {
+      evictionRunning.set(false)
     }
   }
 
@@ -270,25 +368,30 @@ object ImageLoader {
     decodeFormat: Int,
     w: Int,
     h: Int,
+    cancelled: AtomicBoolean? = null,
   ): LoadedImage? {
+    if (cancelled?.get() == true) return null
     val resId = if (uri.startsWith("res:/") || !uri.contains(':') && !uri.startsWith("/")) resourceId(context, uri) else 0
     val bytes: ByteArray? = if (resId == 0) {
       val identity = ImageCacheRules.cacheIdentity(uri, cacheKey)
       val remote = ImageCacheRules.isRemoteHttp(uri)
       val fromDisk = if (remote && ImageCacheRules.canReadDisk(cachePolicy)) readDiskBytes(context, identity) else null
+      if (cancelled?.get() == true) return null
       if (fromDisk != null) {
         fromDisk
       } else {
-        val fetched = readBytes(context, uri, headers)
+        val fetched = readBytes(context, uri, headers, cancelled) ?: return null
         if (remote && ImageCacheRules.canWriteDisk(cachePolicy)) writeDiskBytes(context, identity, fetched)
         fetched
       }
     } else null
 
+    if (cancelled?.get() == true) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     if (resId != 0) BitmapFactory.decodeResource(context.resources, resId, bounds)
     else BitmapFactory.decodeByteArray(bytes!!, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    if (cancelled?.get() == true) return null
 
     val reqW = ImageCacheRules.bucketDimension(w)
     val reqH = ImageCacheRules.bucketDimension(h)
@@ -298,9 +401,36 @@ object ImageLoader {
         inPreferredConfig = Bitmap.Config.RGB_565
       }
     }
-    val bmp = if (resId != 0) BitmapFactory.decodeResource(context.resources, resId, opts)
+    val rawBmp = if (resId != 0) BitmapFactory.decodeResource(context.resources, resId, opts)
     else BitmapFactory.decodeByteArray(bytes!!, 0, bytes.size, opts)
-    return bmp?.let { LoadedImage(it, bounds.outWidth, bounds.outHeight) }
+    if (rawBmp == null || cancelled?.get() == true) {
+      rawBmp?.recycle()
+      return null
+    }
+    val orientation = if (bytes != null) ImageCacheRules.parseJpegExifOrientation(bytes) else 1
+    val oriented = applyExifOrientation(rawBmp, orientation)
+    val swap = ImageCacheRules.exifDimensionsSwapped(orientation)
+    val srcW = if (swap) bounds.outHeight else bounds.outWidth
+    val srcH = if (swap) bounds.outWidth else bounds.outHeight
+    return LoadedImage(oriented, srcW, srcH)
+  }
+
+  private fun applyExifOrientation(bmp: Bitmap, orientation: Int): Bitmap {
+    if (orientation !in 2..8) return bmp
+    val m = Matrix()
+    when (orientation) {
+      2 -> m.setScale(-1f, 1f)
+      3 -> m.setRotate(180f)
+      4 -> { m.setRotate(180f); m.postScale(-1f, 1f) }
+      5 -> { m.setRotate(90f); m.postScale(-1f, 1f) }
+      6 -> m.setRotate(90f)
+      7 -> { m.setRotate(-90f); m.postScale(-1f, 1f) }
+      8 -> m.setRotate(-90f)
+      else -> return bmp
+    }
+    val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+    if (rotated !== bmp) bmp.recycle()
+    return rotated
   }
 
   /** `res:/<id>` or a bare drawable name, as React Native's ResourceDrawableIdHelper resolves them. */
@@ -310,7 +440,8 @@ object ImageLoader {
     return context.resources.getIdentifier(name.lowercase().replace('-', '_'), "drawable", context.packageName)
   }
 
-  private fun readBytes(context: Context, uri: String, headers: Array<String>?): ByteArray {
+  private fun readBytes(context: Context, uri: String, headers: Array<String>?, cancelled: AtomicBoolean? = null): ByteArray? {
+    if (cancelled?.get() == true) return null
     return when {
       ImageCacheRules.isRemoteHttp(uri) -> {
         val c = URL(uri).openConnection() as HttpURLConnection
@@ -324,7 +455,7 @@ object ImageLoader {
           }
           val code = c.responseCode
           if (code !in 200..299) throw java.io.IOException("HTTP $code")
-          c.inputStream.use { it.readAllBytes2() }
+          c.inputStream.use { it.readAllBytes2(cancelled) }
         } finally {
           c.disconnect()
         }
@@ -335,19 +466,20 @@ object ImageLoader {
         val body = uri.substring(comma + 1)
         if (meta.endsWith(";base64")) Base64.decode(body, Base64.DEFAULT) else java.net.URLDecoder.decode(body, "UTF-8").toByteArray(Charsets.ISO_8859_1)
       }
-      uri.startsWith("asset:/") -> context.assets.open(uri.removePrefix("asset:/").trimStart('/')).use { it.readAllBytes2() }
-      uri.startsWith("file://") -> FileInputStream(File(java.net.URI(uri))).use { it.readAllBytes2() }
-      uri.startsWith("/") -> FileInputStream(File(uri)).use { it.readAllBytes2() }
+      uri.startsWith("asset:/") -> context.assets.open(uri.removePrefix("asset:/").trimStart('/')).use { it.readAllBytes2(cancelled) }
+      uri.startsWith("file://") -> FileInputStream(File(java.net.URI(uri))).use { it.readAllBytes2(cancelled) }
+      uri.startsWith("/") -> FileInputStream(File(uri)).use { it.readAllBytes2(cancelled) }
       uri.startsWith("content://") || uri.startsWith("android.resource://") ->
-        context.contentResolver.openInputStream(android.net.Uri.parse(uri))!!.use { it.readAllBytes2() }
+        context.contentResolver.openInputStream(android.net.Uri.parse(uri))!!.use { it.readAllBytes2(cancelled) }
       else -> throw java.io.IOException("Unsupported image uri scheme")
     }
   }
 
-  private fun InputStream.readAllBytes2(): ByteArray {
+  private fun InputStream.readAllBytes2(cancelled: AtomicBoolean? = null): ByteArray? {
     val out = ByteArrayOutputStream(32 * 1024)
     val buf = ByteArray(16 * 1024)
     while (true) {
+      if (cancelled?.get() == true) return null
       val n = read(buf)
       if (n < 0) break
       out.write(buf, 0, n)
@@ -374,12 +506,18 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
   private var loadedKey: String? = null
   private var loadedIdentity: String? = null
   private var requested: String? = null
+  private var activeLoad: ImageLoader.CancelToken? = null
   private var generation = 0
   private var current: LoadedImage? = null
   private var repeat = false
   private var radius = 0f
   /** The view clips to its own outline (the image only has a radius and no box drawables of its own). */
   private var outlined = false
+
+  private fun cancelActiveLoad() {
+    activeLoad?.cancel()
+    activeLoad = null
+  }
 
   init {
     scaleType = ScaleType.FIT_XY
@@ -394,6 +532,7 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
   /** Drops image state so the view can be reused via [ViewPool] without re-allocating `ImageView`. */
   fun clearForReuse() {
     animate().cancel()
+    cancelActiveLoad()
     generation++
     uri = null
     headers = null
@@ -425,8 +564,15 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
    */
   override fun onTouchEvent(event: MotionEvent): Boolean = isClickable
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (uri != null && loadedKey == null && requested == null) maybeLoad()
+  }
+
   override fun onDetachedFromWindow() {
     animate().cancel()
+    cancelActiveLoad()
+    requested = null
     if (alpha != node.baseOpacity) alpha = node.baseOpacity
     super.onDetachedFromWindow()
   }
@@ -514,6 +660,7 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
       loadedKey = null
       loadedIdentity = null
       requested = null
+      cancelActiveLoad()
       generation++
       if (clearNow) {
         animate().cancel()
@@ -573,7 +720,8 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
         }
       }
     }
-    ImageLoader.load(context, u, headers, cacheKey, cachePolicy, decodeFormat, w, h) { img, err ->
+    cancelActiveLoad()
+    activeLoad = ImageLoader.load(context, u, headers, cacheKey, cachePolicy, decodeFormat, w, h) { img, err ->
       finish(gen, key, identity, u, img, err, fromMemoryCache = false)
     }
   }
@@ -588,6 +736,7 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
     fromMemoryCache: Boolean,
   ) {
     if (gen != generation) return // superseded by a newer source or size
+    activeLoad = null
     requested = null
     if (img != null) {
       loadedKey = key

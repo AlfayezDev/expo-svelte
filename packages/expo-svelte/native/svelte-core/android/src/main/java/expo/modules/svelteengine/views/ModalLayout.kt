@@ -79,6 +79,12 @@ object ModalLayout {
     /** The layer takes touches, the back key and accessibility focus: shown or on its way in. */
     val active: Boolean get() = state == State.ENTERING || state == State.SHOWN
 
+    /**
+     * True while the modal layer is attached on screen (including `LEAVING`) and must absorb back presses
+     * so a second back during the 250 ms exit transition does not fall through to underlying stacks or `Activity.finish()`.
+     */
+    val holdsBack: Boolean get() = state != State.HIDDEN
+
     /** `visible` became true. [animated] is false for animation type none. */
     fun show(animated: Boolean): Step = when (state) {
       State.HIDDEN -> { state = if (animated) State.ENTERING else State.SHOWN; Step.ATTACH }
