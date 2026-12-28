@@ -566,6 +566,18 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
     } else {
       setImageBitmap(img.bitmap)
     }
+    // An icon inside an INVISIBLE unselected EngineTab already carries PFLAG_INVALIDATED, so
+    // View.invalidateInternal() suppresses onDescendantInvalidated; repaint its bar item directly.
+    var p = parent
+    var depth = 0
+    while (p != null && depth < 4) {
+      if (p is EngineTabIcon) {
+        p.notifyBarItem()
+        break
+      }
+      p = p.parent
+      depth++
+    }
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

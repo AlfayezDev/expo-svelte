@@ -42,6 +42,22 @@ class EngineTabIcon(context: Context) : EngineView(context) {
     if (alpha != 0f) alpha = 0f
     if (importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
   }
+
+  // Live snippet icons (including async `<RasterIcon>` images) render inside this hidden host;
+  // mirror layout & descendant invalidations onto the sibling `TabItemView` so the bar repaints.
+  internal fun notifyBarItem() {
+    (parent as? EngineTab)?.item?.invalidate()
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    super.onDescendantInvalidated(child, target)
+    notifyBarItem()
+  }
+
+  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    super.onLayout(changed, l, t, r, b)
+    notifyBarItem()
+  }
 }
 
 /**
@@ -136,6 +152,15 @@ class EngineTab(context: Context) : EngineView(context) {
     setMeasuredDimension(node.w, node.h)
     if (paneHidden) {
       deferredMeasure = true
+      // Keep the tab bar's live icon snippet measured even while the unselected pane content is deferred.
+      iconNode()?.let { icon ->
+        if (icon.node.hasFrame) {
+          icon.measure(
+            MeasureSpec.makeMeasureSpec(icon.node.w, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(icon.node.h, MeasureSpec.EXACTLY),
+          )
+        }
+      }
       return
     }
     deferredMeasure = false
@@ -145,6 +170,12 @@ class EngineTab(context: Context) : EngineView(context) {
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     if (paneHidden) {
       deferredLayout = true
+      iconNode()?.let { icon ->
+        val st = icon.node
+        if (st.hasFrame && (icon.isLayoutRequested || icon.left != st.l || icon.top != st.t || icon.right != st.r || icon.bottom != st.b)) {
+          Frames.place(icon)
+        }
+      }
       return
     }
     deferredLayout = false
