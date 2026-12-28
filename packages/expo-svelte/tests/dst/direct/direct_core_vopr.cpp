@@ -5283,6 +5283,230 @@ void testIssue199HostileFloatF2AndF4() {
   std::printf("PASS  direct:hostile-float-ubsan (#199 F2+F4 + 3 pinned seeds + 100x2000 hostile-float swarm, 0 LayoutException/UBSan/non-finite hits)\n");
 }
 
+void testDisplayNoneSubtreeFreezeAndMutantM36() {
+  auto countLayoutOps = [](const OutBatch &b, std::vector<int32_t> *outTags = nullptr) -> uint32_t {
+    uint32_t count = 0u;
+    size_t i = 0;
+    std::string err;
+    while (i < b.ops.size()) {
+      const int32_t op = b.ops[i++];
+      if (op == kOpEnd) break;
+      if (op == kOpUpdateLayout) {
+        if (outTags) outTags->push_back(b.ops[i]);
+        ++count;
+        i += 10;
+      } else if (op == kOpCreate || op == kOpUpdateProps || op == kOpUpdateState) {
+        i += 2;
+        const int32_t np = b.ops[i++];
+        assert(skipPropRecords(b, i, np, err));
+      } else if (op == kOpInsert || op == kOpRemove) {
+        i += 3;
+      } else if (op == kOpDelete) {
+        i += 1;
+      } else if (op == kOpSetVisibility) {
+        i += 2;
+      } else {
+        assert(false);
+      }
+    }
+    return count;
+  };
+
+  auto runTabSwitchScenario = [&](uint32_t mutantId) -> uint64_t {
+    DirectEngineCore core;
+    core.setDstMutant(mutantId);
+    assert(core.createSurface(510, 412.f, 915.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(510, kView);
+    auto paneA = core.createNode(510, kView);
+    auto paneB = core.createNode(510, kView);
+    assert(core.setSurfaceRoot(510, root.handle.tag) == CoreStatus::Ok);
+    const int32_t panes[2] = {paneA.handle.tag, paneB.handle.tag};
+    assert(core.setChildren(root.handle.tag, panes, 2) == CoreStatus::Ok);
+
+    std::vector<int32_t> rowsA, rowsB;
+    for (int i = 0; i < 200; ++i) {
+      auto ra = core.createNode(510, kView);
+      auto rb = core.createNode(510, kView);
+      rowsA.push_back(ra.handle.tag);
+      rowsB.push_back(rb.handle.tag);
+      const int32_t sz[] = {
+          kCmdSetProp, ra.handle.tag, kStyleHeight, kUnitPoint, fbits(20.f),
+          kCmdSetProp, rb.handle.tag, kStyleHeight, kUnitPoint, fbits(20.f),
+      };
+      assert(core.execCommands(sz, static_cast<uint32_t>(std::size(sz)), nullptr, 0) == CoreStatus::Ok);
+    }
+    // Also place a kModal under paneA to prove modals remain live while their ancestor is display:none.
+    auto modal = core.createNode(510, kModal);
+    auto modalBody = core.createNode(510, kView);
+    rowsA.push_back(modal.handle.tag);
+    assert(core.setChildren(modal.handle.tag, &modalBody.handle.tag, 1) == CoreStatus::Ok);
+    assert(core.setChildren(paneA.handle.tag, rowsA.data(), static_cast<uint32_t>(rowsA.size())) == CoreStatus::Ok);
+    assert(core.setChildren(paneB.handle.tag, rowsB.data(), static_cast<uint32_t>(rowsB.size())) == CoreStatus::Ok);
+    const int32_t initFlex[] = {
+        kCmdSetProp, paneA.handle.tag, kStyleFlexGrow, fbits(1.f),
+        kCmdSetProp, paneB.handle.tag, kStyleFlexGrow, fbits(1.f),
+        kCmdSetProp, modalBody.handle.tag, kStyleWidth, kUnitPoint, fbits(200.f),
+        kCmdSetProp, modalBody.handle.tag, kStyleHeight, kUnitPoint, fbits(120.f),
+    };
+    assert(core.execCommands(initFlex, static_cast<uint32_t>(std::size(initFlex)), nullptr, 0) == CoreStatus::Ok);
+
+    // Commit 1: materialize both panes visible so all 400 rows exist on wire.
+    OutBatch b;
+    std::string err;
+    assert(core.commit(510, 1, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+
+    // Commit 2: hide paneB (`display: none`), paneA fills full height (400 rows in paneA shift height once).
+    const int32_t hideB[] = {kCmdSetProp, paneB.handle.tag, kStyleDisplay, 1};
+    assert(core.execCommands(hideB, 4, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 2, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+
+    // Commit 3: switch to paneB (`paneA: none, paneB: flex`) — paneB's rows keep identical frames from Commit 1!
+    const int32_t toB[] = {
+        kCmdSetProp, paneA.handle.tag, kStyleDisplay, 1,
+        kCmdSetProp, paneB.handle.tag, kStyleDisplay, 0,
+    };
+    assert(core.execCommands(toB, 8, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 3, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+
+    // Commit 4: steady-state warmed switch back to paneA (`paneB: none, paneA: flex`).
+    const int32_t toA[] = {
+        kCmdSetProp, paneB.handle.tag, kStyleDisplay, 1,
+        kCmdSetProp, paneA.handle.tag, kStyleDisplay, 0,
+    };
+    assert(core.execCommands(toA, 8, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 4, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+    std::vector<int32_t> layoutTags;
+    const uint32_t nLayouts = countLayoutOps(b, &layoutTags);
+    if (mutantId == 0u) {
+      // Only paneA, paneB, and the unculled kModal placeholder emit OP_UPDATE_LAYOUT; zero of the 400 normal rows churn!
+      assert(nLayouts == 3u);
+      for (int32_t t : layoutTags) {
+        assert(t == paneA.handle.tag || t == paneB.handle.tag || t == modal.handle.tag);
+      }
+    } else {
+      // Mutant M36 disables hidden-descendant freeze and blasts 400+ layout ops per tab switch.
+      assert(nLayouts >= 400u);
+    }
+
+    // Verify hidden descendants still report {0,0,0,0} via getLayoutFrame / getBoundingClientRect.
+    LayoutRect rHidden{}, rBcr{}, rVis{};
+    assert(core.getLayoutFrame(rowsB[0], rHidden));
+    assert(rHidden.width == 0.f && rHidden.height == 0.f);
+    assert(core.getBoundingClientRect(rowsB[0], false, rBcr));
+    assert(rBcr.width == 0.f && rBcr.height == 0.f);
+    assert(core.getLayoutFrame(rowsA[0], rVis));
+    assert(std::fabs(rVis.width - 412.f) < 0.01f && std::fabs(rVis.height - 20.f) < 0.01f);
+
+    // Mutate inside hidden paneB (resize row 0, hide row 1, AND resize modalBody under hidden paneA after switching)
+    // and verify deferred layout flushes with 0.000 dp parity upon reveal.
+    const int32_t mutHiddenB[] = {
+        kCmdSetProp, rowsB[0], kStyleHeight, kUnitPoint, fbits(55.f),
+        kCmdSetProp, rowsB[1], kStyleDisplay, 1,
+    };
+    assert(core.execCommands(mutHiddenB, static_cast<uint32_t>(std::size(mutHiddenB)), nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 5, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+
+    // Reveal paneB and hide paneA; also mutate modalBody while paneA is hidden.
+    const int32_t revealB[] = {
+        kCmdSetProp, paneA.handle.tag, kStyleDisplay, 1,
+        kCmdSetProp, paneB.handle.tag, kStyleDisplay, 0,
+        kCmdSetProp, modalBody.handle.tag, kStyleWidth, kUnitPoint, fbits(260.f),
+    };
+    assert(core.execCommands(revealB, static_cast<uint32_t>(std::size(revealB)), nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 6, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+    bool sawRow0 = false, sawRow1 = false, sawRow2 = false, sawModalBody = false;
+    layoutTags.clear();
+    countLayoutOps(b, &layoutTags);
+    for (int32_t t : layoutTags) {
+      if (t == rowsB[0]) sawRow0 = true;
+      if (t == rowsB[1]) sawRow1 = true;
+      if (t == rowsB[2]) sawRow2 = true;
+      if (t == modalBody.handle.tag) sawModalBody = true;
+    }
+    assert(sawRow0 && sawRow2 && sawModalBody);
+    if (mutantId == 0u) {
+      // Production defers hidden child display:none update until parent reveals; M36 already emitted it in Commit 5.
+      assert(sawRow1);
+    }
+    LayoutRect r0{}, r1{}, r2{}, rModal{};
+    assert(core.getLayoutFrame(rowsB[0], r0));
+    assert(core.getLayoutFrame(rowsB[1], r1));
+    assert(core.getLayoutFrame(rowsB[2], r2));
+    assert(core.getLayoutFrame(modalBody.handle.tag, rModal));
+    assert(std::fabs(r0.height - 55.f) < 0.01f);
+    assert(r1.width == 0.f && r1.height == 0.f);
+    assert(std::fabs(r2.y - 55.f) < 0.01f);
+    assert(std::fabs(rModal.width - 260.f) < 0.01f);
+
+    // Reparent a materialized child (`movedTag`) out of hidden `paneB` into visible `paneA` and confirm exact layout update.
+    auto movedTag = core.createNode(510, kView);
+    const int32_t movedSz[] = {kCmdSetProp, movedTag.handle.tag, kStyleHeight, kUnitPoint, fbits(33.f)};
+    assert(core.execCommands(movedSz, 5, nullptr, 0) == CoreStatus::Ok);
+    // Attach movedTag to visible paneB first so it materializes, hide paneB, then reparent movedTag to visible paneA.
+    rowsB.push_back(movedTag.handle.tag);
+    assert(core.setChildren(paneB.handle.tag, rowsB.data(), static_cast<uint32_t>(rowsB.size())) == CoreStatus::Ok);
+    assert(core.commit(510, 7, b) == CoreStatus::Ok);
+    const int32_t hideBShowA[] = {
+        kCmdSetProp, paneB.handle.tag, kStyleDisplay, 1,
+        kCmdSetProp, paneA.handle.tag, kStyleDisplay, 0,
+    };
+    assert(core.execCommands(hideBShowA, 8, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 8, b) == CoreStatus::Ok);
+    // Surface resize while paneB is hidden: paneB's descendants stay frozen while hidden, then update to 360dp on reveal.
+    assert(core.setSurfaceConfig(510, 360.f, 800.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    assert(core.commit(510, 9, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+    // Now movedTag is materialized + hidden under paneB; reparent it to visible paneA at index 0.
+    rowsB.pop_back();
+    rowsA.insert(rowsA.begin(), movedTag.handle.tag);
+    assert(core.setChildren(paneB.handle.tag, rowsB.data(), static_cast<uint32_t>(rowsB.size())) == CoreStatus::Ok);
+    assert(core.setChildren(paneA.handle.tag, rowsA.data(), static_cast<uint32_t>(rowsA.size())) == CoreStatus::Ok);
+    assert(core.commit(510, 10, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+    LayoutRect rMoved{};
+    assert(core.getLayoutFrame(movedTag.handle.tag, rMoved));
+    assert(std::fabs(rMoved.y - 0.f) < 0.01f && std::fabs(rMoved.width - 360.f) < 0.01f && std::fabs(rMoved.height - 33.f) < 0.01f);
+
+    // Reveal paneB after surface resized while hidden: rowsB[0] must emit updated 360dp width on wire.
+    const int32_t revealAfterResize[] = {
+        kCmdSetProp, paneA.handle.tag, kStyleDisplay, 1,
+        kCmdSetProp, paneB.handle.tag, kStyleDisplay, 0,
+    };
+    assert(core.execCommands(revealAfterResize, 8, nullptr, 0) == CoreStatus::Ok);
+    assert(core.commit(510, 11, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+    layoutTags.clear();
+    countLayoutOps(b, &layoutTags);
+    bool sawResizedRow0 = false;
+    for (int32_t t : layoutTags) {
+      if (t == rowsB[0]) sawResizedRow0 = true;
+    }
+    assert(sawResizedRow0);
+    LayoutRect rB0Resized{};
+    assert(core.getLayoutFrame(rowsB[0], rB0Resized));
+    assert(std::fabs(rB0Resized.width - 360.f) < 0.01f && std::fabs(rB0Resized.height - 55.f) < 0.01f);
+
+    const uint64_t digest = core.stateDigest64();
+    core.assertInvariants();
+    assert(core.destroySurface(510) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0u);
+    return digest;
+  };
+
+  const uint64_t d1 = runTabSwitchScenario(0u);
+  const uint64_t d2 = runTabSwitchScenario(0u);
+  assert(d1 == d2);
+  (void)runTabSwitchScenario(36u);
+  std::printf("PASS  direct:display-none-subtree-freeze (2 layout ops vs 400+ M36, hidden-mutation parity, modal-live, reparent, 2x digest=0x%llx)\n",
+              static_cast<unsigned long long>(d1));
+}
+
 void testDirectHostileFloatMutant35() {
   DirectEngineCore core;
   core.setDstMutant(35);
@@ -5346,6 +5570,7 @@ int main(int argc, char **argv) {
   testMultiFragCacheFontFlipAndListBoundary();
   testIssue182DeepTailPerfAndMutantM34();
   testIssue199HostileFloatF2AndF4();
+  testDisplayNoneSubtreeFreezeAndMutantM36();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();

@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.MotionEvent
@@ -348,6 +350,7 @@ class NodeState {
   var listItemIndex = -1
   var listItemKey: String? = null
   var listUnplaced = false
+  var listDrawCulled = false
   var swipeRole = 0
   /** Non-negative Direct slot index held while an exiting screen/modal finishes animating before slot reclaim. */
   var exitingSlot = -1
@@ -409,6 +412,7 @@ class NodeState {
     listItemIndex = -1
     listItemKey = null
     listUnplaced = false
+    listDrawCulled = false
     swipeRole = 0
   }
 }
@@ -564,13 +568,34 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
   private var drawOrder = IntArray(0)
   private var hitOrder = IntArray(0)
 
+  private var suppressingVisibilityInvalidate = false
+
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    val bg = background
+    if (bg != null && bg !is Animatable) {
+      suppressingVisibilityInvalidate = true
+      try {
+        super.onVisibilityAggregated(isVisible)
+      } finally {
+        suppressingVisibilityInvalidate = false
+      }
+    } else {
+      super.onVisibilityAggregated(isVisible)
+    }
+  }
+
+  override fun invalidateDrawable(dr: Drawable) {
+    if (suppressingVisibilityInvalidate && dr === background) return
+    super.invalidateDrawable(dr)
+  }
+
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(node.w, node.h)
-    Frames.measureChildren(this)
+    if (visibility != View.GONE) Frames.measureChildren(this)
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-    Frames.layoutChildren(this)
+    if (visibility != View.GONE) Frames.layoutChildren(this)
   }
 
   // `pointerEvents`: none excludes this view and its entire subtree from Android's native touch dispatch (matching HitTest

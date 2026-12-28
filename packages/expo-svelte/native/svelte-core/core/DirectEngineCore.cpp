@@ -153,6 +153,8 @@ void DirectEngineCore::initSlotStorage(uint16_t slot, Kind kind) {
   a.pendingDeleteOnWire = false;
   a.visibilityDirty = false;
   a.hasCulledChildren = false;
+  a.hiddenByAncestor = false;
+  a.deferredHiddenLayout = false;
   a.measuredInCommit = false;
   a.visibility = kVisVisible;
   a.emittedMask = 0;
@@ -245,6 +247,8 @@ void DirectEngineCore::releaseSlotYogaAndAux(uint16_t slot, bool preserveCommitt
   aux_[slot].pendingDeleteOnWire = false;
   aux_[slot].visibilityDirty = false;
   aux_[slot].hasCulledChildren = false;
+  aux_[slot].hiddenByAncestor = false;
+  aux_[slot].deferredHiddenLayout = false;
   aux_[slot].measuredInCommit = false;
   aux_[slot].visibility = kVisVisible;
   aux_[slot].inDirtyList = false;
@@ -1062,6 +1066,7 @@ CoreStatus DirectEngineCore::setTextParagraph(int32_t tag, ParagraphSpec spec) {
       aux_[slot].createdOnWire &&
       aux_[slot].committedLayout.valid &&
       aux_[slot].committedLayout.displayNone == 0 &&
+      !aux_[slot].hiddenByAncestor &&
       (isFixedBoxText(slot) || metricsUnchanged);
   textPool_.at(aux_[slot].textSlab).spec = std::move(spec);
   aux_[slot].lastPreparedHandle = -1;

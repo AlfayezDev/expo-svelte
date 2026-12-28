@@ -45,7 +45,7 @@ bool DirectEngineCore::resolveRelayoutBoundary(
   if (slot == rootSlot) return false;
   if (arena_.stateOf(slot) != SlotState::Live) return false;
   const auto &a = aux_[slot];
-  if (!a.createdOnWire || !a.committedLayout.valid || a.committedLayout.displayNone != 0) return false;
+  if (!a.createdOnWire || !a.committedLayout.valid || a.committedLayout.displayNone != 0 || a.hiddenByAncestor) return false;
   if (a.layoutMutated) return false;
   const Kind k = arena_.kindOf(slot);
   if (k == kModal || k == kText || k == kScroll || k == kList) return false;
@@ -103,7 +103,7 @@ bool DirectEngineCore::resolveRelayoutBoundary(
     const auto &pa = aux_[pSlot];
     YGNodeRef pYg = ygNodes_[pSlot];
     if (pa.createdOnWire && pa.committedLayout.valid && pa.committedLayout.displayNone == 0 &&
-        !pa.layoutMutated && !pa.childrenDirty && pYg != nullptr) {
+        !pa.hiddenByAncestor && !pa.layoutMutated && !pa.childrenDirty && pYg != nullptr) {
       const bool listHoriz = (props_[pSlot].kindSlab != kNoSlab) &&
           ((listPool_.at(props_[pSlot].kindSlab).flags & (1 << 0)) != 0);
       const bool isAbs = YGNodeStyleGetPositionType(yg) == YGPositionTypeAbsolute;
@@ -169,7 +169,7 @@ bool DirectEngineCore::resolveRelayoutBoundary(
   uint32_t hops = 0;
   while (cur != kNoSlot && hops <= kMaxTreeDepth) {
     const uint16_t s = static_cast<uint16_t>(cur);
-    if (arena_.kindOf(s) == kModal) return false;
+    if (arena_.kindOf(s) == kModal || isDisplayNone(s)) return false;
     if (ygNodes_[s]) {
       absX += layoutLeftDp(s);
       absY += layoutTopDp(s);
@@ -647,14 +647,14 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       if (boundaryIsListItem[k]) {
         // Variable-axis list item boundary: include `b` itself at depth 0 so its updated height/width
         // emits `OP_UPDATE_LAYOUT` to `EngineList`/`DirectListView` while keeping `b`'s saved origin intact.
-        stack.push_back({b, 0});
+        stack.push_back({b, 0, false});
       } else {
         const size_t mark = scratchKids_.size();
         for (uint32_t ch = arena_.firstChildOf(b); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
           scratchKids_.push_back(static_cast<uint16_t>(ch));
         }
         for (size_t i = scratchKids_.size(); i > mark; --i) {
-          stack.push_back({scratchKids_[i - 1], 1});
+          stack.push_back({scratchKids_[i - 1], 1, false});
         }
         scratchKids_.resize(mark);
       }
@@ -663,16 +663,21 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       const DfsFrame f = stack.back();
       stack.pop_back();
       if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
+      const bool isModalNode = (arena_.kindOf(f.slot) == kModal);
+      const bool hiddenByAnc = (f.underDisplayNone && !isModalNode && dstMutant_ != 36);
+      aux_[f.slot].hiddenByAncestor = hiddenByAnc;
+      if (hiddenByAnc) aux_[f.slot].deferredHiddenLayout = true;
       // Clear any saved nested-boundary origin on strict descendants whose parent boundary just ran Yoga;
       // preserve `boundaryOriginValid` at depth 0 (`kList` item boundary root itself).
       if (f.depth > 0) aux_[f.slot].boundaryOriginValid = false;
       ordered.push_back(f.slot);
+      const bool childUnderHidden = isModalNode ? false : (f.underDisplayNone || isDisplayNone(f.slot));
       const size_t mark = scratchKids_.size();
       for (uint32_t ch = arena_.firstChildOf(f.slot); ch != kNoSlot; ch = arena_.nextSiblingOf(static_cast<uint16_t>(ch))) {
         scratchKids_.push_back(static_cast<uint16_t>(ch));
       }
       for (size_t i = scratchKids_.size(); i > mark; --i) {
-        stack.push_back({scratchKids_[i - 1], f.depth + 1});
+        stack.push_back({scratchKids_[i - 1], f.depth + 1, childUnderHidden});
       }
       scratchKids_.resize(mark);
     }
@@ -711,23 +716,26 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         a.visibilityDirty = false;
         slotMutated = true;
       }
-      YGNodeRef yg = ygNodes_[slot];
-      if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid) {
-        const CommittedLayout lm = computeCommittedLayout(slot, wScale);
-        if (yg) YGNodeSetHasNewLayout(yg, false);
-        if (lm != a.committedLayout) {
-          const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
-          encodeLayoutOp(outBatch, tag, lm);
-          a.committedLayout = lm;
-          slotMutated = true;
-          if (sizeChanged && props_[slot].radiusPercentMask != 0) {
-            outBatch.putInt(kOpUpdateProps);
-            outBatch.putInt(tag);
-            outBatch.putInt(kind);
-            encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
-          }
-          if (kind == kForeign) {
-            appendForeignFrame(outBatch, tag, lm, wScale, activeDensity_);
+      if (!a.hiddenByAncestor) {
+        YGNodeRef yg = ygNodes_[slot];
+        if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || a.deferredHiddenLayout) {
+          const CommittedLayout lm = computeCommittedLayout(slot, wScale);
+          if (yg) YGNodeSetHasNewLayout(yg, false);
+          a.deferredHiddenLayout = false;
+          if (lm != a.committedLayout) {
+            const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
+            encodeLayoutOp(outBatch, tag, lm);
+            a.committedLayout = lm;
+            slotMutated = true;
+            if (sizeChanged && props_[slot].radiusPercentMask != 0) {
+              outBatch.putInt(kOpUpdateProps);
+              outBatch.putInt(tag);
+              outBatch.putInt(kind);
+              encodePropsForSlot(outBatch, slot, wScale, activeRtl_);
+            }
+            if (kind == kForeign) {
+              appendForeignFrame(outBatch, tag, lm, wScale, activeDensity_);
+            }
           }
         }
       }
@@ -821,6 +829,12 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       stack.pop_back();
       if (f.depth > kMaxTreeDepth) return CoreStatus::DepthLimitExceeded;
       const bool isModalNode = (arena_.kindOf(f.slot) == kModal);
+      // Freeze committed layouts of materialized descendants strictly under a `display: none` ancestor
+      // (Mutant M36 disables this freeze): the ancestor itself emits `displayNone=1` (`View.GONE`/`isHidden`),
+      // so zeroing and restoring hundreds of child frames wastes wire ops, StaticLayouts, and HWUI DisplayLists.
+      const bool hiddenByAnc = (f.underDisplayNone && !isModalNode && dstMutant_ != 36);
+      aux_[f.slot].hiddenByAncestor = hiddenByAnc;
+      if (hiddenByAnc) aux_[f.slot].deferredHiddenLayout = true;
       if (f.underDisplayNone && !isModalNode && !aux_[f.slot].createdOnWire && dstMutant_ != 32) {
         ++lazyCulled;
       } else {
@@ -1131,16 +1145,18 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         aux_[ch].stateDirty = false;
         aux_[ch].lastPreparedHandle = -1;
       }
-      const CommittedLayout lm = computeCommittedLayout(ch, wScale);
-      encodeLayoutOp(outBatch, chTag, lm);
-      if (ygNodes_[ch]) YGNodeSetHasNewLayout(ygNodes_[ch], false);
-      aux_[ch].committedLayout = lm;
+      if (!aux_[ch].hiddenByAncestor || !aux_[ch].committedLayout.valid) {
+        const CommittedLayout lm = computeCommittedLayout(ch, wScale);
+        encodeLayoutOp(outBatch, chTag, lm);
+        if (ygNodes_[ch]) YGNodeSetHasNewLayout(ygNodes_[ch], false);
+        aux_[ch].committedLayout = lm;
+        aux_[ch].deferredHiddenLayout = false;
+        if (chKind == kForeign) {
+          appendForeignFrame(outBatch, chTag, lm, wScale, activeDensity_);
+        }
+      }
       aux_[ch].insertedOnWire = true;
       aux_[ch].committedParent = slot;
-
-      if (chKind == kForeign) {
-        appendForeignFrame(outBatch, chTag, lm, wScale, activeDensity_);
-      }
     }
     a.committedChildren.assign(nextChildren.begin(), nextChildren.end());
     a.childrenDirty = false;
@@ -1176,11 +1192,12 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
       a.visibilityDirty = false;
       slotMutated = true;
     }
-    if (ranLayout || !a.committedLayout.valid || configDirty) {
+    if (!a.hiddenByAncestor && (ranLayout || !a.committedLayout.valid || configDirty || a.deferredHiddenLayout)) {
       YGNodeRef yg = ygNodes_[slot];
-      if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || configDirty) {
+      if (!yg || YGNodeGetHasNewLayout(yg) || !a.committedLayout.valid || configDirty || a.deferredHiddenLayout) {
         const CommittedLayout lm = computeCommittedLayout(slot, wScale);
         if (yg) YGNodeSetHasNewLayout(yg, false);
+        a.deferredHiddenLayout = false;
         if (lm != a.committedLayout) {
           const bool sizeChanged = (lm.wPxBits != a.committedLayout.wPxBits || lm.hPxBits != a.committedLayout.hPxBits);
           encodeLayoutOp(outBatch, tag, lm);
@@ -1431,7 +1448,8 @@ uint64_t DirectEngineCore::stateDigest64() const noexcept {
     const uint64_t wireBits =
         (static_cast<uint64_t>(a.visibility) << 8) | (a.createdOnWire ? 1ULL : 0ULL) |
         (a.insertedOnWire ? 2ULL : 0ULL) | (a.pendingDeleteOnWire ? 4ULL : 0ULL) |
-        (a.hasCulledChildren ? 8ULL : 0ULL) | (static_cast<uint64_t>(a.emittedMask) << 16);
+        (a.hasCulledChildren ? 8ULL : 0ULL) | (a.hiddenByAncestor ? 16ULL : 0ULL) |
+        (a.deferredHiddenLayout ? 32ULL : 0ULL) | (static_cast<uint64_t>(a.emittedMask) << 16);
     h = fnv1aMix(h, wireBits);
     h = fnv1aMix(h, (static_cast<uint64_t>(static_cast<uint32_t>(p.backgroundColor)) << 32) | fbits(p.opacity));
     h = fnv1aMix(h, (static_cast<uint64_t>(fbits(p.radiusAll)) << 32) | static_cast<uint32_t>(p.pointerEvents));

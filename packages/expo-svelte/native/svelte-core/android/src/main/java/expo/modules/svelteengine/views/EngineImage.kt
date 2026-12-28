@@ -8,7 +8,9 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Shader
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -575,6 +577,30 @@ class EngineImage(context: Context) : ImageView(context), EngineNode {
     requested = null
     if (alpha != node.baseOpacity) alpha = node.baseOpacity
     super.onDetachedFromWindow()
+  }
+
+  private var suppressingVisibilityInvalidate = false
+
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    // EngineImage holds static BitmapDrawables; suppress ImageView's default mDrawable.setVisible ->
+    // invalidateSelf() -> View.invalidate() storm whenever an ancestor pane toggles visibility.
+    val d = drawable
+    val bg = background
+    if ((d != null && d !is Animatable) || (bg != null && bg !is Animatable)) {
+      suppressingVisibilityInvalidate = true
+      try {
+        super.onVisibilityAggregated(isVisible)
+      } finally {
+        suppressingVisibilityInvalidate = false
+      }
+    } else {
+      super.onVisibilityAggregated(isVisible)
+    }
+  }
+
+  override fun invalidateDrawable(dr: Drawable) {
+    if (suppressingVisibilityInvalidate && (dr === drawable || dr === background)) return
+    super.invalidateDrawable(dr)
   }
 
   override fun onDraw(canvas: Canvas) {

@@ -791,6 +791,8 @@ class DirectEngineCore {
     bool pendingDeleteOnWire = false;
     bool visibilityDirty = false;
     bool hasCulledChildren = false;
+    bool hiddenByAncestor = false;
+    bool deferredHiddenLayout = false;
     bool measuredInCommit = false;
     uint8_t visibility = kVisVisible;
     uint32_t emittedMask = 0;

@@ -273,8 +273,10 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
   }
 
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-    // Hardware RecordingCanvas.quickReject() always returns false; skip unplaced offscreen rows so HWUI does not record DisplayLists for them.
-    if ((child as? EngineNode)?.node?.listUnplaced == true) return false
+    // Hardware RecordingCanvas.quickReject() always returns false; skip unplaced and viewport-culled overscan rows
+    // so HWUI only records DisplayLists for rows that actually intersect the list viewport.
+    val st = (child as? EngineNode)?.node
+    if (st != null && (st.listUnplaced || st.listDrawCulled)) return false
     return super.drawChild(canvas, child, drawingTime)
   }
 
@@ -423,6 +425,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
     var syncCount = 0
     var needInvalidate = showsIndicator && thumbAlpha > 0.01f
     val exact = MeasureSpec.EXACTLY
+    val vpSpan = if (horizontal) width else height
     for (k in 0 until placedCount) {
       val idx = placedSlots[k]
       if (idx < 0 || idx >= childCountNow) continue
@@ -439,7 +442,20 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
       val rowBatchDirty = st.layoutBatchGen != 0
       st.layoutBatchGen = 0
       val wasUnplaced = st.listUnplaced
+      val wasDrawCulled = st.listDrawCulled
       st.listUnplaced = false
+      val inViewport =
+        if (vpSpan <= 0 || st.transformed || st.reanimated != null || c.elevation > 0f) {
+          true
+        } else if (horizontal) {
+          val tx = c.translationX
+          (r + tx) > 0f && (l + tx) < vpSpan
+        } else {
+          val ty = c.translationY
+          (b + ty) > 0f && (t + ty) < vpSpan
+        }
+      st.listDrawCulled = !inViewport
+      val visEdgeChanged = wasUnplaced || (wasDrawCulled != st.listDrawCulled)
       val layoutDirty = rowBatchDirty || c.isLayoutRequested || c.measuredWidth != cw || c.measuredHeight != ch
       if (layoutDirty) {
         c.measure(MeasureSpec.makeMeasureSpec(cw, exact), MeasureSpec.makeMeasureSpec(ch, exact))
@@ -452,12 +468,12 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
           val dy = t - c.top
           if (dx != 0) c.offsetLeftAndRight(dx)
           if (dy != 0) c.offsetTopAndBottom(dy)
-          if (wasUnplaced) needInvalidate = true
+          if (visEdgeChanged) needInvalidate = true
         } else {
           c.layout(l, t, r, b)
           needInvalidate = true
         }
-      } else if (wasUnplaced) {
+      } else if (visEdgeChanged) {
         needInvalidate = true
       }
       if (st.transformed) Props.applyPivot(c, st)
@@ -476,6 +492,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
         val st = (c as? EngineNode)?.node ?: continue
         val wasUnplaced = st.listUnplaced
         st.listUnplaced = true
+        st.listDrawCulled = false
         if (st.layoutBatchGen != 0) {
           st.layoutBatchGen = 0
           c.requestLayout()
