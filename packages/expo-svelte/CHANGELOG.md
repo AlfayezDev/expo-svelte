@@ -4,6 +4,25 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.34 - 2026-12-28
+
+### Added
+
+- **Same-route drill-down (`router.goto(href, { push: true })`) and screen-scoped `router.back(expectedKey)`.** Allows pushing stacked instances of the same route (e.g., `/thread?uri=A -> /thread?uri=B`) without `inPlace()` coalescing, and prevents double-taps on a leaving screen's header back button from popping the newly revealed screen underneath.
+- **Refcounted `ImageLoader` cancellation and pure-Kotlin JPEG EXIF orientation on Android.** Cancels superseded/offscreen HTTP reads and WebP decodes when `<List>` recycles `EngineImage`, resumes cleanly on `onAttachedToWindow()`, and corrects EXIF orientation (`0x0112`, big/little endian) on decoded JPEGs.
+- **Closed-loop DST & mutation suites** across Android Kotlin (`500`-seed back/sheet/modal/layer/mid-drag DST, `4,618`-check `ImageCacheRulesCheck`), iOS Swift (`1,057`-check `DirectIosRegressionTests`), and TypeScript (`300`-seed router/back/touch DST + simultaneous sibling-row tap gate).
+
+### Changed
+
+- **Pure-Canvas zero-AVD `EngineSpinner` on Android.** Replaces framework `ProgressBar` XML/AnimatedVectorDrawable inflation (`~86 ms` cold-start CPU) with a pure-Canvas Material arc/bar (`< 0.1 ms` construct, `0 Hz` Choreographer idle when hidden/detached/determinate, `ProgressBar` accessibility role) and trims `ViewWarmup`, cutting cold-start first-mount time by ~4× on physical Galaxy A16.
+- **Disabled idle Android Fabric VSYNC loops by default.** `defaultAndroidFeatureFlags` now sets `disableImageViewPreallocationAndroid: true`, `disableIdleEventDispatchFrameCallbackRearmAndroid: true`, `disableIdleMountItemFrameCallbackRearmAndroid: true`, and `cxxNativeAnimatedEnabled: false`, eliminating idle `FabricEventDispatcher` and `FabricUIManager$DispatchUIFrameCallback` 90/120 Hz wakeups (`-42%` Android idle CPU).
+
+### Fixed
+
+- **Android & iOS transition/back/modal/sheet races.** Keeps `EngineStack`/`EngineModal` back callbacks armed during `LEAVING` dismissals, guards sheet scrim/drag dismissal and inactive `EngineHeader.searchBack`, fixes `EngineStack.cancelRunning` `ViewPropertyAnimator` `layerHolds` leak, guards iOS `DirectStackView` `emitExitedOnce()` and busy-presenter `presentScreenModal()`, preserves dragged sheet detents across unrelated `flushStack()`, and observes external UIKit modal dismissals in `viewDidDisappear`.
+- **Android `OP_DELETE`, `dirtyTexts`, `diskLock`, and IME composing parity.** Replaces O(N²) `dirtyTexts` lookups with O(1) `dirtyTextBatchGen`, avoids redundant `OP_DELETE` detaches on dead subtrees, moves `ImageLoader` disk eviction filesystem I/O outside `diskLock` with refcounted file pins (`0` monitor contention), and guards `EngineInput` selection commands against active Android IME composing spans.
+- **TS `DirectRuntime` queued touch reachability, throw isolation, and targeted `unlink` dirtying.** Drops queued touches/clicks targeting leaving/covered screens or hidden Android modals (including simultaneous two-finger sibling-row taps), isolates per-event handler throws so later events in the batch still drain, passes `prevParent` on `unlink` instead of dirtying the surface root, and allocates inline-span `hostState` lazily.
+
 ## 0.4.0-rc.33 - 2026-12-28
 
 ### Changed
