@@ -4,6 +4,18 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.33 - 2026-12-28
+
+### Changed
+
+- **Eliminated offscreen `saveLayer` FBO promotions on Android images.** `EngineImage` now overrides `hasOverlappingRendering()` to `false`, removing HWUI `alpha caused saveLayer` / `flush layers` passes during image crossfades and opacity transitions.
+- **Listener-gated native image and list-scroll JS wakeups.** Encodes `VIEW_FLAG_IMAGE_EVENTS` and `VIEW_FLAG_SCROLL_EVENTS` in `kRecViewFlags` so `EngineImage` and `EngineList` only dispatch JS events when listeners are registered, keeping native scroll state synchronized on the UI thread without unnecessary `RuntimeScheduler` wakeups.
+- **O(N) batch layout, RenderNode list scrolling, and `ViewPool` reuse for images and spinners on Android.** Defers attached `Frames.place` passes to a single end-of-batch `flushLayouts()`, replaces recursive `Frames.layoutChildren` re-measurement with `placeLaidOut()`, translates unchanged `<List>` rows via `offsetTopAndBottom`/`offsetLeftAndRight`, pools `EngineImage` (reloading same-size pooled views in `onLayout`) and `EngineSpinner` (`styleCode` `0..2`), warms default/small/large spinner drawable states off the main thread in `ViewWarmup`, and accounts for actual decoded `allocationByteCount` (`RGB_565` vs `ARGB_8888`) in `ImageLoader`'s LRU cache.
+
+### Fixed
+
+- **Android unselected tab icons, `<List>` header offset, header title ink, and tab pill spacing.** Measures and repaints unselected tab snippet icons on cold start, fixes initial `<List>` header positioning in `ListAnchorCore`, preserves `EngineHeader` title ink color, and corrects `EngineTabs` pill spacing.
+
 ## 0.4.0-rc.32 - 2026-12-28
 
 ### Added
