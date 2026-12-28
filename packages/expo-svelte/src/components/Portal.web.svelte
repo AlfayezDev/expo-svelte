@@ -1,13 +1,22 @@
 <script lang="ts">
-  import { getAllContexts, onDestroy, type Snippet } from "svelte";
-  import { allocPortalId, allocPortalOrder, hasMountedPortalHost, removePortal, upsertPortal } from "../portal.web.svelte.ts";
+  import { onDestroy, type Snippet } from "svelte";
+  import {
+    allocPortalId,
+    allocPortalOrder,
+    getPortalEntries,
+    removePortal,
+    setPortalLayerEl,
+    syncPortalWebOverlay,
+    topModalPortalIndex,
+    upsertPortal,
+  } from "../portal.web.svelte.ts";
 
   /**
    * SSR-safe web counterpart of `<Portal>`.
    *
-   * When a `<PortalHost>` is mounted on web, registers into it so portals render in deterministic `(layer, order)`
-   * z-order with modal `inert`/`aria-hidden` isolation. When no `<PortalHost>` is present, mounts directly into
-   * `document.body` in the browser (safe no-op during SSR).
+   * Renders `children` inside its own Svelte 5 effect branch so parent `{#if}`/`{#key}` teardowns destroy
+   * `children` synchronously before any sibling/ancestor flush, while attaching the `.es-portal-layer` element
+   * into `<PortalHost>`'s overlay container (or `document.body` when standalone) sorted by `(layer, order)`.
    */
   let {
     open = true,
@@ -26,12 +35,14 @@
   } = $props();
 
   const id = allocPortalId();
-  const contexts = getAllContexts();
+  const isBrowser = typeof document !== "undefined";
   let order = 0;
   let active = false;
+  let layerEl: HTMLElement | null = null;
 
-  const hasHost = $derived(hasMountedPortalHost());
-  const renderStandalone = $derived(open && !hasHost && typeof document !== "undefined");
+  const myIndex = $derived(getPortalEntries().findIndex((entry) => entry.id === id));
+  const topModal = $derived(topModalPortalIndex());
+  const obscured = $derived(topModal !== -1 && myIndex !== -1 && myIndex < topModal);
 
   $effect.pre(() => {
     if (open && children !== undefined) {
@@ -46,43 +57,48 @@
         modal,
         onRequestClose,
         dismissKeyboardOnBack,
-        contexts,
-        children,
+        layerEl,
       });
+      syncPortalWebOverlay();
     } else if (active) {
       active = false;
       removePortal(id);
     }
   });
 
+  function bindLayer(node: HTMLElement): { destroy(): void } {
+    layerEl = node;
+    setPortalLayerEl(id, node);
+    return {
+      destroy() {
+        if (layerEl === node) layerEl = null;
+        node.remove();
+        setPortalLayerEl(id, null);
+      },
+    };
+  }
+
   onDestroy(() => {
+    layerEl?.remove();
+    layerEl = null;
     if (active) {
       active = false;
       removePortal(id);
     }
   });
-
-  function teleportToBody(node: HTMLElement): { destroy(): void } {
-    if (document.body && node.parentNode !== document.body) {
-      document.body.appendChild(node);
-    }
-    return {
-      destroy() {
-        node.remove();
-      },
-    };
-  }
 </script>
 
-{#if renderStandalone && children}
-  <div
-    use:teleportToBody
+{#if open && children && isBrowser}
+  <span data-es-portal-anchor="" hidden style="display:none"></span><div
+    class="es-portal-layer"
+    data-es-portal-layer=""
     data-expo-svelte-portal=""
     data-layer={layer}
-    role={modal ? "dialog" : undefined}
-    aria-modal={modal ? "true" : undefined}
+    role={modal && !obscured ? "dialog" : undefined}
+    aria-modal={modal && !obscured ? "true" : undefined}
+    aria-hidden={obscured ? "true" : undefined}
+    inert={obscured || undefined}
     style={`position:fixed;inset:0;pointer-events:none;z-index:${1000 + layer};`}
-  >
-    {@render children()}
-  </div>
+    use:bindLayer
+  >{@render children()}</div><span data-es-portal-anchor="" hidden style="display:none"></span>
 {/if}

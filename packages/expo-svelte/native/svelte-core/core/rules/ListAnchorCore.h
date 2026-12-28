@@ -138,7 +138,7 @@ class AnchorState {
   float lastScrollOffset = 0.f;
 
   void updatePadStart(float nextPadStart) noexcept {
-    const float clamped = std::max(0.f, nextPadStart);
+    const float clamped = (std::isfinite(nextPadStart) && nextPadStart >= 0.f) ? std::min(nextPadStart, 1e6f) : 0.f;
     const float prev = padStart;
     padStart = clamped;
     if (!initialized || (lastScrollOffset <= 0.5f && !pinnedToEnd)) {
@@ -164,10 +164,11 @@ class AnchorState {
 
   void recordHeight(int32_t index, uint64_t keyHash, float size) {
     if (!(size > 0.f) || !std::isfinite(size)) return;
+    const float safeSize = std::min(size, 1e6f);
     if (keyHash != 0ULL) {
       const uint32_t idx = static_cast<uint32_t>(keyHash) & (kKeyCacheSize - 1u);
       keyHashes_[idx] = keyHash;
-      keySizes_[idx] = size;
+      keySizes_[idx] = safeSize;
     }
     if (index >= 0 && static_cast<uint32_t>(index) < kMaxIndexCache) {
       if (static_cast<size_t>(index) >= measuredByIndex_.size()) {
@@ -175,13 +176,14 @@ class AnchorState {
         if (nextLen > kMaxIndexCache) nextLen = kMaxIndexCache;
         measuredByIndex_.resize(nextLen, 0.f);
       }
-      measuredByIndex_[static_cast<size_t>(index)] = size;
+      measuredByIndex_[static_cast<size_t>(index)] = safeSize;
     }
   }
 
   float estimatedPrefix(int32_t index) const noexcept {
     if (index <= 0) return 0.f;
-    const double est = static_cast<double>(std::max(1.f, estimatedItem));
+    const float safeEst = (std::isfinite(estimatedItem) && estimatedItem >= 1.f) ? std::min(estimatedItem, 1e6f) : 96.f;
+    const double est = static_cast<double>(safeEst);
     const int32_t limit = std::min(index, totalCount);
     const int32_t arrLimit = static_cast<int32_t>(std::min<size_t>(static_cast<size_t>(limit), measuredByIndex_.size()));
     double sum = 0.0;
@@ -205,10 +207,23 @@ class AnchorState {
       float velocityUnitsPerSec = 0.f,
       float scaleForTolerance = 1.f) {
     // Fail-closed NaN/Inf sanitization so hostile touch/scroll telemetry can never poison anchor state.
-    const float vp = std::isfinite(viewport) ? std::max(0.f, viewport) : 0.f;
-    scrollDelta = std::isfinite(scrollDelta) ? scrollDelta : 0.f;
-    velocityUnitsPerSec = std::isfinite(velocityUnitsPerSec) ? velocityUnitsPerSec : 0.f;
-    scaleForTolerance = (std::isfinite(scaleForTolerance) && scaleForTolerance > 0.f) ? scaleForTolerance : 1.f;
+    auto sanitizeNonNeg = [](float v, float fallback = 0.f) noexcept -> float {
+      return (std::isfinite(v) && v >= 0.f) ? std::min(v, 1e6f) : fallback;
+    };
+    const float vp = sanitizeNonNeg(viewport, 0.f);
+    padStart = sanitizeNonNeg(padStart, 0.f);
+    padEnd = sanitizeNonNeg(padEnd, 0.f);
+    keyboardInset = sanitizeNonNeg(keyboardInset, 0.f);
+    estimatedItem = (std::isfinite(estimatedItem) && estimatedItem >= 1.f) ? std::min(estimatedItem, 1e6f) : 96.f;
+    if (!std::isfinite(anchorOffset)) anchorOffset = padStart;
+    else anchorOffset = std::clamp(anchorOffset, -1e7f, 1e7f);
+    if (!std::isfinite(lastScrollOffset) || lastScrollOffset < 0.f) lastScrollOffset = 0.f;
+    else lastScrollOffset = std::min(lastScrollOffset, 1e9f);
+    if (!std::isfinite(pendingJumpAlign)) pendingJumpAlign = 0.f;
+    else pendingJumpAlign = std::clamp(pendingJumpAlign, 0.f, 1.f);
+    scrollDelta = std::isfinite(scrollDelta) ? std::clamp(scrollDelta, -1e6f, 1e6f) : 0.f;
+    velocityUnitsPerSec = std::isfinite(velocityUnitsPerSec) ? std::clamp(velocityUnitsPerSec, -1e6f, 1e6f) : 0.f;
+    scaleForTolerance = (std::isfinite(scaleForTolerance) && scaleForTolerance > 0.f) ? std::clamp(scaleForTolerance, 0.1f, 32.f) : 1.f;
     const float effectivePadEnd = padEnd + keyboardInset;
 
     bool hasHeader = false, hasFooter = false, hasEmpty = false;
@@ -217,7 +232,8 @@ class AnchorState {
     int32_t rowCount = 0;
 
     for (int32_t i = 0; i < mountedCount; ++i) {
-      const MountedItem &m = mounted[i];
+      MountedItem m = mounted[i];
+      m.size = sanitizeNonNeg(m.size, 0.f);
       if (m.role == kRoleHeader) {
         header = m; hasHeader = true;
       } else if (m.role == kRoleFooter) {
@@ -441,6 +457,7 @@ class AnchorState {
     uint64_t h = 0xcbf29ce484222325ULL;
     auto mix = [&](uint64_t v) noexcept { h ^= v; h *= 0x100000001b3ULL; };
     auto fbits = [](float f) noexcept -> uint32_t {
+      if (std::isnan(f)) return 0x7FC00000u;
       uint32_t b = 0u;
       const float norm = (f == 0.f) ? 0.f : f;
       std::memcpy(&b, &norm, 4);
@@ -451,7 +468,8 @@ class AnchorState {
     mix(anchorKeyHash);
     mix((static_cast<uint64_t>(fbits(anchorOffset)) << 32) | fbits(lastScrollOffset));
     mix((static_cast<uint64_t>(static_cast<uint32_t>(pendingJumpIndex)) << 32) |
-        (static_cast<uint32_t>(pendingJumpAlign) << 4) | (pinnedToEnd ? 2u : 0u) | (initialized ? 1u : 0u));
+        static_cast<uint64_t>(fbits(pendingJumpAlign)));
+    mix((pinnedToEnd ? 2ULL : 0ULL) | (initialized ? 1ULL : 0ULL));
     mix(static_cast<uint64_t>(measuredByIndex_.size()));
     for (size_t i = 0; i < measuredByIndex_.size(); ++i) {
       if (measuredByIndex_[i] > 0.f) {

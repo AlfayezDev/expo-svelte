@@ -10,15 +10,28 @@ RN_DIR="$(node -p "require('path').dirname(require.resolve('react-native/package
 YOGA_ROOT="$RN_DIR/ReactCommon/yoga"
 MODE="${1:-asan}"
 if [ "$MODE" = "--tsan" ]; then
-  SAN_FLAGS="-fsanitize=thread"
+  DEFAULT_CXX="g++"
+  DEFAULT_SAN="-fsanitize=thread"
   CACHE_DIR="$PKG/tests/dst/.cache/yoga-tsan"
   ARCHIVE="$CACHE_DIR/libyoga_tsan.a"
+elif [ "$MODE" = "--clang-ubsan" ]; then
+  DEFAULT_CXX="clang++"
+  # Yoga upstream `CalculateLayout.cpp:1609` divides `0.0f / itemsInFlow.size()` on empty `SpaceAround` containers;
+  # enable `float-cast-overflow` strictly on Yoga while core TUs also enable `float-divide-by-zero`.
+  DEFAULT_SAN="-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all"
+  CACHE_DIR="$PKG/tests/dst/.cache/yoga-clang-ubsan"
+  ARCHIVE="$CACHE_DIR/libyoga_clang_ubsan.a"
 else
-  SAN_FLAGS="-fsanitize=address,undefined"
+  DEFAULT_CXX="g++"
+  DEFAULT_SAN="-fsanitize=address,undefined"
   CACHE_DIR="$PKG/tests/dst/.cache/yoga-asan"
   ARCHIVE="$CACHE_DIR/libyoga_asan.a"
 fi
+CXX="${CXX:-$DEFAULT_CXX}"
+SAN_FLAGS="${SAN_FLAGS:-$DEFAULT_SAN}"
 mkdir -p "$CACHE_DIR/obj"
+FLAGS_STAMP="$CACHE_DIR/.build-flags"
+WANT_STAMP="$CXX | $SAN_FLAGS"
 
 YOGA_SRCS=(
   "$YOGA_ROOT/yoga/YGConfig.cpp"
@@ -43,8 +56,10 @@ YOGA_SRCS=(
 )
 
 NEEDS_BUILD=0
-if [ ! -f "$ARCHIVE" ]; then
+FORCE_OBJS=0
+if [ ! -f "$ARCHIVE" ] || [ ! -f "$FLAGS_STAMP" ] || [ "$(cat "$FLAGS_STAMP")" != "$WANT_STAMP" ]; then
   NEEDS_BUILD=1
+  FORCE_OBJS=1
 else
   for src in "${YOGA_SRCS[@]}"; do
     if [ "$src" -nt "$ARCHIVE" ]; then
@@ -60,8 +75,8 @@ if [ "$NEEDS_BUILD" -eq 1 ]; then
     rel="${src#"$YOGA_ROOT/"}"
     obj="$CACHE_DIR/obj/${rel//\//_}.o"
     OBJS+=("$obj")
-    if [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
-      g++ -std=c++20 -O1 -g -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
+    if [ "$FORCE_OBJS" -eq 1 ] || [ ! -f "$obj" ] || [ "$src" -nt "$obj" ]; then
+      "$CXX" -std=c++20 -O1 -g -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
         $SAN_FLAGS \
         -I"$YOGA_ROOT" \
         -c "$src" -o "$obj" &
@@ -70,6 +85,7 @@ if [ "$NEEDS_BUILD" -eq 1 ]; then
   wait
   rm -f "$ARCHIVE"
   ar rcs "$ARCHIVE" "${OBJS[@]}"
+  printf '%s' "$WANT_STAMP" > "$FLAGS_STAMP"
 fi
 
 echo "$ARCHIVE"

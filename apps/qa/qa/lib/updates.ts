@@ -513,6 +513,7 @@ export function publishEnvironment(kind: UpdateKind, marker: string, channel: st
 	return {
 		CI: "1",
 		EXPO_NO_TELEMETRY: "1",
+		APP_VARIANT: "qa",
 		UPDATES_CHANNEL: channel,
 		EXPO_PUBLIC_QA_UPDATE_MARKER: marker,
 		// Always set, empty for a good bundle, so a variable of the calling shell never plants a fault.
@@ -520,9 +521,14 @@ export function publishEnvironment(kind: UpdateKind, marker: string, channel: st
 	};
 }
 
-/** The arguments of `eas update` for one publish. `--clear-cache`: Metro's cache is keyed by file content, not by the `EXPO_PUBLIC_*` values it inlines. */
-export function publishArguments(channel: string, environment: string, message: string): string[] {
-	return ["update", "--channel", channel, "--platform", "android", "--environment", environment, "--message", message, "--clear-cache", "--non-interactive", "--json"];
+/** The arguments of `expo-svelte export` for one publish. `--clear` resets `dist/` and transform caches so inlined `EXPO_PUBLIC_*` values are always fresh. */
+export function exportArguments(platform: "android" | "ios" = "android", outputDir = "dist"): string[] {
+	return ["export", "--platform", platform, "--output-dir", outputDir, "--source-maps", "--dump-assetmap", "--clear"];
+}
+
+/** The arguments of `eas update` for one publish, uploading the pre-exported `dist/` directory from `expo-svelte export` without invoking Metro. */
+export function publishArguments(channel: string, environment: string, message: string, inputDir = "dist"): string[] {
+	return ["update", "--channel", channel, "--platform", "android", "--environment", environment, "--message", message, "--skip-bundler", "--input-dir", inputDir, "--non-interactive", "--json"];
 }
 
 /** The two builds of the boot comparison should be one source tree; if they are not, or either was made from a dirty tree, the delta says less. */

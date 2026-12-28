@@ -15,6 +15,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactMarker
 import com.facebook.react.bridge.ReactMarkerConstants
 import com.facebook.react.uimanager.ThemedReactContext
+import expo.modules.svelteblur.SoftCopies
 import expo.modules.svelteengine.core.DirectHandle
 import expo.modules.svelteengine.views.DirectReanimatedState
 import expo.modules.svelteengine.views.EngineBlur
@@ -215,47 +216,91 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   private fun viewContext(): Context =
     themed ?: ThemedReactContext(reactContext, reactContext, "SvelteEngine", root.surfaceId).also { themed = it }
 
+  private var configFlushQueued = false
+  private var pendingConfigChanges = 0
+  private var pendingAppearance = false
+  private var pendingSpareRebuild = false
+  private val trimWalkStack = ArrayList<View>(32)
+
+  private fun scheduleConfigFlush() {
+    if (configFlushQueued) return
+    configFlushQueued = true
+    handler.post(configFlushRunnable)
+  }
+
+  private val configFlushRunnable = Runnable {
+    configFlushQueued = false
+    val changes = pendingConfigChanges
+    val appearance = pendingAppearance
+    val rebuildSpare = pendingSpareRebuild
+    pendingConfigChanges = 0
+    pendingAppearance = false
+    pendingSpareRebuild = false
+    if (rebuildSpare && lab.inputSpare) {
+      EngineInput.discardSpare()
+      themed?.let { InputWarmup.stock(it, 0L) }
+    }
+    if (changes and TEXT_CACHE_INVALIDATING_CONFIG != 0) {
+      TextLayouts.clearCache()
+      native?.clearTextMeasureCache()
+    }
+    if (appearance) {
+      SystemBars.invalidate(root)
+      val cfg = root.resources.configuration
+      for (i in 0 until root.childCount) root.getChildAt(i).dispatchConfigurationChanged(cfg)
+    }
+    val currentConfig = root.resources.configuration
+    val w = root.width
+    val h = root.height
+    if (root.surfaceId > 0 && InsetRules.shouldDispatchSurfaceConfig(w, h, currentConfig.orientation) && !root.isLayoutRequested) {
+      val dm = reactContext.resources.displayMetrics
+      val d = if (dm.density > 0f) dm.density else 1f
+      val fs = currentConfig.fontScale.let { if (it > 0f) it else 1f }
+      val rtl = isRtlApp(appContext)
+      val wDp = w / d
+      val hDp = h / d
+      native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
+    }
+  }
+
+  internal fun trimMemoryNow(level: Int = ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+    pool.clear()
+    TextLayouts.clearCache()
+    ImageLoader.clearMemoryCache()
+    SoftCopies.clear()
+    EngineInput.discardSpare()
+    val walk = trimWalkStack
+    walk.clear()
+    walk.add(root)
+    while (walk.isNotEmpty()) {
+      val v = walk.removeAt(walk.size - 1)
+      if (v is EngineScreen) v.trimMemoryLayers(level)
+      if (v is EngineBlur) v.trimMemory()
+      if (v is ViewGroup) {
+        for (idx in 0 until v.childCount) walk.add(v.getChildAt(idx))
+      }
+    }
+  }
+
   private val componentCallbacks = object : ComponentCallbacks2 {
     override fun onTrimMemory(level: Int) {
       if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-        handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
+        handler.post { trimMemoryNow(level) }
       }
     }
 
-    // Font scale, locale and layout direction all change what a text layout looks like.
+    // Font scale, locale and layout direction all change what a text layout looks like; coalesced with appearanceChanged() onto one pass per frame (#202) and guarded against stale pre-rotation bounds (#196).
     override fun onConfigurationChanged(newConfig: Configuration) {
       val changes = seenConfiguration.diff(newConfig)
       seenConfiguration = Configuration(newConfig)
-      if (lab.inputSpare && changes and SPARE_CONFIGURATION != 0) {
-        // An input built for the font scale, locale, night mode, density or direction that is gone would carry them: it is dropped, and the next one is built now.
-        EngineInput.discardSpare()
-        handler.post { themed?.let { InputWarmup.stock(it, 0L) } }
-      }
-      handler.post {
-        // LayoutKey already keys on physical pixel fontSize (fontScale * density), rtl, width, height,
-        // and density (and EngineText draws colors color-agnostically), so only locale or global bold-text
-        // weight-adjustment changes invalidate cached StaticLayouts. Clearing unconditionally on UI_MODE
-        // or FONT_SCALE wipes Kotlin's cache while C++ TextMeasureCache still hits, forcing synchronous
-        // Minikin/HarfBuzz rebuilds onto the UI thread (#182).
-        if (changes and TEXT_CACHE_INVALIDATING_CONFIG != 0) {
-          TextLayouts.clearCache()
-          native?.clearTextMeasureCache()
-        }
-        if (root.surfaceId > 0 && root.width > 0 && root.height > 0) {
-          val dm = reactContext.resources.displayMetrics
-          val d = if (dm.density > 0f) dm.density else 1f
-          val fs = newConfig.fontScale.let { if (it > 0f) it else 1f }
-          val rtl = isRtlApp(appContext)
-          val wDp = root.width / d
-          val hDp = root.height / d
-          native?.dispatchSurfaceConfig(root.surfaceId, wDp, hDp, d, fs, rtl)
-        }
-      }
+      pendingConfigChanges = pendingConfigChanges or changes
+      if (changes and SPARE_CONFIGURATION != 0) pendingSpareRebuild = true
+      scheduleConfigFlush()
     }
 
     @Deprecated("Superseded by onTrimMemory")
     override fun onLowMemory() {
-      handler.post { pool.clear(); TextLayouts.clearCache(); ImageLoader.clearMemoryCache() }
+      handler.post { trimMemoryNow(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) }
     }
   }
 
@@ -296,22 +341,25 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     }
   }
 
-  /** The app changed between light and dark: what draws in the mode's own colours does so again, as after the system's change. */
+  /** The app changed between light and dark: coalesced onto the next frame pass so config/appearance churn runs once (#202). */
   fun appearanceChanged() {
-    if (lab.inputSpare) {
-      EngineInput.discardSpare()
-      themed?.let { InputWarmup.stock(it, 0L) }
-    }
-    SystemBars.invalidate(root)
-    for (i in 0 until root.childCount) root.getChildAt(i).dispatchConfigurationChanged(root.resources.configuration)
+    pendingAppearance = true
+    pendingSpareRebuild = true
+    scheduleConfigFlush()
   }
 
   /** Tears down main-thread state, unregisters component callbacks, and detaches [root] on module reload/destroy. */
   fun destroy() {
     appContext.unregisterComponentCallbacks(componentCallbacks)
     handler.removeCallbacksAndMessages(null)
+    configFlushQueued = false
+    pendingConfigChanges = 0
+    pendingAppearance = false
+    pendingSpareRebuild = false
     for (slot in 0 until directViews.size) {
       when (val v = directViews[slot]) {
+        is EngineStack -> v.teardownAllForDelete()
+        is EngineScreen -> v.releaseAllLayers()
         is EngineList -> v.destroy()
         is EngineDirectPluginHost -> v.onDestroy()
         is EngineModal -> v.onDrop()
@@ -542,11 +590,33 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             if (view is EngineScreen) dropPending(view)
             if (view != null) {
               // Detach non-exiting views immediately on OP_DELETE so a deleted view without a preceding
-              // OP_REMOVE does not remain attached and pin `heldDirectViews` indefinitely.
-              // Exiting screens inside an EngineStack stay attached until their pop transition finishes.
+              // Exiting screens on an attached EngineStack defer detachment until their pop transition completes;
+              // non-leaving or detached screens and torn-down stacks detach, release layers, cancel animators, and reclaim slots immediately (#192).
               val parent = view.parent as? ViewGroup
-              if (parent != null && !(view is EngineScreen && parent is EngineStack)) {
-                parent.removeView(view)
+              if (view is EngineStack) {
+                view.teardownAllForDelete()
+              }
+              val detachNow = StackRules.shouldDetachOnDelete(
+                isScreen = view is EngineScreen,
+                parentIsStack = parent is EngineStack,
+                screenLeaving = (view as? EngineScreen)?.leaving == true,
+                stackAttached = parent?.isAttachedToWindow == true,
+              )
+              if (detachNow) {
+                if (view is EngineScreen && parent is EngineStack) {
+                  parent.cancelAndDetachForDelete(view)
+                } else if (parent != null) {
+                  parent.removeView(view)
+                }
+                if (view is EngineSheet) {
+                  (view.scrim.parent as? ViewGroup)?.removeView(view.scrim)
+                }
+                if (view is EngineScreen) {
+                  view.releaseAllLayers()
+                }
+              }
+              if (view is EngineStack) {
+                flushDetachedDirectSlots()
               }
               root.forgetPress(view)
               motion.viewDeleted(tag)

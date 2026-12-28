@@ -117,4 +117,50 @@ object ChromeRules {
     out[2] = nr
     out[3] = nb
   }
+
+  /**
+   * Physical safe horizontal span `[safeLeft, safeRight]` inside a header of width [width]. Physical [leftInset] and
+   * [rightInset] (system bars / display cutout) are never RTL-swapped because camera cutouts and landscape nav bars
+   * stay on their physical side of the display regardless of text direction (#204).
+   */
+  fun headerSafeSpan(width: Int, leftInset: Int, rightInset: Int, out: IntArray) {
+    val maxW = kotlin.math.max(0, width)
+    val l = kotlin.math.max(0, leftInset).coerceAtMost(maxW)
+    val r = kotlin.math.max(l, maxW - kotlin.math.max(0, rightInset))
+    out[0] = l
+    out[1] = r
+  }
+
+  fun headerBackX(safeLeft: Int, safeRight: Int, iconPx: Int, rtl: Boolean): Int =
+    if (rtl) safeRight - iconPx else safeLeft
+
+  fun headerSearchX(safeLeft: Int, safeRight: Int, iconPx: Int, rtl: Boolean): Int =
+    if (rtl) safeLeft else safeRight - iconPx
+
+  fun headerSlotX(
+    slot: Int,
+    safeLeft: Int,
+    safeRight: Int,
+    slotW: Int,
+    reserved: Int,
+    leftW: Int,
+    searchW: Int,
+    rtl: Boolean,
+  ): Int = when (slot) {
+    0 -> if (rtl) safeRight - slotW else safeLeft
+    2 -> if (rtl) safeLeft + searchW else safeRight - slotW - searchW
+    else -> if (rtl) safeRight - reserved - leftW - slotW else safeLeft + reserved + leftW
+  }
+
+  fun headerTitleSpan(safeLeft: Int, safeRight: Int, start: Int, end: Int, rtl: Boolean, out: IntArray) {
+    val x0 = if (rtl) safeLeft + end else safeLeft + start
+    val x1 = if (rtl) safeRight - start else safeRight - end
+    out[0] = x0
+    out[1] = kotlin.math.max(0, x1 - x0)
+  }
+
+  fun headerLargeSpan(safeLeft: Int, safeRight: Int, pad: Int, out: IntArray) {
+    out[0] = safeLeft + pad
+    out[1] = kotlin.math.max(0, (safeRight - safeLeft) - 2 * pad)
+  }
 }

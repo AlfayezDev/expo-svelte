@@ -124,7 +124,7 @@ class DeterministicHostMeasurer final : public HostMeasurer {
  public:
   static float effectiveFontScale(float fontScale, bool allowScaling, float maxMult) noexcept {
     if (!allowScaling) return 1.0f;
-    float s = fontScale > 0.f ? fontScale : 1.0f;
+    float s = (std::isfinite(fontScale) && fontScale > 0.f) ? std::clamp(fontScale, 0.1f, 16.f) : 1.0f;
     if (std::isfinite(maxMult) && maxMult >= 1.0f && s > maxMult) s = maxMult;
     return s;
   }
@@ -146,10 +146,11 @@ class DeterministicHostMeasurer final : public HostMeasurer {
       float density,
       float fontScale,
       bool /*rtl*/) override {
-    const float safeDensity = density > 0.f ? density : 1.0f;
+    const float safeDensity = (std::isfinite(density) && density > 0.f) ? std::clamp(density, 0.1f, 32.f) : 1.0f;
+    const float finiteW = (std::isfinite(widthDp) && widthDp >= 0.f) ? std::min(widthDp, 1e6f) : 0.f;
     const float maxW = (widthMode == MeasureMode::Undefined || !std::isfinite(widthDp))
         ? std::numeric_limits<float>::infinity()
-        : std::max(0.f, widthDp);
+        : finiteW;
 
     float lineW = 0.f;
     float maxLineW = 0.f;
@@ -166,14 +167,17 @@ class DeterministicHostMeasurer final : public HostMeasurer {
 
     for (const auto &frag : spec.fragments) {
       const float mult = effectiveFontScale(fontScale, frag.allowFontScaling, frag.maxFontSizeMultiplier);
-      const float fontPx = std::ceil(frag.fontSizeDp * mult * safeDensity);
+      const float safeFontSize = (std::isfinite(frag.fontSizeDp) && frag.fontSizeDp >= 0.f) ? std::min(frag.fontSizeDp, 1e4f) : 14.f;
+      const float safeLineH = (std::isfinite(frag.lineHeightDp) && frag.lineHeightDp > 0.f) ? std::min(frag.lineHeightDp, 1e4f) : 0.f;
+      const float safeLetter = std::isfinite(frag.letterSpacingDp) ? std::clamp(frag.letterSpacingDp, -1e4f, 1e4f) : 0.f;
+      const float fontPx = std::ceil(safeFontSize * mult * safeDensity);
       const float fontDp = fontPx / safeDensity;
-      const float fragLineH = frag.lineHeightDp > 0.f
-          ? std::ceil(frag.lineHeightDp * mult * safeDensity) / safeDensity
+      const float fragLineH = safeLineH > 0.f
+          ? std::ceil(safeLineH * mult * safeDensity) / safeDensity
           : std::ceil(fontPx * (spec.includeFontPadding ? 1.28f : 1.18f)) / safeDensity;
       if (fragLineH > lineH) lineH = fragLineH;
 
-      const float letterDp = frag.letterSpacingDp * mult;
+      const float letterDp = safeLetter * mult;
       const uint8_t *bytes = reinterpret_cast<const uint8_t *>(frag.text.data());
       const size_t len = frag.text.size();
       for (size_t i = 0; i < len;) {
@@ -214,15 +218,15 @@ class DeterministicHostMeasurer final : public HostMeasurer {
     }
   done:
     if (spec.fragments.empty()) {
-      return {widthMode == MeasureMode::Exactly ? maxW : 0.f, 0.f, -1};
+      return {widthMode == MeasureMode::Exactly ? finiteW : 0.f, 0.f, -1};
     }
     if (lineW > maxLineW) maxLineW = lineW;
     totalH += lineH > 0.f ? lineH : 16.f;
     const float outW = widthMode == MeasureMode::Exactly
-        ? maxW
+        ? finiteW
         : std::min(maxW, std::ceil(maxLineW * safeDensity) / safeDensity);
     const float outH = std::ceil(totalH * safeDensity) / safeDensity;
-    return {outW, outH, -1};
+    return {std::isfinite(outW) ? outW : 0.f, std::isfinite(outH) ? outH : 0.f, -1};
   }
 
   MeasureResult measureInput(
@@ -244,8 +248,8 @@ class DeterministicHostMeasurer final : public HostMeasurer {
     f.maxFontSizeMultiplier = spec.maxFontSizeMultiplier;
     p.fragments.push_back(std::move(f));
     MeasureResult r = measureText(p, widthDp, widthMode, heightDp, heightMode, density, fontScale, false);
-    if (widthMode == MeasureMode::Exactly) r.widthDp = widthDp;
-    if (heightMode == MeasureMode::Exactly) r.heightDp = heightDp;
+    if (widthMode == MeasureMode::Exactly) r.widthDp = (std::isfinite(widthDp) && widthDp >= 0.f) ? std::min(widthDp, 1e6f) : 0.f;
+    if (heightMode == MeasureMode::Exactly) r.heightDp = (std::isfinite(heightDp) && heightDp >= 0.f) ? std::min(heightDp, 1e6f) : 0.f;
     return r;
   }
 
@@ -267,8 +271,8 @@ class DeterministicHostMeasurer final : public HostMeasurer {
       float heightDp,
       MeasureMode heightMode) override {
     return {
-        widthMode == MeasureMode::Undefined ? 0.f : widthDp,
-        heightMode == MeasureMode::Undefined ? 0.f : heightDp,
+        (widthMode == MeasureMode::Undefined || !std::isfinite(widthDp)) ? 0.f : std::clamp(widthDp, 0.f, 1e6f),
+        (heightMode == MeasureMode::Undefined || !std::isfinite(heightDp)) ? 0.f : std::clamp(heightDp, 0.f, 1e6f),
         -1,
     };
   }
@@ -446,8 +450,8 @@ inline TextMeasureKey makeMultiTextMeasureKey(
     scratchBuf.append(bytes, 4);
   };
   if (cacheable) {
-    const float safeDensity = (std::isfinite(density) && density > 0.f) ? density : 1.f;
-    const float safeFontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? fontScale : 1.f;
+    const float safeDensity = (std::isfinite(density) && density > 0.f) ? std::clamp(density, 0.1f, 32.f) : 1.f;
+    const float safeFontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? std::clamp(fontScale, 0.1f, 16.f) : 1.f;
     appendU32(static_cast<uint32_t>(spec.fragments.size()));
     for (const auto &f : spec.fragments) {
       const size_t projected = scratchBuf.size() + 44u + f.text.size() + f.fontFamily.size();

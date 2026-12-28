@@ -10,6 +10,8 @@ export type DirectionSubscription = {
  * Uses the built-in `LiveDirection` native module when linked and falls back to `I18nManager.isRTL` otherwise.
  */
 export declare function getDirection(): LayoutDirection;
+/** Returns the explicit RTL override set by JS `setDirection()`, or `null` if never explicitly set. */
+export declare function getExplicitDirectionRtl(): boolean | null;
 /**
  * Switches the native layout direction (`"ltr"` or `"rtl"`) at runtime without restarting the app:
  * Yoga re-runs, native headers and controls follow, shimmed `I18nManager` refreshes, and reactive readers of `direction.current` re-run.

@@ -3,7 +3,7 @@ import {
   exportNative,
   runExpo,
   syncNative
-} from "./chunks/chunk-3ICEGNIU.js";
+} from "./chunks/chunk-SCCLDMME.js";
 import "./chunks/chunk-RAGXMI4K.js";
 import "./chunks/chunk-VV3FTVYI.js";
 import {
@@ -26,6 +26,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   dev        regenerate .expo-svelte/ when a route file changes and start the Vite 8 native dev server
   build      export the Hermes bytecode of a platform (--platform android|ios [--report]) without building the host
   bundle     React Native Gradle / Xcode release bundle hook powered by Vite 8 / Rolldown + hermesc
+  export     export Hermes bytecode bundles, assets, and metadata.json for EAS Update (\`eas update --skip-bundler\`)
   sync       only regenerate .expo-svelte/
   css <file> compile the app's CSS file (Tailwind 4) into the class table of \`class\` (.expo-svelte/classes.<variant>.ts); --variant <name> picks the variant, --json prints the result as JSON`);
   process.exit(0);
@@ -51,7 +52,11 @@ if (command === "android-autolinking") {
   await exitAfterFlush(runAndroidAutolinking(args));
 }
 if (command === "css") {
-  const { buildClasses } = await import("./chunks/build-NJ7G32MF.js");
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
+    await exitAfterFlush(0);
+  }
+  const { buildClasses } = await import("./chunks/build-LYXFUSAI.js");
   const variantIndex = args.indexOf("--variant");
   const file = args.find((arg, index) => !arg.startsWith("--") && (variantIndex < 0 || index !== variantIndex + 1));
   if (file === void 0) throw new Error("Usage: expo-svelte css <css file> [--variant <name>] [--json]");
@@ -70,11 +75,35 @@ if (command === "css") {
   }
 }
 if (command === "bundle") {
-  const { runBundleCli } = await import("./chunks/bundle-cli-AXIARJOC.js");
+  const { runBundleCli } = await import("./chunks/bundle-cli-IOB5XUKG.js");
   await exitAfterFlush(await runBundleCli(root, args));
 }
+if (command === "export") {
+  const { runExportCli } = await import("./chunks/export-DUY4FSKY.js");
+  await exitAfterFlush(await runExportCli(root, args));
+}
 if (command !== "build" && command !== "android" && command !== "ios" && command !== "dev" && command !== "sync") {
-  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, sync, css, doctor or push.`);
+  throw new Error(`Unknown command: ${command}. Use init, dev, android, ios, build, bundle, export, sync, css, doctor or push.`);
+}
+if (args.includes("--help") || args.includes("-h")) {
+  if (command === "build") {
+    console.log(`Usage: expo-svelte build [--platform android|ios] [--css <file>] [--variant <name>] [--report] [--keep-js] [--reset-cache]
+
+  Export the Hermes bytecode bundle of a platform without building the native host.`);
+  } else if (command === "dev") {
+    console.log(`Usage: expo-svelte dev [--port <n>] [--css <file>] [--variant <name>] [--reset-cache]
+
+  Regenerate .expo-svelte/ when a route file changes and start the Vite 8 native dev server.`);
+  } else if (command === "android" || command === "ios") {
+    console.log(`Usage: expo-svelte ${command} [--port <n>] [--css <file>] [--variant <name>] [--reset-cache] [--no-bundler] [...expo-args]
+
+  Sync .expo-svelte/, prebuild if the native directory is missing, and run on a device or emulator.`);
+  } else if (command === "sync") {
+    console.log(`Usage: expo-svelte sync
+
+  Regenerate .expo-svelte/ route tables without starting a bundler or build.`);
+  }
+  await exitAfterFlush(0);
 }
 await syncNative(root);
 var flagValue = (name) => {
@@ -112,7 +141,7 @@ if (command === "build") {
   const passthrough = stripCliFlags(args);
   let viteServer;
   if (!passthrough.includes("--no-bundler")) {
-    const { startNativeDevServer } = await import("./chunks/bundler-FRM2OZUR.js");
+    const { startNativeDevServer } = await import("./chunks/bundler-GYNM5KRY.js");
     const rawPort = flagValue("--port") ?? flagValue("-p");
     const port = rawPort ? Number(rawPort) : 8081;
     const srv = await startNativeDevServer({ root, port, host: true, css: flagValue("--css"), variant: flagValue("--variant"), resetCache: args.includes("--reset-cache") });
@@ -148,7 +177,7 @@ if (command === "build") {
       });
     }
   });
-  const { startNativeDevServer } = await import("./chunks/bundler-FRM2OZUR.js");
+  const { startNativeDevServer } = await import("./chunks/bundler-GYNM5KRY.js");
   const rawPort = flagValue("--port") ?? flagValue("-p");
   const port = rawPort ? Number(rawPort) : 8081;
   const srv = await startNativeDevServer({

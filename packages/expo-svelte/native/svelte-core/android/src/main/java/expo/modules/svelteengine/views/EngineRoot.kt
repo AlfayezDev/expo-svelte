@@ -12,6 +12,7 @@ import expo.modules.svelteengine.ClaimArbiter
 import expo.modules.svelteengine.ClaimOutcome
 import expo.modules.svelteengine.EngineGestureHost
 import expo.modules.svelteengine.GestureRules
+import expo.modules.svelteengine.InsetRules
 import expo.modules.svelteengine.StartupChrome
 import expo.modules.svelteengine.StartupChromeRules
 import expo.modules.svelteengine.SvelteEngineNative
@@ -160,7 +161,9 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     SystemBars.invalidate(this)
-    notifyDirectSurfaceConfig(width, height)
+    if (InsetRules.matchesOrientation(width, height, newConfig.orientation) && !isLayoutRequested) {
+      notifyDirectSurfaceConfig(width, height)
+    }
   }
 
   internal fun reportDirectSurfaceConfig() {
@@ -169,7 +172,7 @@ class EngineRoot(context: Context) : FrameLayout(context), RootView {
 
   private fun notifyDirectSurfaceConfig(wPx: Int, hPx: Int) {
     val cb = onSurfaceSizeChanged ?: return
-    if (surfaceId == 0 || wPx <= 0 || hPx <= 0) return
+    if (surfaceId == 0 || !InsetRules.matchesOrientation(wPx, hPx, resources.configuration.orientation)) return
     val dm = resources.displayMetrics
     val d = if (dm.density > 0f) dm.density else 1f
     val fs = resources.configuration.fontScale.let { if (it > 0f) it else 1f }

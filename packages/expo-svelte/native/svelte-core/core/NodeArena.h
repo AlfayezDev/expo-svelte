@@ -14,7 +14,9 @@
 
 #include "WireConstants.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -97,10 +99,10 @@ class NodeArena {
         s.active = true;
         s.surfaceId = surfaceId;
         s.rootSlot = kNoSlot;
-        s.widthDp = widthDp;
-        s.heightDp = heightDp;
-        s.density = density > 0.f ? density : 1.f;
-        s.fontScale = fontScale > 0.f ? fontScale : 1.f;
+        s.widthDp = std::isfinite(widthDp) ? std::clamp(widthDp, 0.f, 1e6f) : 0.f;
+        s.heightDp = std::isfinite(heightDp) ? std::clamp(heightDp, 0.f, 1e6f) : 0.f;
+        s.density = (std::isfinite(density) && density > 0.f) ? std::clamp(density, 0.1f, 32.f) : 1.f;
+        s.fontScale = (std::isfinite(fontScale) && fontScale > 0.f) ? std::clamp(fontScale, 0.1f, 16.f) : 1.f;
         s.rtl = rtl;
         s.headSlot = kNoSlot;
         s.nodeCount = 0;

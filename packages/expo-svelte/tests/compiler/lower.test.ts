@@ -690,3 +690,29 @@ test("a piece of source that is written twice is put on one line, unless that ch
   const source = `<script>let els = [], i = 0;</script>\n<div bind:this={els[\n  // the row\n  i\n]}>x</div>`;
   expect(html(source).split("\n").length).toBeGreaterThan(source.split("\n").length);
 });
+
+test("#205 item 3: <View> with direct {@const} child stays a component and compiles cleanly in svelte-check & build", () => {
+  const source = `${imp}<View>{@const label = "hi"}<Text>{label}</Text></View>`;
+  const lowered = lowerPrimitives(source, { filename: "const-child.svelte", warn: () => {} });
+  // Outer <View> stays <View> so Svelte accepts direct {@const}, while inner <Text> still lowers to <native-text>.
+  expect(markup(lowered)).toBe(`<View>{@const label = "hi"}<native-text>{label}</native-text></View>`);
+
+  const compiled = compile(lowered, {
+    filename: "const-child.svelte",
+    generate: "client",
+    runes: true,
+    experimental: { customRenderer: "expo-svelte/renderer" },
+  });
+  expect(compiled.js.code).toContain("native-text");
+
+  // Negative/mutation check: lowering <View>{@const ...}</View> to <native-view>{@const ...}</native-view> fails Svelte compilation.
+  const broken = `${imp}<native-view>{@const label = "hi"}<native-text>{label}</native-text></native-view>`;
+  expect(() =>
+    compile(broken, {
+      filename: "const-child-broken.svelte",
+      generate: "client",
+      runes: true,
+      experimental: { customRenderer: "expo-svelte/renderer" },
+    }),
+  ).toThrow(/const_tag_invalid_placement/);
+});

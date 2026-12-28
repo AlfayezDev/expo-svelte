@@ -55,6 +55,10 @@ class EngineBlur(context: Context) : EngineView(context), BlurHost {
     invalidate()
   }
 
+  fun trimMemory() {
+    backdrop?.release()
+  }
+
   override fun onDetachedFromWindow() {
     observer?.let { if (it.isAlive) it.removeOnPreDrawListener(preDraw) }
     observer = null

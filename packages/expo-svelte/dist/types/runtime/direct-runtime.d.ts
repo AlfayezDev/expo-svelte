@@ -20,6 +20,8 @@ export interface DirectEngineModuleLike {
     setNativeProps?(tag: number, props: Record<string, unknown>): void;
     /** Android: the mode the native header, tab bar, toolbar and system bars draw in. */
     setColorScheme?(dark: boolean): boolean;
+    /** Updates native root semantic direction (`DirectRootView.semanticContentAttribute`, `DirectTabBar`, etc.). */
+    setDirection?(rtl: boolean): void;
 }
 export interface DirectRuntimeOptions {
     readonly jsi: GlobalDirectEngineJsi;

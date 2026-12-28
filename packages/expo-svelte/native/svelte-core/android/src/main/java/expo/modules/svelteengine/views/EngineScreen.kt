@@ -1,12 +1,15 @@
 package expo.modules.svelteengine.views
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
+import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -14,6 +17,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.facebook.react.bridge.ReactContext
 import expo.modules.svelteappearance.isNight
 import expo.modules.svelteengine.NavProps
+import expo.modules.svelteengine.StackRules
 import expo.modules.svelteengine.SystemBarsRules
 import expo.modules.svelteengine.TransitionRules
 import expo.modules.svelteengine.core.DirectHandle
@@ -93,21 +97,66 @@ open class EngineScreen(context: Context) : EngineView(context) {
   var hidden = false
     private set
 
+  private var deferredConfig: Configuration? = null
+  private var deferredMeasure = false
+  private var deferredLayout = false
+
+  /** True when this screen is hidden and idle (no transition, gesture, exit, or mover driving it) so config/measure/layout churn can be deferred until reveal (#202). */
+  val isSettledHidden: Boolean
+    get() = StackRules.shouldDeferHiddenScreenWork(hidden, transitioning, gesturing, leaving, mover != null)
+
+  private fun isInsideHiddenScreen(view: View): Boolean {
+    var p: View? = view
+    while (p != null) {
+      if (p is EngineScreen && (p.hidden || p.leaving || p.exited)) return true
+      p = p.parent as? View
+    }
+    return false
+  }
+
   fun setHidden(hidden: Boolean) {
     if (this.hidden == hidden) return
     this.hidden = hidden
     veil = 0f
     if (hidden) {
-      if (hasFocus()) clearFocus()
+      val hadFocus = hasFocus()
+      if (hadFocus) {
+        clearFocus()
+        val hostRoot = engineRoot() ?: rootView
+        post {
+          val focused = hostRoot?.findFocus()
+          val activeInput = focused is EngineInput && focused.isAttachedToWindow && !isInsideHiddenScreen(focused)
+          if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
+            val token = windowToken ?: hostRoot?.windowToken
+            if (token != null) {
+              val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+              imm?.hideSoftInputFromWindow(token, 0)
+            }
+          }
+        }
+      }
       alpha = 0f
     } else {
       alpha = 1f
+      flushDeferredUpdates()
     }
     applyA11y()
     engineRoot()?.notifySubtreeVisibility(
       this,
       if (hidden) DirectHandle.VIS_OCCLUDED else DirectHandle.VIS_VISIBLE,
     )
+  }
+
+  internal fun flushDeferredUpdates() {
+    deferredConfig?.let { cfg ->
+      deferredConfig = null
+      super.dispatchConfigurationChanged(cfg)
+    }
+    if (deferredMeasure || deferredLayout) {
+      deferredMeasure = false
+      deferredLayout = false
+      requestLayout()
+    }
   }
 
   private var layerHolds = 0
@@ -129,9 +178,11 @@ open class EngineScreen(context: Context) : EngineView(context) {
   var resident = false
     private set
   private var residentHeld = false
+  private var resumeResident = false
 
   fun setResident(resident: Boolean) {
     val wanted = resident && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+    if (!wanted) resumeResident = false
     if (this.resident == wanted) return
     this.resident = wanted
     if (wanted) {
@@ -141,6 +192,40 @@ open class EngineScreen(context: Context) : EngineView(context) {
       residentHeld = false
       releaseLayer()
     }
+  }
+
+  /** Releases app-owned GPU hardware layers under background/memory-pressure trim without clobbering active transitions (#200). */
+  internal fun trimMemoryLayers(trimLevel: Int = ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+    if (!StackRules.shouldReleaseLayersOnTrim(trimLevel, ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, transitioning, gesturing, leaving)) return
+    val restoreLater = resident && isAttachedToWindow
+    setResident(false)
+    resumeResident = restoreLater
+    if (layerHolds > 0 || layerType != LAYER_TYPE_NONE) {
+      layerHolds = 0
+      setLayerType(LAYER_TYPE_NONE, null)
+    }
+  }
+
+  /** Forcefully releases all layer holds when the screen is torn down / deleted (#192). */
+  internal fun releaseAllLayers() {
+    resident = false
+    residentHeld = false
+    resumeResident = false
+    if (layerHolds > 0 || layerType != LAYER_TYPE_NONE) {
+      layerHolds = 0
+      setLayerType(LAYER_TYPE_NONE, null)
+    }
+  }
+
+  internal fun restoreTrimmedResident() {
+    if (!resumeResident || !isAttachedToWindow) return
+    resumeResident = false
+    setResident(true)
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    if (visibility == View.VISIBLE) restoreTrimmedResident()
   }
 
   override fun onDescendantInvalidated(child: View, target: View) {
@@ -182,7 +267,30 @@ open class EngineScreen(context: Context) : EngineView(context) {
       return null
     }
 
+  override fun dispatchConfigurationChanged(newConfig: Configuration) {
+    if (isSettledHidden) {
+      deferredConfig = Configuration(newConfig)
+      return
+    }
+    super.dispatchConfigurationChanged(newConfig)
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(node.w, node.h)
+    if (isSettledHidden) {
+      deferredMeasure = true
+      return
+    }
+    deferredMeasure = false
+    Frames.measureChildren(this)
+  }
+
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    if (isSettledHidden) {
+      deferredLayout = true
+      return
+    }
+    deferredLayout = false
     super.onLayout(changed, l, t, r, b)
     // Content may have arrived since the last pass: a large or translucent header insets the first scroll view.
     header?.queueAdopt()
@@ -313,6 +421,9 @@ object SafeArea {
   /** The top inset in px, or null while the window has not reported insets (a caller must not mistake that for 0). */
   fun top(view: View): Int? = read(view, true)
   fun bottom(view: View): Int? = read(view, false)
+  /** Physical left/right safe-area insets (never RTL-swapped, #204). */
+  fun left(view: View): Int? = readX(view, true)
+  fun right(view: View): Int? = readX(view, false)
 
   private fun read(view: View, top: Boolean): Int? {
     val root = view.engineRoot() ?: (view as? EngineRoot) ?: return null
@@ -328,6 +439,23 @@ object SafeArea {
     }
     return if (top) max(0, bars.top - location[1] - y)
     else max(0, bars.bottom - (root.rootView.height - (location[1] + root.height)) - (root.height - (y + view.height)))
+  }
+
+  private fun readX(view: View, left: Boolean): Int? {
+    val root = view.engineRoot() ?: (view as? EngineRoot) ?: return null
+    if (!root.isAttachedToWindow) return null
+    val all = ViewCompat.getRootWindowInsets(root) ?: return null
+    val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+    if (!left && (root.rootView.width <= 0 || root.width <= 0 || view.width <= 0)) return null
+    root.getLocationInWindow(location)
+    var x = 0
+    var v: View = view
+    while (v !== root) {
+      x += v.left
+      v = v.parent as? View ?: break
+    }
+    return if (left) max(0, bars.left - location[0] - x)
+    else max(0, bars.right - (root.rootView.width - (location[0] + root.width)) - (root.width - (x + view.width)))
   }
 }
 

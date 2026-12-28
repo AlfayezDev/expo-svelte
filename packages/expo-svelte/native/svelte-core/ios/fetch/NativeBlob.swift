@@ -164,10 +164,8 @@ final class NativeBlob: SharedObject, @unchecked Sendable {
   }
 
   private func write(to url: URL) throws {
-    BlobFiles.ensureDirectory()
     let path = url.path
-    let descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
-    guard descriptor >= 0 else { throw FetchException.network("Cannot create \(path): \(String(cString: strerror(errno)))") }
+    let descriptor = try BlobFiles.openForWrite(at: url)
     defer { close(descriptor) }
     do {
       let chunk = 256 * 1024
@@ -182,6 +180,7 @@ final class NativeBlob: SharedObject, @unchecked Sendable {
       }
     } catch {
       unlink(path)
+      BlobFiles.pruneDirectoryIfEmpty()
       throw error
     }
   }
@@ -196,9 +195,33 @@ enum BlobFiles {
   private static var made = Set<String>()
   private static var swept = false
 
-  /// The system may purge Caches while the app runs, so every write makes sure the directory is there.
-  static func ensureDirectory() {
+  /// The system may purge Caches while the app runs, so every write creates the directory and opens
+  /// the file atomically under `lock` so a concurrent `revoke` empty-directory prune can never race.
+  static func openForWrite(at url: URL) throws -> Int32 {
+    lock.lock()
+    defer { lock.unlock() }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    made.insert(url.lastPathComponent)
+    let path = url.path
+    let descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
+    guard descriptor >= 0 else {
+      throw FetchException.network("Cannot create \(path): \(String(cString: strerror(errno)))")
+    }
+    return descriptor
+  }
+
+  /// Removes `directory` only when empty. Caller must hold `lock`. Uses POSIX `rmdir` so a
+  /// concurrently created file can never be deleted recursively (parity with Android `ObjectUrls`).
+  private static func pruneDirectoryIfEmptyLocked() {
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+          entries.isEmpty else { return }
+    _ = rmdir(directory.path)
+  }
+
+  static func pruneDirectoryIfEmpty() {
+    lock.lock()
+    pruneDirectoryIfEmptyLocked()
+    lock.unlock()
   }
 
   /// Once per process, at module load and off the JavaScript thread: deletes the files an earlier run left (their URLs no longer exist). A file made in this
@@ -218,6 +241,7 @@ enum BlobFiles {
         lock.unlock()
         if !mine { try? manager.removeItem(at: file) }
       }
+      pruneDirectoryIfEmpty()
     }
   }
 
@@ -229,11 +253,16 @@ enum BlobFiles {
     return directory.appendingPathComponent(name, isDirectory: false)
   }
 
-  /// Deletes the file behind `url` when it is a file in the blobs directory; anything else is left alone.
+  /// Deletes the file behind `url` when it is a file in the blobs directory and prunes the directory
+  /// once empty (holding `lock` so concurrent `createObjectURL` writes never race) (#190).
   static func revoke(_ url: String) {
     guard let target = FetchURL.parse(url), target.isFileURL else { return }
     let file = target.standardizedFileURL.resolvingSymlinksInPath()
     guard file.deletingLastPathComponent().path == directory.resolvingSymlinksInPath().path else { return }
+    lock.lock()
+    defer { lock.unlock() }
+    made.remove(file.lastPathComponent)
     try? FileManager.default.removeItem(at: file)
+    pruneDirectoryIfEmptyLocked()
   }
 }

@@ -145,6 +145,7 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
     val all = ViewCompat.getRootWindowInsets(root) ?: return null
     val width = root.width
     val height = root.height
+    if (!InsetRules.matchesOrientation(width, height, root.resources.configuration.orientation)) return null
     root.getLocationInWindow(location)
     val windowWidth = root.rootView.width
     val windowHeight = root.rootView.height

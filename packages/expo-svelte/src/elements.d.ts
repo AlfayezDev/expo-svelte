@@ -265,7 +265,7 @@ declare module "svelte/elements" {
   interface HTMLAttributes<T> { nativeProps?: object; }
   /** The element names the host maps to native views; see `viewNames` in `fabric/host.ts`. */
   interface SvelteHTMLElements {
-    "native-view": NativeElementAttributes<ViewProps & PressHandlers & { listItem?: NativeListItemMeta; swipeRole?: 0 | 1 | 2 | 3 }>;
+    "native-view": NativeElementAttributes<ViewProps & PressHandlers & { listItem?: NativeListItemMeta; swipeRole?: 0 | 1 | 2 | 3; "data-portal-layer"?: string }>;
     "native-text": NativeElementAttributes<TextProps & PressConfig>;
     "native-input": NativeElementAttributes<TextInputProps>;
     "native-pressable": NativeElementAttributes<PressableProps & PressConfig>;
@@ -311,6 +311,8 @@ declare module "svelte/elements" {
     "native-foreign": NativeForeignProps;
     /** Draws nothing and has no native view: a place in the tree. Its `ref` gets a handle whose `position()` says where it is among its siblings (react-native-svg's `Stop` and `FeMergeNode`). */
     "native-anchor": { ref?: HostRef };
+    /** Invisible boundary marker bracketing a caller-owned `<Portal>` branch (`0` native views). */
+    "portal-anchor": Record<string, never>;
     /** Transparent structural grouping node: has no native view or Yoga box; its children are flattened directly into the parent Fabric node (`expo-svelte/react`). */
     "native-slot": { style?: string; "data-expo-svelte-react"?: string; children?: unknown };
   }

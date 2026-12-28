@@ -4937,11 +4937,379 @@ void testIssue182DeepTailPerfAndMutantM34() {
   std::printf("PASS  direct:issue-182-deep-tail-perf-m34 (2048 4-way LRU + M34 zero-double-JNI + paint-only color M31 + structural kList boundary 0.000px parity + cumulative totalLayoutBoundariesHit + multi-row Yoga child sync + O(1) NodeArena free-list)\n");
 }
 
+void testDestroySurfaceMultiScreenStackReclaim() {
+  DirectEngineCore core;
+  OutBatch b;
+  const uint32_t initialCap = core.arena().capacity();
+  assert(core.arena().freeCount() == initialCap);
+
+  // Issue #192: remountSurfaces() x 20 over a multi-screen <Stack> (3 <Screen>s with headers/text/list/image + modal).
+  for (int32_t round = 0; round < 20; ++round) {
+    const int32_t sid = 200 + round;
+    assert(core.createSurface(sid, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+    auto root = core.createNode(sid, kView);
+    auto stack = core.createNode(sid, kStack);
+    assert(root.status == CoreStatus::Ok && stack.status == CoreStatus::Ok);
+    assert(core.setSurfaceRoot(sid, root.handle.tag) == CoreStatus::Ok);
+    assert(core.setChildren(root.handle.tag, &stack.handle.tag, 1) == CoreStatus::Ok);
+
+    std::vector<int32_t> createdTags = {root.handle.tag, stack.handle.tag};
+    std::vector<int32_t> screenTags;
+    for (int s = 0; s < 3; ++s) {
+      auto scr = core.createNode(sid, kScreen);
+      auto hdr = core.createNode(sid, kHeader);
+      auto body = core.createNode(sid, kView);
+      auto txt = core.createNode(sid, kText);
+      auto list = core.createNode(sid, kList);
+      auto img = core.createNode(sid, kImage);
+      auto modal = core.createNode(sid, kModal);
+      assert(scr.status == CoreStatus::Ok && hdr.status == CoreStatus::Ok && body.status == CoreStatus::Ok &&
+             txt.status == CoreStatus::Ok && list.status == CoreStatus::Ok && img.status == CoreStatus::Ok &&
+             modal.status == CoreStatus::Ok);
+      screenTags.push_back(scr.handle.tag);
+      createdTags.insert(createdTags.end(), {scr.handle.tag, hdr.handle.tag, body.handle.tag,
+                                             txt.handle.tag, list.handle.tag, img.handle.tag, modal.handle.tag});
+      const int32_t scrKids[3] = {hdr.handle.tag, body.handle.tag, modal.handle.tag};
+      const int32_t bodyKids[3] = {txt.handle.tag, list.handle.tag, img.handle.tag};
+      assert(core.setChildren(scr.handle.tag, scrKids, 3) == CoreStatus::Ok);
+      assert(core.setChildren(body.handle.tag, bodyKids, 3) == CoreStatus::Ok);
+      const std::string strs[1] = {"Screen #" + std::to_string(s)};
+      const int32_t cmds[] = {
+          kCmdSetProp, scr.handle.tag, kStyleFlexGrow, fbits(1.f),
+          kCmdSetProp, img.handle.tag, kPropImageSource, 0, fbits(48.f), fbits(48.f), fbits(1.f),
+          kCmdSetTextFragments, txt.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(0.f), 0, -1, 1,
+          0, fbits(15.f), static_cast<int32_t>(0xFF111111u), 400, 0, -1, fbits(0.f), fbits(0.f), 1, fbits(0.f), 0, 0, txt.handle.tag, 0,
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 1) == CoreStatus::Ok);
+    }
+    assert(core.setChildren(stack.handle.tag, screenTags.data(), static_cast<uint32_t>(screenTags.size())) == CoreStatus::Ok);
+    assert(core.commit(sid, 1, b) == CoreStatus::Ok);
+    std::string err;
+    assert(verifyBatchWireAndTopology(b, err));
+    assert(core.arena().liveCount() == createdTags.size());
+    assert(core.yogaAllocatedCount() > 0u);
+    assert(core.liveKindSlabCount() > 0u);
+    assert(core.liveAuxSlabCount() > 0u);
+
+    OutBatch destroyBatch;
+    assert(core.destroySurface(sid, &destroyBatch) == CoreStatus::Ok);
+    // Verify destroySurface() wire stream: kOpRemove(sid, root.tag, 0) strictly before kOpDelete(all created tags).
+    bool sawRemoveRoot = false;
+    bool sawDelete = false;
+    std::vector<int32_t> deletedTags;
+    std::vector<uint16_t> reclaimSlotsList;
+    size_t idx = 0;
+    while (idx < destroyBatch.ops.size()) {
+      const int32_t op = destroyBatch.ops[idx++];
+      if (op == kOpEnd) break;
+      if (op == kOpRemove) {
+        const int32_t parentTag = destroyBatch.ops[idx++];
+        const int32_t childTag = destroyBatch.ops[idx++];
+        const int32_t pos = destroyBatch.ops[idx++];
+        assert(!sawDelete);
+        if (parentTag == sid && childTag == root.handle.tag && pos == 0) sawRemoveRoot = true;
+      } else if (op == kOpDelete) {
+        sawDelete = true;
+        const int32_t tag = destroyBatch.ops[idx++];
+        deletedTags.push_back(tag);
+        reclaimSlotsList.push_back(slotOfTag(tag));
+      } else {
+        assert(false && "Unexpected opcode in destroySurface batch");
+      }
+    }
+    assert(sawRemoveRoot);
+    assert(deletedTags.size() == createdTags.size());
+    assert(core.arena().pendingReclaimCount() == createdTags.size());
+    assert(core.reclaimSlots(reclaimSlotsList.data(), static_cast<uint32_t>(reclaimSlotsList.size())) == CoreStatus::Ok);
+
+    // 100% arena, slot, Yoga, and slab reclamation verified on every remount cycle.
+    assert(core.arena().liveCount() == 0u);
+    assert(core.arena().allocatedCount() == 0u);
+    assert(core.arena().pendingReclaimCount() == 0u);
+    assert(core.arena().freeCount() == core.arena().capacity());
+    assert(core.yogaAllocatedCount() == 0u);
+    assert(core.liveKindSlabCount() == 0u);
+    assert(core.liveAuxSlabCount() == 0u);
+    core.assertInvariants();
+  }
+  std::printf("PASS  direct:destroy-surface-stack-reclaim (#192 20x remountSurfaces over 3-screen <Stack>, 100%% slot/Yoga/slab reclaim)\n");
+}
+
+static void verifyOutBatchLayoutsFinite(const OutBatch &batch) {
+  std::string err;
+  assert(verifyBatchWireAndTopology(batch, err));
+  const auto &ops = batch.ops;
+  size_t i = 0;
+  while (i < ops.size()) {
+    const int32_t op = ops[i++];
+    if (op == kOpEnd) break;
+    switch (op) {
+      case kOpCreate:
+      case kOpUpdateProps:
+      case kOpUpdateState: {
+        i += 2;
+        const int32_t np = ops[i++];
+        std::string perr;
+        assert(skipPropRecords(batch, i, np, perr));
+        break;
+      }
+      case kOpDelete:
+        i += 1;
+        break;
+      case kOpRemove:
+      case kOpInsert:
+        i += 3;
+        break;
+      case kOpUpdateLayout: {
+        i += 1;  // tag
+        for (int k = 0; k < 8; ++k) {
+          assert(std::isfinite(bfloat(ops[i++])));
+        }
+        i += 1;  // wireFlags
+        break;
+      }
+      case kOpSetVisibility:
+        i += 2;
+        break;
+      default:
+        assert(false);
+    }
+  }
+  for (const auto &ff : batch.foreignFrames) {
+    assert(std::isfinite(ff.widthDp) && std::isfinite(ff.heightDp));
+  }
+}
+
+void runDirectHostileFloatSeed(uint64_t seed, int opsCount) {
+  const float nanF = std::numeric_limits<float>::quiet_NaN();
+  const float posInf = std::numeric_limits<float>::infinity();
+  const float negInf = -std::numeric_limits<float>::infinity();
+  const float hostile[8] = {nanF, posInf, negInf, -0.0f, 1e30f, -1e30f, 0.f, 48.5f};
+
+  SplitMix64 rng(seed);
+  auto pickF = [&]() noexcept -> float {
+    if ((rng.next() & 3u) != 0u) return hostile[rng.bound(6u)];
+    return static_cast<float>(static_cast<int32_t>(rng.bound(400u)) - 100);
+  };
+
+  DirectEngineCore core;
+  core.setEmitPixels((seed & 1u) == 0u);
+  const int32_t sid = 301;
+  assert(core.createSurface(sid, pickF(), pickF(), pickF(), pickF(), (seed & 2u) != 0u) == CoreStatus::Ok);
+  auto root = core.createNode(sid, kView);
+  assert(root.status == CoreStatus::Ok);
+  assert(core.setSurfaceRoot(sid, root.handle.tag) == CoreStatus::Ok);
+
+  struct NodeRec { int32_t tag; Kind kind; };
+  std::vector<NodeRec> nodes = {{root.handle.tag, kView}};
+  const Kind kChoices[7] = {kView, kText, kScroll, kInput, kImage, kForeign, kModal};
+  const std::string strs[2] = {"hostile-text", "https://example.com/a.png"};
+
+  for (int i = 0; i < 12; ++i) {
+    const Kind k = kChoices[rng.bound(7u)];
+    auto n = core.createNode(sid, k);
+    assert(n.status == CoreStatus::Ok);
+    nodes.push_back({n.handle.tag, k});
+  }
+  {
+    std::vector<int32_t> kids;
+    for (size_t i = 1; i < nodes.size(); ++i) kids.push_back(nodes[i].tag);
+    assert(core.setChildren(root.handle.tag, kids.data(), static_cast<uint32_t>(kids.size())) == CoreStatus::Ok);
+  }
+
+  uint64_t tx = 1;
+  for (int step = 0; step < opsCount; ++step) {
+    const auto &nr = nodes[rng.bound(static_cast<uint32_t>(nodes.size()))];
+    const uint32_t action = rng.bound(14u);
+    if (action == 0u) {
+      assert(core.setSurfaceConfig(sid, pickF(), pickF(), pickF(), pickF(), rng.chance(1, 2)) == CoreStatus::Ok);
+    } else if (action == 1u) {
+      const int32_t unit = static_cast<int32_t>(rng.bound(4u));
+      const int32_t propIds[7] = {kStyleWidth, kStyleHeight, kStyleMinWidth, kStyleMinHeight, kStyleMaxWidth, kStyleMaxHeight, kStyleFlexBasis};
+      const int32_t cmds[] = {kCmdSetProp, nr.tag, propIds[rng.bound(7u)], unit, fbits(pickF())};
+      assert(core.execCommands(cmds, 5, strs, 2) == CoreStatus::Ok);
+    } else if (action == 2u) {
+      const int32_t propIds[4] = {kStyleFlex, kStyleFlexGrow, kStyleFlexShrink, kStyleAspectRatio};
+      const int32_t cmds[] = {kCmdSetProp, nr.tag, propIds[rng.bound(4u)], fbits(pickF())};
+      assert(core.execCommands(cmds, 4, strs, 2) == CoreStatus::Ok);
+    } else if (action == 3u) {
+      const int32_t propIds[3] = {kStyleMargin, kStylePadding, kStylePosition};
+      const int32_t cmds[] = {kCmdSetProp, nr.tag, propIds[rng.bound(3u)], static_cast<int32_t>(rng.bound(9u)),
+                              static_cast<int32_t>(rng.bound(4u)), fbits(pickF())};
+      assert(core.execCommands(cmds, 6, strs, 2) == CoreStatus::Ok);
+    } else if (action == 4u) {
+      const int32_t cmds[] = {
+          kCmdSetProp, nr.tag, kStyleGap, static_cast<int32_t>(rng.bound(3u)), static_cast<int32_t>(rng.bound(3u)), fbits(pickF()),
+          kCmdSetProp, nr.tag, kStyleBorderWidth, static_cast<int32_t>(rng.bound(9u)), fbits(pickF()),
+      };
+      assert(core.execCommands(cmds, 11, strs, 2) == CoreStatus::Ok);
+    } else if (action == 5u) {
+      const int32_t cmds[] = {
+          kCmdSetProp, nr.tag, kPropTransform, fbits(pickF()), fbits(pickF()), fbits(pickF()), fbits(pickF()), fbits(pickF()),
+          kCmdSetProp, nr.tag, kPropOpacity, fbits(pickF()),
+          kCmdSetProp, nr.tag, kPropBorderRadiusEdge, static_cast<int32_t>(rng.bound(9u)), fbits(pickF()),
+          kCmdSetProp, nr.tag, kPropBorderRadiusPercent, static_cast<int32_t>(rng.bound(9u)), fbits(pickF()),
+          kCmdSetProp, nr.tag, kPropElevation, fbits(pickF()), fbits(pickF()),
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2) == CoreStatus::Ok);
+    } else if (action == 6u) {
+      core.setAnimatedTransform(nr.tag, pickF(), pickF(), pickF(), pickF());
+      core.updateScrollOffset(nr.tag, pickF(), pickF());
+    } else if (action == 7u && nr.kind == kText) {
+      const int32_t cmds[] = {
+          kCmdSetTextFragments, nr.tag, 0, 0, 0, 0, 1, 0, 0, fbits(pickF()), 0, -1, 1,
+          0, fbits(pickF()), static_cast<int32_t>(0xFF111111u), 400, 0, -1,
+          fbits(pickF()), fbits(pickF()), 1, fbits(pickF()), (1 << 30), 0, nr.tag, 0,
+          0, fbits(pickF()), fbits(pickF()), fbits(pickF()), fbits(pickF()), 0, 0,
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2) == CoreStatus::Ok);
+    } else if (action == 8u && nr.kind == kInput) {
+      const int32_t cmds[] = {
+          kCmdSetProp, nr.tag, kPropInputTextStyle, fbits(pickF()), 0, 0, 400, 0, -1,
+          fbits(pickF()), fbits(pickF()), 0, 1, fbits(pickF()),
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2) == CoreStatus::Ok);
+    } else if (action == 9u && nr.kind == kImage) {
+      const int32_t cmds[] = {
+          kCmdSetProp, nr.tag, kPropImageSource, 1, fbits(pickF()), fbits(pickF()), fbits(pickF()),
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2) == CoreStatus::Ok);
+    } else if (action == 10u && nr.kind == kModal) {
+      assert(core.setModalSize(nr.tag, pickF(), pickF()) == CoreStatus::Ok);
+    } else if (action == 11u && nr.kind == kScroll) {
+      const int32_t cmds[] = {
+          kCmdSetProp, nr.tag, kPropScrollContentOffset, fbits(pickF()), fbits(pickF()),
+          kCmdSetProp, nr.tag, kPropScrollSnap, 1, fbits(pickF()), 0, 0, 1, 1,
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2) == CoreStatus::Ok);
+    } else if (action == 12u) {
+      const int32_t cmds[] = {
+          kCmdSetProp, nr.tag, kPropHitSlop, fbits(pickF()), fbits(pickF()), fbits(pickF()), fbits(pickF()),
+          kCmdSetProp, nr.tag, kPropTransformOrigin, 1, fbits(pickF()), 1, fbits(pickF()),
+      };
+      assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 2) == CoreStatus::Ok);
+    } else {
+      OutBatch batch;
+      const CoreStatus cs = core.commit(sid, tx++, batch);
+      assert(cs == CoreStatus::Ok);  // Never CoreStatus::LayoutException!
+      verifyOutBatchLayoutsFinite(batch);
+      for (const auto &chk : nodes) {
+        LayoutRect rect{};
+        assert(core.getBoundingClientRect(chk.tag, true, rect));
+        assert(std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.width) && std::isfinite(rect.height));
+        assert(core.getLayoutFrame(chk.tag, rect));
+        assert(std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.width) && std::isfinite(rect.height));
+      }
+    }
+  }
+  OutBatch finalBatch;
+  assert(core.commit(sid, tx++, finalBatch) == CoreStatus::Ok);
+  verifyOutBatchLayoutsFinite(finalBatch);
+  core.assertInvariants();
+  assert(core.destroySurface(sid) == CoreStatus::Ok);
+  assert(core.yogaAllocatedCount() == 0u);
+}
+
+void testIssue199HostileFloatF2AndF4() {
+  const float nanF = std::numeric_limits<float>::quiet_NaN();
+  const float posInf = std::numeric_limits<float>::infinity();
+  const float negInf = -std::numeric_limits<float>::infinity();
+
+  // Explicit F2 + F4 regression: hostile density/fontScale/dims/styles/foreignFrame + transform/gBCR chain.
+  {
+    DirectEngineCore core;
+    assert(core.createSurface(400, 390.f, 844.f, posInf, posInf, false) == CoreStatus::Ok);
+    assert(core.setSurfaceConfig(400, 1e30f, nanF, 1e30f, 1e30f, false) == CoreStatus::Ok);
+
+    auto root = core.createNode(400, kView);
+    auto foreign = core.createNode(400, kForeign);
+    auto txt = core.createNode(400, kText);
+    assert(core.setSurfaceRoot(400, root.handle.tag) == CoreStatus::Ok);
+    const int32_t kids[2] = {foreign.handle.tag, txt.handle.tag};
+    assert(core.setChildren(root.handle.tag, kids, 2) == CoreStatus::Ok);
+
+    // Build a 12-level ancestor chain with sx=1e4f to prove getBoundingClientRect never overflows float to Inf/NaN.
+    int32_t parentTag = root.handle.tag;
+    std::vector<int32_t> chainTags;
+    for (int i = 0; i < 12; ++i) {
+      auto v = core.createNode(400, kView);
+      assert(v.status == CoreStatus::Ok);
+      assert(core.setChildren(parentTag, &v.handle.tag, 1) == CoreStatus::Ok);
+      const int32_t tcmds[] = {
+          kCmdSetProp, v.handle.tag, kStyleWidth, kUnitPoint, fbits(50.f),
+          kCmdSetProp, v.handle.tag, kStyleHeight, kUnitPoint, fbits(50.f),
+          kCmdSetProp, v.handle.tag, kPropTransform, fbits(nanF), fbits(posInf), fbits(1e30f), fbits(negInf), fbits(nanF),
+      };
+      assert(core.execCommands(tcmds, static_cast<uint32_t>(std::size(tcmds)), nullptr, 0) == CoreStatus::Ok);
+      chainTags.push_back(v.handle.tag);
+      parentTag = v.handle.tag;
+    }
+
+    const std::string strs[1] = {"F2 hostile text"};
+    const int32_t cmds[] = {
+        kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(1e30f),
+        kCmdSetProp, root.handle.tag, kStyleHeight, kUnitPoint, fbits(posInf),
+        kCmdSetProp, foreign.handle.tag, kStyleWidth, kUnitPoint, fbits(1e30f),
+        kCmdSetProp, foreign.handle.tag, kStyleHeight, kUnitPoint, fbits(1e30f),
+        kCmdSetProp, foreign.handle.tag, kStyleFlexGrow, fbits(1e30f),
+        kCmdSetProp, foreign.handle.tag, kStyleAspectRatio, fbits(nanF),
+        kCmdSetTextFragments, txt.handle.tag, 0, 0, 0, 0, 1, 0, 0, fbits(posInf), 0, -1, 1,
+        0, fbits(1e30f), static_cast<int32_t>(0xFF000000u), 400, 0, -1, fbits(posInf), fbits(1e30f), 1, fbits(posInf), 0, 0, txt.handle.tag, 0,
+    };
+    assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), strs, 1) == CoreStatus::Ok);
+    OutBatch b;
+    assert(core.commit(400, 1, b) == CoreStatus::Ok);
+    verifyOutBatchLayoutsFinite(b);
+
+    core.setAnimatedTransform(chainTags.back(), nanF, posInf, 1e30f, negInf);
+    LayoutRect r{};
+    assert(core.getBoundingClientRect(chainTags.back(), true, r));
+    assert(std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height));
+    assert(core.destroySurface(400) == CoreStatus::Ok);
+  }
+
+  // Pinned regression seeds + 100 seeds x 2000 ops hostile-float fuzzing.
+  static constexpr uint64_t kPinnedSeeds[3] = {
+      0xfa22202600000001ULL,
+      0xfa2220260000000dULL,
+      0xfa2220260000002aULL,
+  };
+  for (uint64_t ps : kPinnedSeeds) {
+    runDirectHostileFloatSeed(ps, 2000);
+  }
+  for (uint64_t s = 0; s < 100; ++s) {
+    runDirectHostileFloatSeed(0xfa22202620000000ULL + s, 2000);
+  }
+  std::printf("PASS  direct:hostile-float-ubsan (#199 F2+F4 + 3 pinned seeds + 100x2000 hostile-float swarm, 0 LayoutException/UBSan/non-finite hits)\n");
+}
+
+void testDirectHostileFloatMutant35() {
+  DirectEngineCore core;
+  core.setDstMutant(35);
+  assert(core.createSurface(500, 390.f, 844.f, 3.f, 1.f, false) == CoreStatus::Ok);
+  auto root = core.createNode(500, kView);
+  assert(core.setSurfaceRoot(500, root.handle.tag) == CoreStatus::Ok);
+  const int32_t cmds[] = {
+      kCmdSetProp, root.handle.tag, kStyleWidth, kUnitPoint, fbits(1e30f),
+      kCmdSetProp, root.handle.tag, kPropTransform, fbits(std::numeric_limits<float>::quiet_NaN()), fbits(0.f), fbits(std::numeric_limits<float>::infinity()), fbits(1.f), fbits(0.f),
+  };
+  assert(core.execCommands(cmds, static_cast<uint32_t>(std::size(cmds)), nullptr, 0) == CoreStatus::Ok);
+  OutBatch b;
+  assert(core.commit(500, 1, b) == CoreStatus::Ok);
+  LayoutRect r{};
+  assert(core.getBoundingClientRect(root.handle.tag, true, r));
+  assert(std::isfinite(r.x) && std::isfinite(r.y) && std::isfinite(r.width) && std::isfinite(r.height));
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
   if (argc > 1 && std::strcmp(argv[1], "--mutant10") == 0) {
     testLeakMutant10();
+    return 0;
+  }
+  if (argc > 1 && std::strcmp(argv[1], "--mutant-float") == 0) {
+    testDirectHostileFloatMutant35();
     return 0;
   }
   if (argc > 1 && std::strcmp(argv[1], "--tsan") == 0) {
@@ -4957,6 +5325,7 @@ int main(int argc, char **argv) {
   testRtlHorizontalScrollContentOrigin();
   testAnimatedTransformRectSync();
   testDestroySurfaceDetachesRoot();
+  testDestroySurfaceMultiScreenStackReclaim();
   testDirectEventRingDstAndMutants();
   testNativeGradientAndImageOptionsWire();
   testListAndSwipeWireAndRing();
@@ -4976,6 +5345,7 @@ int main(int argc, char **argv) {
   testScrollUnderHeader();
   testMultiFragCacheFontFlipAndListBoundary();
   testIssue182DeepTailPerfAndMutantM34();
+  testIssue199HostileFloatF2AndF4();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();

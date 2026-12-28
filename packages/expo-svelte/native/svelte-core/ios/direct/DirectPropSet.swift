@@ -408,6 +408,24 @@ public final class DirectNavProps {
 
 /// Reusable scratch holder for one decoded prop record stream (zero allocations on steady-state updates).
 public final class DirectPropSet {
+  /// Wire-fuzzer mode flag and fail-closed telemetry counter (#205).
+  /// Kept `false` in normal Debug builds so JS/C++ <-> Swift wire desyncs still trap loudly via
+  /// `assertionFailure`. Enabled ONLY by the Swift wire fuzzer inside `DirectIosRegressionTests`.
+  public static var fuzzIgnoreUnknownWireRecords = false
+  public static private(set) var unknownWireRecordCount: UInt64 = 0
+
+  public static func resetWireTelemetryForTests() {
+    unknownWireRecordCount = 0
+  }
+
+  @inline(__always)
+  private static func reportUnknownWireRecord(_ message: @autoclosure () -> String) {
+    unknownWireRecordCount &+= 1
+    if !fuzzIgnoreUnknownWireRecords {
+      assertionFailure(message())
+    }
+  }
+
   public var bg: Int32 = 0
   public var opacity: Float = 1
   public var radii: (Float, Float, Float, Float) = (0, 0, 0, 0)
@@ -615,7 +633,7 @@ public final class DirectPropSet {
       case 110...139: if !decodeNavRecord(id: id, r: &r) { return r.end }
       case 140...149: if !decodeStyleRecord(id: id, r: &r) { return r.end }
       default:
-        assertionFailure("DirectPropSet: unknown prop record id \(id)")
+        Self.reportUnknownWireRecord("DirectPropSet: unknown prop record id \(id)")
         return r.end
       }
     }
@@ -636,7 +654,9 @@ public final class DirectPropSet {
     case 92: views.touchedMask |= DirectViewKindProps.bitPlugin
     case 93: views.touchedMask |= DirectViewKindProps.bitCanvas
     case 100: views.touchedMask |= DirectViewKindProps.bitModal
-    default: assertionFailure("DirectPropSet: unknown view prop id \(id)"); return false
+    default:
+      Self.reportUnknownWireRecord("DirectPropSet: unknown view prop id \(id)")
+      return false
     }
 
     switch id {
@@ -773,7 +793,7 @@ public final class DirectPropSet {
       nav.itemIconIsView = r.bool(); nav.itemBadgeKind = r.int(); nav.itemBadgeText = r.str()
       nav.itemDisabled = r.bool(); nav.itemSpacer = r.bool()
     default:
-      assertionFailure("DirectPropSet: unknown nav prop id \(id)")
+      Self.reportUnknownWireRecord("DirectPropSet: unknown nav prop id \(id)")
       return false
     }
     return true
@@ -807,7 +827,7 @@ public final class DirectPropSet {
       guard r.has(span) else { return false }
       style.linearGradient = r.slice(span)
     default:
-      assertionFailure("DirectPropSet: unknown style record id \(id)")
+      Self.reportUnknownWireRecord("DirectPropSet: unknown style record id \(id)")
       return false
     }
     return true

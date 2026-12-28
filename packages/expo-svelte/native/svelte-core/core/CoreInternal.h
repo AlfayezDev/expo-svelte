@@ -29,6 +29,10 @@ inline float sanitizeFloat(float v) noexcept {
   return std::isfinite(v) ? v : 0.f;
 }
 
+inline float clampFinite(float v, float lo, float hi, float fallback = 0.f) noexcept {
+  return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
+}
+
 inline int32_t canonicalFloatBits(float f) noexcept {
   if (std::isnan(f)) return 0x7FC00000;
   if (f == 0.f) return 0;  // normalize -0.0f -> +0.0f
@@ -315,7 +319,7 @@ inline void encodeTextRecords(
       out.putInt(f.flags);
       out.putInt(f.transform);
       out.putInt(f.backgroundColor);
-      out.putFloat(f.opacity);
+      out.putFloat(std::isnan(f.opacity) ? f.opacity : clampFinite(f.opacity, 0.f, 1.f, 1.f));
       out.putFloat(sanitizeFloat(f.shadowDxDp * scale));
       out.putFloat(sanitizeFloat(f.shadowDyDp * scale));
       out.putFloat(sanitizeFloat(f.shadowRadiusDp * scale));
@@ -330,19 +334,26 @@ inline void encodeTextRecords(
   }
 }
 
+inline int32_t safeRoundedSpanPx(double origin, double extent) noexcept {
+  if (!std::isfinite(origin) || !std::isfinite(extent)) return 0;
+  const double diff = std::floor(origin + extent + 0.5) - std::floor(origin + 0.5);
+  if (!std::isfinite(diff)) return 0;
+  return static_cast<int32_t>(std::clamp(diff, -1e7, 1e7));
+}
+
 inline void appendForeignFrame(OutBatch &out, int32_t tag, const CommittedLayout &lm, float wScale, float density) {
-  const float xWire = bitsToFloat(lm.xPxBits);
-  const float yWire = bitsToFloat(lm.yPxBits);
-  const float wWire = bitsToFloat(lm.wPxBits);
-  const float hWire = bitsToFloat(lm.hPxBits);
-  const float safeDensity = density > 0.f ? density : 1.f;
-  if (wScale > 0.f && std::abs(wScale - safeDensity) < 1e-4f) {
-    const int32_t rw = static_cast<int32_t>(std::floor(xWire + wWire + 0.5f) - std::floor(xWire + 0.5f));
-    const int32_t rh = static_cast<int32_t>(std::floor(yWire + hWire + 0.5f) - std::floor(yWire + 0.5f));
-    out.foreignFrames.push_back({tag, rw, rh, rw / safeDensity, rh / safeDensity});
+  const float xWire = clampFinite(bitsToFloat(lm.xPxBits), -1e6f, 1e6f, 0.f);
+  const float yWire = clampFinite(bitsToFloat(lm.yPxBits), -1e6f, 1e6f, 0.f);
+  const float wWire = clampFinite(bitsToFloat(lm.wPxBits), 0.f, 1e6f, 0.f);
+  const float hWire = clampFinite(bitsToFloat(lm.hPxBits), 0.f, 1e6f, 0.f);
+  const float safeDensity = (std::isfinite(density) && density > 0.f) ? std::clamp(density, 0.1f, 32.f) : 1.f;
+  if (std::isfinite(wScale) && wScale > 0.f && std::abs(wScale - safeDensity) < 1e-4f) {
+    const int32_t rw = safeRoundedSpanPx(xWire, wWire);
+    const int32_t rh = safeRoundedSpanPx(yWire, hWire);
+    out.foreignFrames.push_back({tag, rw, rh, static_cast<float>(rw) / safeDensity, static_cast<float>(rh) / safeDensity});
   } else {
-    const int32_t rw = static_cast<int32_t>(std::floor((xWire + wWire) * safeDensity + 0.5f) - std::floor(xWire * safeDensity + 0.5f));
-    const int32_t rh = static_cast<int32_t>(std::floor((yWire + hWire) * safeDensity + 0.5f) - std::floor(yWire * safeDensity + 0.5f));
+    const int32_t rw = safeRoundedSpanPx(static_cast<double>(xWire) * safeDensity, static_cast<double>(wWire) * safeDensity);
+    const int32_t rh = safeRoundedSpanPx(static_cast<double>(yWire) * safeDensity, static_cast<double>(hWire) * safeDensity);
     out.foreignFrames.push_back({tag, rw, rh, wWire, hWire});
   }
 }

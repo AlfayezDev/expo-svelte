@@ -19,6 +19,7 @@ type ShimmedI18nManager = {
 
 let cachedNative: LiveDirectionNative | null | undefined;
 let fallbackDirection: LayoutDirection | undefined;
+let explicitDirectionRtl: boolean | null = null;
 const localListeners = new Set<(event: DirectionChangeEvent) => void>();
 const nativeSyncListeners = new Set<(dir: LayoutDirection) => void>();
 const reactiveUpdates = new Set<() => void>();
@@ -92,6 +93,11 @@ export function getDirection(): LayoutDirection {
   return rtl ? "rtl" : "ltr";
 }
 
+/** Returns the explicit RTL override set by JS `setDirection()`, or `null` if never explicitly set. */
+export function getExplicitDirectionRtl(): boolean | null {
+  return explicitDirectionRtl;
+}
+
 /**
  * Switches the native layout direction (`"ltr"` or `"rtl"`) at runtime without restarting the app:
  * Yoga re-runs, native headers and controls follow, shimmed `I18nManager` refreshes, and reactive readers of `direction.current` re-run.
@@ -100,6 +106,7 @@ export function setDirection(next: LayoutDirection): void {
   if (next !== "ltr" && next !== "rtl") {
     throw new Error(`expo-svelte: invalid layout direction ${JSON.stringify(next)} (expected "ltr" or "rtl")`);
   }
+  explicitDirectionRtl = next === "rtl";
   const native = nativeModule();
   if (native) {
     invokeNativeSetDirection(native, next, true);
@@ -187,6 +194,7 @@ export function installDirectionBridge(scope: Record<string, unknown> = globalTh
   if (typeof scope.__RTL_SET_DIRECTION__ === "function") return;
   scope.__RTL_SET_DIRECTION__ = (next: LayoutDirection) => {
     if (next !== "ltr" && next !== "rtl") return;
+    explicitDirectionRtl = next === "rtl";
     const native = nativeModule();
     if (native) {
       invokeNativeSetDirection(native, next, false);

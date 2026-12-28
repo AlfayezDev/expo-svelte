@@ -20,7 +20,7 @@ import { currentSource } from "../lib/git.ts";
 import { channelLock, lockFor, reexecUnderLock } from "../lib/lock.ts";
 import { easCommand, easEnvironment, easName, redact, tail, type Eas } from "../lib/eas.ts";
 import { assertClearable, clearAppData, identify, resetMode, resetRelease, resetRequest } from "../lib/reset.ts";
-import { defaultPackage, platformDir, qaDir, runsDir } from "../lib/paths.ts";
+import { defaultPackage, expoSvelteCli, platformDir, qaDir, runsDir } from "../lib/paths.ts";
 import { slug, stamp, writeRun } from "../lib/runs.ts";
 import { applySuiteVerdict, updatesFailures } from "../lib/verdict.ts";
 import type { BuildFile, Launch } from "../lib/types.ts";
@@ -29,6 +29,7 @@ import {
 	bootComparison,
 	comparisonNotes,
 	ensureHealthyChannel,
+	exportArguments,
 	parseChannelView,
 	parsePublished,
 	publishArguments,
@@ -139,7 +140,12 @@ export async function updates(argv: string[]): Promise<void> {
 	if (values["baseline-apk"] && baseline === null) throw new Error(`--baseline-apk ${String(values["baseline-apk"])} does not exist`);
 	const baselineBuild = baseline && !values["baseline-apk"] ? await readBuild(join(qaDir, "out"), device.abi) : null;
 
-	// What eas-cli gets of this environment is a short list, and what comes back is redacted before it is logged or recorded.
+	// What eas-cli and expo-svelte export get of this environment is a short list, and what comes back is redacted before it is logged or recorded.
+	const runExport = (args: string[], extra: Record<string, string>, timeoutMs: number) => {
+		const env = easEnvironment(process.env, extra);
+		delete env.EXPO_TOKEN;
+		return exec(process.execPath, [expoSvelteCli, ...args], { cwd: platformDir, env, exactEnv: true, timeoutMs });
+	};
 	const runEas = (args: string[], extra: Record<string, string>, timeoutMs: number) =>
 		exec(eas.command, [...eas.args, ...args], { cwd: platformDir, env: easEnvironment(process.env, extra), exactEnv: true, timeoutMs });
 	const failure = (title: string, result: { code: number; stdout: string; stderr: string }) => new Error(`${title} (exit ${result.code}): ${tail(result.stderr || result.stdout, 8)}`);
@@ -279,14 +285,16 @@ export async function updates(argv: string[]): Promise<void> {
 			if (requested.code !== 0) throw new Error(`could not set the reset flag: ${(requested.stderr || requested.stdout).trim()}`);
 		}
 
-		// No `expo-svelte sync` before publishing: `eas update` bundles through Metro, which writes the route table of the QA app
-		// (`.expo-svelte/routes.qa.ts`) when its config loads, and the entry when it is missing (a build ran `sync` already).
-
+		// Export with Vite 8 / Rolldown + hermesc (`expo-svelte export`) into `dist/`, then upload with `eas update --skip-bundler`.
 		const doPublish = async (kind: UpdateKind, fault: BadFault | null): Promise<PublishedUpdate> => {
 			const marker = `${runTag}-${kind}${fault ? `-${fault}` : ""}`;
 			const message = `native-qa updates ${runTag} ${kind}${fault ? ` ${fault}` : ""}`;
+			const env = publishEnvironment(kind, marker, channel, fault);
 			note(`publishing ${kind}${fault ? ` (${fault})` : ""} update ${marker} to the ${channel} channel`);
-			const published = await runEas(publishArguments(channel, environment, message), publishEnvironment(kind, marker, channel, fault), 20 * 60_000);
+			const exported = await runExport(exportArguments("android", "dist"), env, 10 * 60_000);
+			logs.push(`--- expo-svelte export (${kind}${fault ? ` ${fault}` : ""}) exit ${exported.code}`, tail(exported.stderr || exported.stdout, 15));
+			if (exported.code !== 0) throw failure("expo-svelte export failed", exported);
+			const published = await runEas(publishArguments(channel, environment, message), env, 20 * 60_000);
 			logs.push(`--- eas update (${kind}${fault ? ` ${fault}` : ""}) exit ${published.code}`, tail(published.stderr, 15));
 			if (published.code !== 0) throw failure("eas update failed", published);
 			const update = parsePublished(published.stdout, kind, marker, fault);

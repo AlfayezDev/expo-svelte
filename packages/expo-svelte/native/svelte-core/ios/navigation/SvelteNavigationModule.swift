@@ -119,6 +119,7 @@ final class NavigationStore: @unchecked Sendable {
   private var latest: String?
   private var latestUpdate: String?
   private var systemKept = false
+  private var enteredBackgroundInProcess = false
   private var handedOver = false
   private var handOver: HandOver?
   private var observing = false
@@ -167,6 +168,7 @@ final class NavigationStore: @unchecked Sendable {
   private func persist() {
     lock.lock()
     defer { lock.unlock() }
+    enteredBackgroundInProcess = true
     guard let json = latest, json.utf8.count <= Self.limit else {
       removeState()
       return
@@ -223,10 +225,14 @@ final class NavigationStore: @unchecked Sendable {
   }
 
   /// The app came back to the foreground (a process that dies there restores nothing): the file goes.
+  /// Guarded by `enteredBackgroundInProcess || handedOver` so iOS 27 `UIScene` cold-launch
+  /// `willEnterForegroundNotification` never deletes `state.json` before `takeRestored()` reads it (#188).
   func clear() {
     lock.lock()
+    defer { lock.unlock() }
+    guard enteredBackgroundInProcess || handedOver else { return }
+    enteredBackgroundInProcess = false
     removeState()
-    lock.unlock()
   }
 
   private static var isQaBundle: Bool { Bundle.main.bundleIdentifier == qaBundleIdentifier }

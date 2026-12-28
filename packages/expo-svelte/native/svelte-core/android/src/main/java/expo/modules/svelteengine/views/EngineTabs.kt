@@ -98,13 +98,57 @@ class EngineTab(context: Context) : EngineView(context) {
     setPaneHidden(!isSelectedPane())
   }
 
-  /** A hidden pane takes no touches (it is invisible) and nothing of it reaches accessibility services. */
+  private var paneHidden = false
+  private var deferredConfig: Configuration? = null
+  private var deferredMeasure = false
+  private var deferredLayout = false
+
+  /** A hidden pane takes no touches (it is invisible) and nothing of it reaches accessibility services; config/layout churn is deferred until shown (#202). */
   fun setPaneHidden(hidden: Boolean) {
+    paneHidden = hidden
     if (hidden) {
       if (importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-    } else if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    } else {
+      if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
+      }
+      deferredConfig?.let { cfg ->
+        deferredConfig = null
+        super.dispatchConfigurationChanged(cfg)
+      }
+      if (deferredMeasure || deferredLayout) {
+        deferredMeasure = false
+        deferredLayout = false
+        requestLayout()
+      }
     }
+  }
+
+  override fun dispatchConfigurationChanged(newConfig: Configuration) {
+    if (paneHidden) {
+      deferredConfig = Configuration(newConfig)
+      return
+    }
+    super.dispatchConfigurationChanged(newConfig)
+  }
+
+  override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    setMeasuredDimension(node.w, node.h)
+    if (paneHidden) {
+      deferredMeasure = true
+      return
+    }
+    deferredMeasure = false
+    Frames.measureChildren(this)
+  }
+
+  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    if (paneHidden) {
+      deferredLayout = true
+      return
+    }
+    deferredLayout = false
+    super.onLayout(changed, l, t, r, b)
   }
 }
 

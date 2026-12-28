@@ -10,6 +10,7 @@ import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.Base64
 import android.util.LruCache
 import android.view.MotionEvent
@@ -228,7 +229,7 @@ object ImageLoader {
       if (!dir.exists()) dir.mkdirs()
       pinnedDiskNames.add(name)
     }
-    val tmp = File(dir, "$name.tmp.${Thread.currentThread().id}")
+    val tmp = File(dir, "$name.tmp.${Process.myTid()}")
     try {
       FileOutputStream(tmp).use { it.write(bytes) }
       if (!tmp.renameTo(target)) {

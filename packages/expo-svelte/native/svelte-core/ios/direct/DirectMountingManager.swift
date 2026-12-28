@@ -8,6 +8,16 @@ import UIKit
 public final class DirectMountingManager {
   public static let shared = DirectMountingManager()
 
+  /// Wire-fuzzer mode flag and fail-closed telemetry counter (#205).
+  /// Kept `false` in normal Debug builds so unknown mount opcodes still trap loudly via
+  /// `assertionFailure`. Enabled ONLY by the Swift wire fuzzer inside `DirectIosRegressionTests`.
+  public static var fuzzIgnoreUnknownMountOps = false
+  public static private(set) var unknownMountOpCount: UInt64 = 0
+
+  public static func resetMountOpTelemetryForTests() {
+    unknownMountOpCount = 0
+  }
+
   public let rootView = DirectRootView(frame: .zero)
   public private(set) var motionHost: DirectMotionHost!
   public private(set) var gestureHost: DirectGestureHost!
@@ -40,10 +50,12 @@ public final class DirectMountingManager {
   private let scratch = DirectPropSet()
 
   // Dirty batch lists flushed atomically at `OP_END`
+  private var dirtyChromeScreens: [DirectScreenView] = []
   private var dirtyStacks: [DirectStackView] = []
   private var dirtyTabs: [DirectTabsView] = []
   private var dirtyLists: [DirectListView] = []
   private var dirtyScrolls: [DirectScrollView] = []
+  private var inTransaction = false
 
   public var onFirstCommit: ((Int32) -> Void)?
   private var hasCommittedOnce = false
@@ -101,6 +113,38 @@ public final class DirectMountingManager {
       rootView.frame = container.bounds
       container.addSubview(rootView)
     }
+    rootView.emitSurfaceConfigIfNeeded(force: true)
+  }
+
+  /// Current resolved layout direction for newly created views (e.g. `DirectInputView`) (#203).
+  public var currentRtl: Bool {
+    rootView.resolvedRtlDirection
+  }
+
+  /// Applies an explicit layout direction from JS (`SvelteDirect.setDirection`) across the root
+  /// surface, active stacks, tabs, toolbar buttons, and text inputs, and re-emits `surfaceConfig` (#203).
+  public func applyDirection(rtl: Bool) {
+    let attr: UISemanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+    rootView.explicitRtlDirection = rtl
+    if rootView.semanticContentAttribute != attr {
+      rootView.semanticContentAttribute = attr
+    }
+    for case let node? in directViews {
+      if let stack = node as? DirectStackView {
+        stack.applyDirection(attr)
+      } else if let screen = node as? DirectScreenView {
+        screen.applyDirection(attr)
+      } else if let tabs = node as? DirectTabsView {
+        tabs.applyDirection(attr)
+      } else if let toolbar = node as? SvelteToolbarDirectView {
+        toolbar.applyDirection(attr)
+      } else if let toolbarItem = node as? SvelteToolbarDirectItemView {
+        toolbarItem.applyDirection(attr)
+      } else if let input = node as? DirectInputView {
+        input.applyDirection(rtl: rtl)
+      }
+    }
+    rootView.setNeedsLayout()
     rootView.emitSurfaceConfigIfNeeded(force: true)
   }
 
@@ -223,6 +267,7 @@ public final class DirectMountingManager {
       }
       self.directCount = 0
       self.heldViews.removeAll()
+      self.dirtyChromeScreens.removeAll()
       self.dirtyStacks.removeAll()
       self.dirtyTabs.removeAll()
       self.dirtyLists.removeAll()
@@ -230,6 +275,7 @@ public final class DirectMountingManager {
       self.clearViewPools()
       self.hasCommittedOnce = false
       self.opaqueModalCount = 0
+      self.rootView.explicitRtlDirection = nil
       self.reclaimLock.lock()
       self.reclaimedSlots.removeAll()
       self.reclaimLock.unlock()
@@ -254,6 +300,8 @@ public final class DirectMountingManager {
   }
 
   private func applyTransaction(surfaceId: Int32, ops: [Int32], strings: [String], preparedObjects: [Any]) {
+    inTransaction = true
+    defer { inTransaction = false }
     if surfaceId > 0 {
       if rootView.superview == nil, let host = findActiveRootContainer() {
         attach(to: host, surfaceId: surfaceId)
@@ -270,7 +318,10 @@ public final class DirectMountingManager {
       let opRaw = ops[i]
       i += 1
       guard let op = DirectMountOp(rawValue: opRaw) else {
-        assertionFailure("DirectMountingManager: unknown mount opcode \(opRaw)")
+        Self.unknownMountOpCount &+= 1
+        if !Self.fuzzIgnoreUnknownMountOps {
+          assertionFailure("DirectMountingManager: unknown mount opcode \(opRaw)")
+        }
         break
       }
 
@@ -362,9 +413,7 @@ public final class DirectMountingManager {
             markDirtyList(list)
           }
           markEnclosingTabIconDirtyIfNeeded(v)
-          if let host = v.superview, let barContainer = host.superview as? DirectBarContainerView {
-            barContainer.notifyDescendantLayoutUpdated()
-          }
+          notifyEnclosingBarContainerIfNeeded(v)
         }
 
       case .setVisibility:
@@ -393,6 +442,13 @@ public final class DirectMountingManager {
     if !dirtyLists.isEmpty {
       for list in dirtyLists { list.reconcileListLayout(scrollDelta: 0, velocity: 0, forceEmitRange: false) }
       dirtyLists.removeAll(keepingCapacity: true)
+    }
+    if !dirtyChromeScreens.isEmpty {
+      let pending = dirtyChromeScreens
+      dirtyChromeScreens.removeAll(keepingCapacity: true)
+      for sc in pending where !sc.directState.exiting {
+        sc.applyChromeToController()
+      }
     }
     if !dirtyStacks.isEmpty {
       for stack in dirtyStacks { stack.flushStack() }
@@ -432,7 +488,7 @@ public final class DirectMountingManager {
         return reused
       }
       return DirectScrollView(tag: tag)
-    case .input: return DirectInputView(tag: tag)
+    case .input: return DirectInputView(tag: tag, rtl: currentRtl)
     case .switchControl: return DirectSwitchView(tag: tag)
     case .progress: return DirectSpinnerView(tag: tag)
     case .image:
@@ -504,6 +560,7 @@ public final class DirectMountingManager {
     case .text:
       if props.textSeen, let tv = view as? DirectTextView {
         tv.applyText(from: props, hasContent: true)
+        notifyEnclosingBarContainerIfNeeded(tv)
       }
     case .input:
       if let iv = view as? DirectInputView {
@@ -647,6 +704,19 @@ public final class DirectMountingManager {
       break
     }
     markEnclosingTabIconDirtyIfNeeded(view)
+    notifyEnclosingBarContainerIfNeeded(view)
+  }
+
+  private func notifyEnclosingBarContainerIfNeeded(_ view: UIView) {
+    var cur: UIView? = view.superview
+    for _ in 0..<6 {
+      guard let node = cur else { break }
+      if let barContainer = node as? DirectBarContainerView {
+        barContainer.notifyDescendantLayoutUpdated()
+        return
+      }
+      cur = node.superview
+    }
   }
 
   private func markEnclosingTabIconDirtyIfNeeded(_ view: UIView) {
@@ -729,9 +799,7 @@ public final class DirectMountingManager {
     if let list = parent as? DirectListView { markDirtyList(list) }
     else if let sv = parent as? DirectScrollView { markDirtyScroll(sv) }
     markEnclosingTabIconDirtyIfNeeded(parent)
-    if let barContainer = container.superview as? DirectBarContainerView {
-      barContainer.notifyDescendantLayoutUpdated()
-    }
+    notifyEnclosingBarContainerIfNeeded(child)
   }
 
   private func removeChild(parentTag: Int32, childTag: Int32) {
@@ -778,7 +846,16 @@ public final class DirectMountingManager {
       markEnclosingTabIconDirtyIfNeeded(parent)
     }
 
-    let prevBarContainer = child.superview?.superview as? DirectBarContainerView
+    var prevBarContainer: DirectBarContainerView? = nil
+    var walk: UIView? = child.superview
+    for _ in 0..<6 {
+      guard let node = walk else { break }
+      if let bc = node as? DirectBarContainerView {
+        prevBarContainer = bc
+        break
+      }
+      walk = node.superview
+    }
     child.removeFromSuperview()
     prevBarContainer?.notifyDescendantLayoutUpdated()
   }
@@ -800,6 +877,7 @@ public final class DirectMountingManager {
     v.accessibilityElementsHidden = true
     if let sv = v as? DirectScrollView { dirtyScrolls.removeAll { $0 === sv } }
     if let lv = v as? DirectListView { dirtyLists.removeAll { $0 === lv } }
+    if let sc = v as? DirectScreenView { dirtyChromeScreens.removeAll { $0 === sc } }
     if let sk = v as? DirectStackView { dirtyStacks.removeAll { $0 === sk } }
     if let tb = v as? DirectTabsView { dirtyTabs.removeAll { $0 === tb } }
 
@@ -893,6 +971,14 @@ public final class DirectMountingManager {
     reclaimLock.lock()
     reclaimedSlots.append(slot)
     reclaimLock.unlock()
+  }
+
+  internal func markDirtyChrome(_ screen: DirectScreenView) {
+    if inTransaction {
+      if !dirtyChromeScreens.contains(where: { $0 === screen }) { dirtyChromeScreens.append(screen) }
+    } else {
+      screen.applyChromeToController()
+    }
   }
 
   private func markDirtyStack(_ stack: DirectStackView) {

@@ -8,6 +8,7 @@
 import type { Snippet } from "svelte";
 import { PORTAL_BACK_PRIORITY, registerBackHandler } from "./back-handler.svelte.ts";
 import { keyboard } from "./keyboard.ts";
+import { attachPortalLayer, detachPortalLayer, type NativeNode } from "./renderer.ts";
 
 export type PortalEntry = {
   readonly id: number;
@@ -17,12 +18,14 @@ export type PortalEntry = {
   readonly onRequestClose?: () => void;
   readonly dismissKeyboardOnBack?: boolean;
   readonly contexts?: ReadonlyMap<unknown, unknown>;
-  readonly children: Snippet;
+  readonly children?: Snippet;
+  readonly layerNode?: NativeNode | null;
 };
 
 const backing: PortalEntry[] = [];
 const layerBackUnsubscribers: Record<number, () => void> = Object.create(null);
 const hostIds: number[] = [];
+let activeOverlayNode: NativeNode | null = null;
 
 let nextPortalId = 1;
 let nextPortalOrder = 1;
@@ -33,6 +36,38 @@ let activeHostId = $state.raw<number | null>(null);
 
 function sortBacking(): void {
   backing.sort((a, b) => (a.layer - b.layer) || (a.order - b.order));
+}
+
+function syncPortalOverlay(): void {
+  const overlay = activeOverlayNode;
+  if (!overlay) {
+    for (const item of backing) {
+      if (item.layerNode?.parent) detachPortalLayer(item.layerNode);
+    }
+    return;
+  }
+  const desired: NativeNode[] = [];
+  for (const item of backing) {
+    if (item.layerNode) desired.push(item.layerNode);
+  }
+  const desiredSet = new Set(desired);
+  for (let ch = overlay.firstChild, next: NativeNode | null; ch; ch = next) {
+    next = ch.nextSibling;
+    if (ch.hasProp("data-portal-layer") && !desiredSet.has(ch)) {
+      detachPortalLayer(ch);
+    }
+  }
+  let cursor = overlay.firstChild;
+  for (const layerNode of desired) {
+    while (cursor && !cursor.hasProp("data-portal-layer")) {
+      cursor = cursor.nextSibling;
+    }
+    if (cursor === layerNode) {
+      cursor = cursor.nextSibling;
+      continue;
+    }
+    attachPortalLayer(overlay, layerNode, cursor);
+  }
 }
 
 function publish(): void {
@@ -87,18 +122,47 @@ export function allocPortalOrder(): number {
 /** Inserts or updates a portal entry synchronously in `(layer, order)` z-order. */
 export function upsertPortal(entry: PortalEntry): void {
   const index = backing.findIndex((item) => item.id === entry.id);
-  if (index === -1) backing.push(entry);
-  else backing[index] = entry;
+  if (index === -1) {
+    backing.push(entry);
+  } else {
+    const prev = backing[index]!;
+    backing[index] = entry.layerNode === undefined && prev.layerNode !== undefined
+      ? { ...entry, layerNode: prev.layerNode }
+      : entry;
+  }
   sortBacking();
   syncLayerBackHandlers();
+  syncPortalOverlay();
   publish();
+}
+
+export function setPortalLayerNode(id: number, layerNode: NativeNode | null): void {
+  const index = backing.findIndex((item) => item.id === id);
+  if (index === -1) {
+    if (layerNode?.parent) detachPortalLayer(layerNode);
+    return;
+  }
+  const prev = backing[index]!;
+  if (prev.layerNode && prev.layerNode !== layerNode && prev.layerNode.parent) {
+    detachPortalLayer(prev.layerNode);
+  }
+  backing[index] = { ...prev, layerNode };
+  syncPortalOverlay();
+}
+
+export function setPortalHostOverlay(hostId: number, overlay: NativeNode | null): void {
+  if (activeHostId !== hostId) return;
+  activeOverlayNode = overlay;
+  syncPortalOverlay();
 }
 
 export function removePortal(id: number): void {
   const index = backing.findIndex((item) => item.id === id);
   if (index === -1) return;
-  backing.splice(index, 1);
+  const [removed] = backing.splice(index, 1);
+  if (removed?.layerNode?.parent) detachPortalLayer(removed.layerNode);
   syncLayerBackHandlers();
+  syncPortalOverlay();
   publish();
 }
 
@@ -113,9 +177,14 @@ export function registerPortalHost(): { readonly id: number; readonly release: (
     release() {
       if (released) return;
       released = true;
+      const wasActive = activeHostId === id;
       const idx = hostIds.indexOf(id);
       if (idx !== -1) hostIds.splice(idx, 1);
       activeHostId = hostIds[0] ?? null;
+      if (wasActive) {
+        activeOverlayNode = null;
+        syncPortalOverlay();
+      }
     },
   };
 }

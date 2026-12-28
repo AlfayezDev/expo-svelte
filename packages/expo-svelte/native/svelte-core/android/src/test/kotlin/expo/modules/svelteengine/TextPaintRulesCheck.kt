@@ -25,6 +25,15 @@ fun main(args: Array<String>) {
   expect("nor one that shrinks to fit", TextPaintRules.fontInPaint(1, true, true, 0), false)
   expect("nor one that is styled beyond the paint", TextPaintRules.fontInPaint(1, false, false, 0), false)
   expect("nor several fragments", TextPaintRules.fontInPaint(2, true, false, 0), false)
+  // #194: StaticLayout ignores setMaxLines(n > 1) when ellipsize is START (1) or MIDDLE (2).
+  expect("single-line NONE preserves NONE", TextPaintRules.resolveEllipsizeMode(0, 1), 0)
+  expect("single-line START preserves START", TextPaintRules.resolveEllipsizeMode(1, 1), 1)
+  expect("single-line MIDDLE preserves MIDDLE", TextPaintRules.resolveEllipsizeMode(2, 1), 2)
+  expect("single-line END preserves END (0 -> TextUtils.TruncateAt.END)", TextPaintRules.resolveEllipsizeMode(0, 1), 0)
+  expect("multi-line START falls back to END (0) so maxLines clamps", TextPaintRules.resolveEllipsizeMode(1, 2), 0)
+  expect("multi-line MIDDLE falls back to END (0) so maxLines clamps", TextPaintRules.resolveEllipsizeMode(2, 2), 0)
+  expect("multi-line clip (3) remains clip (3)", TextPaintRules.resolveEllipsizeMode(3, 3), 3)
+  expect("unbounded lines (maxLines <= 0) keeps START", TextPaintRules.resolveEllipsizeMode(1, 0), 1)
   if (args.size > 1) {
     val view = java.io.File(args[0]).readText()
     val manager = java.io.File(args[1]).readText()
@@ -35,6 +44,7 @@ fun main(args: Array<String>) {
   if (args.size > 2) {
     val layouts = java.io.File(args[2]).readText().replace(Regex("\\s+"), " ")
     expect("TextLayouts lays out under the view's paint unless the rule says the font is in the paint", layouts.contains("TextPaintRules.fontInPaint(frags.size, frags[0].plain, spec.fit, spec.maxLines)") && layouts.contains("if (bare) basePaint(frags[0]) else viewPaint(frags[0])"), true)
+    expect("TextLayouts resolves multi-line ellipsize through TextPaintRules.resolveEllipsizeMode", layouts.contains("TextPaintRules.resolveEllipsizeMode(spec.ellipsize, spec.maxLines)"), true)
   }
   println("$checks checks, $failures failed")
   if (failures > 0) exitProcess(1)

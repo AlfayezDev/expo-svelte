@@ -42,6 +42,15 @@ fun main(args: Array<String>) {
   if (args.size > 1) {
     val insets = File(args[1]).readText().replace(Regex("\\s+"), " ")
     expect("Insets hands the pixels to the rule and rounds nothing", insets.contains("private fun dp(px: Int): Double = InsetRules.dp(px, density)") && !insets.contains("Math.round("), true)
+    expect("Insets guards compute() against stale pre-rotation dimensions", insets.contains("if (!InsetRules.matchesOrientation(width, height, root.resources.configuration.orientation)) return null"), true)
   }
+  // #196: 0 -> 1 -> 0 rapid rotation with active IME: stale 2400x1080 (landscape) while config is already PORTRAIT must be rejected.
+  expect("stale landscape dims under PORTRAIT config are rejected", InsetRules.matchesOrientation(2400, 1080, InsetRules.ORIENTATION_PORTRAIT), false)
+  expect("shouldDispatchSurfaceConfig rejects stale landscape under PORTRAIT", InsetRules.shouldDispatchSurfaceConfig(2400, 1080, InsetRules.ORIENTATION_PORTRAIT), false)
+  expect("portrait dims with active IME (1080x1500) under PORTRAIT config are accepted", InsetRules.matchesOrientation(1080, 1500, InsetRules.ORIENTATION_PORTRAIT), true)
+  expect("landscape dims under LANDSCAPE config are accepted", InsetRules.matchesOrientation(2400, 1080, InsetRules.ORIENTATION_LANDSCAPE), true)
+  expect("stale portrait dims under LANDSCAPE config are rejected", InsetRules.matchesOrientation(1080, 2400, InsetRules.ORIENTATION_LANDSCAPE), false)
+  expect("zero width/height never dispatches surfaceConfig", InsetRules.shouldDispatchSurfaceConfig(0, 2400, InsetRules.ORIENTATION_PORTRAIT) || InsetRules.shouldDispatchSurfaceConfig(1080, 0, InsetRules.ORIENTATION_PORTRAIT), false)
+  expect("undefined orientation accepts coherent non-zero dims", InsetRules.shouldDispatchSurfaceConfig(1080, 2400, InsetRules.ORIENTATION_UNDEFINED), true)
   println("$checks checks")
 }

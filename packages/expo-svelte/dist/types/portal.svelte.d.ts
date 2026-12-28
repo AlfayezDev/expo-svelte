@@ -6,6 +6,7 @@
  * portals with the LIFO Android Back handler stack (`back-handler.svelte.ts`).
  */
 import type { Snippet } from "svelte";
+import { type NativeNode } from "./renderer.js";
 export type PortalEntry = {
     readonly id: number;
     readonly order: number;
@@ -14,12 +15,15 @@ export type PortalEntry = {
     readonly onRequestClose?: () => void;
     readonly dismissKeyboardOnBack?: boolean;
     readonly contexts?: ReadonlyMap<unknown, unknown>;
-    readonly children: Snippet;
+    readonly children?: Snippet;
+    readonly layerNode?: NativeNode | null;
 };
 export declare function allocPortalId(): number;
 export declare function allocPortalOrder(): number;
 /** Inserts or updates a portal entry synchronously in `(layer, order)` z-order. */
 export declare function upsertPortal(entry: PortalEntry): void;
+export declare function setPortalLayerNode(id: number, layerNode: NativeNode | null): void;
+export declare function setPortalHostOverlay(hostId: number, overlay: NativeNode | null): void;
 export declare function removePortal(id: number): void;
 /** Registers a `<PortalHost>` instance; the outermost mounted host owns portal rendering so nested hosts never double-render. */
 export declare function registerPortalHost(): {

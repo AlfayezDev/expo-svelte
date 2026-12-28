@@ -10,13 +10,21 @@ import { withWebAsync, withWebRunes } from "./compile-options.ts";
 import { withoutJsComments } from "./doctor/integration.ts";
 import { splitCompoundExt } from "./native-resolution.ts";
 import { mobileFlag } from "./web-env.ts";
-import { kitMissingMessage } from "./remote/kit.ts";
+import { findKitRoot, kitMissingMessage } from "./remote/kit.ts";
 import { assertCustomRenderer } from "./svelte-build.ts";
 
 // `@sveltejs/kit` is an optional peer: the web target needs it, a native-only app does not have it, and without it the `kit` option is not typed.
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment -- the module may be absent
 // @ts-ignore
 import type { sveltekit } from "@sveltejs/kit/vite";
+
+/** True when `cause` (or its error chain) indicates `@sveltejs/kit` / `@sveltejs/kit/vite` is not installed. */
+function isKitMissingError(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  const code = (cause as NodeJS.ErrnoException).code;
+  if (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND") return true;
+  return cause.cause !== undefined && isKitMissingError(cause.cause);
+}
 
 /** SvelteKit's Vite plugin, loaded when the web target asks for it: an app that only builds for native never loads (or installs) SvelteKit. */
 async function loadSvelteKit(): Promise<typeof sveltekit> {
@@ -278,36 +286,52 @@ export function expoSvelte(options: ExpoSvelteViteOptions = {}): PluginOption {
     if (options.kit === false || (options.target === undefined && options.kit === undefined && viteConfigCallsSvelteKit(process.cwd()))) {
       return [mobileFlag(), webCompatPlugin];
     }
+    if (options.target === undefined && options.kit === undefined && findKitRoot() === null) {
+      return createNativePlugin();
+    }
     const kitOpts = options.kit;
-    return loadSvelteKit().then((kit) => [
-      mobileFlag(),
-      webCompatPlugin,
-      kit(withWebAsync(withWebRunes(kitOpts, options.runes), options.async)),
-    ]);
+    return loadSvelteKit().then(
+      (kit) => [
+        mobileFlag(),
+        webCompatPlugin,
+        kit(withWebAsync(withWebRunes(kitOpts, options.runes), options.async)),
+      ],
+      (error) => {
+        if (options.target === undefined && options.kit === undefined && isKitMissingError(error)) {
+          return createNativePlugin();
+        }
+        throw error;
+      },
+    );
   }
-  assertCustomRenderer("The native target of expoSvelte() (expo-svelte/vite)");
-  let root = "";
-  return {
-    name: "expo-svelte",
-    config: () => ({ build: { write: false, rolldownOptions: { input: "virtual:expo-svelte-build" } } }),
-    configResolved(config) { root = config.root; },
-    async buildStart() { await syncNative(root, { variant: options.variant }); },
-    resolveId(id) { if (id === "virtual:expo-svelte-build") return "\0expo-svelte-build"; },
-    load(id) { if (id === "virtual:expo-svelte-build") return "export {};"; },
-    async generateBundle() {
-      const absRoot = resolve(root);
-      await exportNative(absRoot, options.platform ?? "android", {
-        css: options.css,
-        continuousCorners: options.continuousCorners,
-        lowerPackages: options.lowerPackages,
-        rasterizeSvgPackages: options.rasterizeSvgPackages,
-        rasterizeIconSize: options.rasterizeIconSize,
-        htmlImage: options.htmlImage,
-        nativePlugins: options.nativePlugins,
-        variant: options.variant,
-        runes: options.runes,
-        async: options.async,
-      });
-    },
-  };
+  return createNativePlugin();
+
+  function createNativePlugin(): Plugin & { _expoSvelteOptions: ExpoSvelteViteOptions } {
+    assertCustomRenderer("The native target of expoSvelte() (expo-svelte/vite)");
+    let root = "";
+    return {
+      name: "expo-svelte",
+      _expoSvelteOptions: options,
+      config: () => ({ build: { write: false, rolldownOptions: { input: "virtual:expo-svelte-build" } } }),
+      configResolved(config) { root = config.root; },
+      async buildStart() { await syncNative(root, { variant: options.variant }); },
+      resolveId(id) { if (id === "virtual:expo-svelte-build") return "\0expo-svelte-build"; },
+      load(id) { if (id === "virtual:expo-svelte-build") return "export {};"; },
+      async generateBundle() {
+        const absRoot = resolve(root);
+        await exportNative(absRoot, options.platform ?? "android", {
+          css: options.css,
+          continuousCorners: options.continuousCorners,
+          lowerPackages: options.lowerPackages,
+          rasterizeSvgPackages: options.rasterizeSvgPackages,
+          rasterizeIconSize: options.rasterizeIconSize,
+          htmlImage: options.htmlImage,
+          nativePlugins: options.nativePlugins,
+          variant: options.variant,
+          runes: options.runes,
+          async: options.async,
+        });
+      },
+    };
+  }
 }

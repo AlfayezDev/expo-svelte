@@ -3,7 +3,7 @@ title: Updates
 video: updates
 ---
 
-An over-the-air update replaces your app's JavaScript without a new build from the store. Expo Svelte has its own updates client, `expo-svelte/updates`, which speaks the same protocol as `expo-updates`. You publish with `eas update` as you would for any Expo app, and an installed release build downloads the update.
+An over-the-air update replaces your app's JavaScript without a new build from the store. Expo Svelte has its own updates client, `expo-svelte/updates`, which speaks the same protocol as `expo-updates`. You export the update with `expo-svelte export` and publish it with `eas update --skip-bundler`, and an installed release build downloads the update.
 
 An update can change JavaScript and assets only. A change to native code (a new library, a plugin, a new version of Expo Svelte) needs a new build.
 
@@ -33,11 +33,14 @@ export default {
 - `requestHeaders['expo-channel-name']` is the build's channel. A build only gets updates published to its channel.
 - `checkAutomatically: 'ON_LOAD'` checks at every start. `'NEVER'` leaves checking to your code.
 
-Then prebuild and make a release build. Publish an update to the channel:
+Then prebuild and make a release build. Export the update with Vite and publish it to the channel:
 
 ```sh
-eas update --channel production --message "Fix the settings screen"
+pnpm exec expo-svelte export --clear --source-maps --dump-assetmap
+eas update --skip-bundler --channel production --message "Fix the settings screen"
 ```
+
+`expo-svelte export` compiles the Android and iOS Hermes bytecode bundles, copies hashed assets, and writes `dist/metadata.json` and `dist/assetmap.json` without invoking Metro. `--skip-bundler` tells `eas update` to upload that `dist/` directory directly. Pass `--platform android` or `--platform ios` to export a single platform.
 
 Development builds never check for updates: they load JavaScript from the Vite dev server. A build without `updates.url` or a runtime version doesn't either.
 

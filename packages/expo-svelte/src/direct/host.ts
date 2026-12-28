@@ -332,8 +332,12 @@ export class DirectHost {
     this.ctx.allocator.release(rec.slot, !rec.committedOnCore);
   }
 
+  private static readonly MAX_CONSECUTIVE_MICROTASK_FLUSHES = 8;
   private txSeq = 1;
   private flushScheduled = false;
+  private consecutiveMicrotaskFlushes = 0;
+  private inMicrotaskFlush = false;
+  private flushYieldTimerId: number | null = null;
   private colorScheme: "light" | "dark" = "light";
   private atomPoolUploaded = false;
   private atomPoolDirty = false;
@@ -469,6 +473,14 @@ export class DirectHost {
     this.surfaces.delete(surfaceId);
     this.surfaceByRoot.delete(surf.rootNode);
     this.singleSurface = this.surfaces.size === 1 ? (this.surfaces.values().next().value ?? null) : null;
+    if (this.surfaces.size === 0) {
+      this.flushScheduled = false;
+      this.consecutiveMicrotaskFlushes = 0;
+      if (this.flushYieldTimerId !== null) {
+        this.ctx.scheduler.clearTimeout(this.flushYieldTimerId);
+        this.flushYieldTimerId = null;
+      }
+    }
 
     this.writer.reset();
     this.writer.destroySurface(surfaceId);
@@ -895,6 +907,13 @@ export class DirectHost {
   /** Flushes all dirty surfaces synchronously. */
   flushAll(): void {
     this.flushScheduled = false;
+    if (!this.inMicrotaskFlush) {
+      this.consecutiveMicrotaskFlushes = 0;
+      if (this.flushYieldTimerId !== null) {
+        this.ctx.scheduler.clearTimeout(this.flushYieldTimerId);
+        this.flushYieldTimerId = null;
+      }
+    }
     for (const surf of this.surfaces.values()) {
       if (surf.dirty) this.flushSurface(surf.surfaceId);
     }
@@ -1166,11 +1185,34 @@ export class DirectHost {
     this.releaseSlotRecord(rec, true);
   }
 
+  private runScheduledFlush(): void {
+    this.inMicrotaskFlush = true;
+    this.consecutiveMicrotaskFlushes++;
+    try {
+      this.ctx.hooks?.onBeforeFlush?.();
+      this.flushAll();
+    } finally {
+      this.inMicrotaskFlush = false;
+      if (!this.flushScheduled && this.flushYieldTimerId === null) {
+        this.consecutiveMicrotaskFlushes = 0;
+      }
+    }
+  }
+
   private scheduleFlush(): void {
-    if (this.flushScheduled) return;
+    if (this.flushScheduled || this.flushYieldTimerId !== null) return;
+    if (this.inMicrotaskFlush && this.consecutiveMicrotaskFlushes >= DirectHost.MAX_CONSECUTIVE_MICROTASK_FLUSHES) {
+      this.flushScheduled = true;
+      this.flushYieldTimerId = this.ctx.scheduler.setTimeout(() => {
+        this.flushYieldTimerId = null;
+        this.consecutiveMicrotaskFlushes = 0;
+        if (this.flushScheduled) this.runScheduledFlush();
+      }, 0);
+      return;
+    }
     this.flushScheduled = true;
     this.ctx.scheduler.scheduleMicrotask(() => {
-      if (this.flushScheduled) this.flushAll();
+      if (this.flushScheduled) this.runScheduledFlush();
     });
   }
 

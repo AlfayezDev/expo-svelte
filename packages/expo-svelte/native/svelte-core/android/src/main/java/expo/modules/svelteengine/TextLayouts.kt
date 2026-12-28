@@ -18,7 +18,6 @@ import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.common.assets.ReactFontManager as CommonReactFontManager
-import com.facebook.react.views.text.ReactFontManager
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -176,8 +175,7 @@ object TextLayouts {
       if (direct != null) {
         if (italic) Typeface.create(direct, Typeface.ITALIC) else direct
       } else {
-        @Suppress("DEPRECATION")
-        ReactFontManager.getInstance().getTypeface(family, w, italic, snapAssets)
+        CommonReactFontManager.getInstance().getTypeface(family, w, italic, snapAssets)
       }
     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       Typeface.create(Typeface.DEFAULT, w, italic)
@@ -378,7 +376,7 @@ object TextLayouts {
       .setBreakStrategy(spec.breakStrategy)
       .setHyphenationFrequency(spec.hyphenation)
     if (limitLines && spec.maxLines > 0) {
-      val where = when (spec.ellipsize) {
+      val where = when (TextPaintRules.resolveEllipsizeMode(spec.ellipsize, spec.maxLines)) {
         0 -> TextUtils.TruncateAt.END
         1 -> TextUtils.TruncateAt.START
         2 -> TextUtils.TruncateAt.MIDDLE

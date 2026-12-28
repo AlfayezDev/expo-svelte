@@ -180,6 +180,83 @@ private fun checkSources(androidDir: File) {
   expect("TextLayouts keys colorAgnostic mode in LayoutKey", textLayouts.contains("if (!colorAgnostic) h = h * 31 + f.color") && textLayouts.contains("(ignoreColor || a.color == b.color)"), true)
   expect("TextLayouts computes exact RTL/center reuse offsets with uniform paragraph direction guard", textLayouts.contains("private fun layoutVisualSide(layout: Layout): Int") && textLayouts.contains("internal fun computeReuseOffsetPx(layoutWidth: Int, boxWidth: Int, visualSide: Int): Float"), true)
   expect("EngineText builds colorAgnostic layouts and applies/restores live colors + horizontalOffset in onDraw", engineText.contains("TextLayouts.build(s, width, height, colorAgnostic = true)") && engineText.contains("sp.drawColor = frags[fi].color") && engineText.contains("kotlin.math.floor(node.padL) + horizontalOffset"), true)
+
+  // #192 source pins
+  expect("MountingManager OP_DELETE routes screen detach deferral through StackRules.shouldDetachOnDelete", mounting.contains("StackRules.shouldDetachOnDelete("), true)
+  expect("MountingManager OP_DELETE invokes EngineStack.teardownAllForDelete and cancelAndDetachForDelete", mounting.contains("view.teardownAllForDelete()") && mounting.contains("parent.cancelAndDetachForDelete(view)") && mounting.contains("view.releaseAllLayers()"), true)
+  expect("EngineStack teardownAllForDelete detaches scrims, clears closures, cancels animators and calls removeAllViews()", stack.contains("fun teardownAllForDelete()") && stack.contains("running.removeAllUpdateListeners()") && stack.contains("running.removeAllListeners()") && stack.contains("removeAllViews()"), true)
+
+  // #195 source pins (RTL persistence clean reset)
+  val pkg = File(androidDir, "src/main/java/expo/modules/svelteappearance/SvelteAppearancePackage.kt").readText().replace(Regex("\\s+"), " ")
+  val mod = File(androidDir, "src/main/java/expo/modules/svelteengine/SvelteEngineModule.kt").readText()
+  expect("SvelteAppearancePackage resets I18nUtil RTL unconditionally in Application.onCreate", pkg.contains("I18nUtil.instance.allowRTL(application, true)") && pkg.contains("I18nUtil.instance.forceRTL(application, false)") && pkg.contains("return listOf( object : ApplicationLifecycleListener"), true)
+  expect("SvelteEngineModule unconditionally resets I18nUtil RTL via StackRules.shouldResetRtlAtColdStart while keeping LocaleManager::class.java", mod.contains("LocaleManager::class.java") && mod.contains("StackRules.shouldResetRtlAtColdStart()") && mod.contains("I18nUtil.instance.allowRTL(reactContext, true)") && mod.contains("I18nUtil.instance.forceRTL(reactContext, false)") && !mod.contains("if (LabSwitches.allowed)"), true)
+
+  // #200 source pins (onTrimMemory GPU layer + blur/cache release)
+  val blur = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineBlur.kt").readText()
+  val softCopies = File(androidDir, "src/main/java/expo/modules/svelteblur/SoftCopies.kt").readText()
+  expect("MountingManager onTrimMemory releases screen layers, EngineBlur, SoftCopies, pools and caches", mounting.contains("trimMemoryNow(") && mounting.contains("v.trimMemoryLayers(level)") && mounting.contains("v.trimMemory()") && mounting.contains("SoftCopies.clear()"), true)
+  expect("EngineScreen tracks trimMemoryLayers() via StackRules.shouldReleaseLayersOnTrim and releaseAllLayers()", screen.contains("StackRules.shouldReleaseLayersOnTrim(") && screen.contains("internal fun releaseAllLayers()") && screen.contains("restoreTrimmedResident()"), true)
+  expect("EngineBlur and SoftCopies expose trimMemory/clear hooks", blur.contains("fun trimMemory()") && softCopies.contains("fun clear()"), true)
+
+  // #201 source pins (EngineScreen.setHidden IME dismissal)
+  expect("EngineScreen.setHidden captures hadFocus before clearFocus and checks StackRules.shouldHideImeOnScreenHide before hiding IME", screen.contains("val hadFocus = hasFocus()") && screen.contains("clearFocus()") && screen.contains("StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)") && screen.contains("hideSoftInputFromWindow(token, 0)"), true)
+
+  // #202 source pins (settled-hidden deferral + config/appearance coalescing)
+  expect("EngineScreen defines isSettledHidden via StackRules.shouldDeferHiddenScreenWork and flushes on reveal", screen.contains("StackRules.shouldDeferHiddenScreenWork(") && screen.contains("flushDeferredUpdates()") && screen.contains("if (isSettledHidden) {"), true)
+  expect("EngineTab defines paneHidden and defers dispatchConfigurationChanged/measure/layout until setPaneHidden(false)", tabs.contains("private var paneHidden = false") && tabs.contains("if (paneHidden) {"), true)
+  expect("MountingManager coalesces onConfigurationChanged + appearanceChanged onto one pass", mounting.contains("scheduleConfigFlush()") && mounting.contains("InsetRules.shouldDispatchSurfaceConfig("), true)
+
+  // #111 source pins (f00 fade-through warming without redundant veil/silhouette + ViewWarmup RenderThread pipeline warmup + 862:41 cleanup)
+  val warmup = File(androidDir, "src/main/java/expo/modules/svelteengine/views/ViewWarmup.kt").readText()
+  val warmBlock = normStack.substringAfter("StackRules.shouldWarmFadeThroughAtF00(").substringBefore("} else {")
+  expect("EngineStack f00 warmup sets s.veil = 0f and s.veilOf = null inside the warmup branch", warmBlock.contains("setFadeWarm(s, under)") && warmBlock.contains("s.veil = 0f") && warmBlock.contains("s.veilOf = null") && !warmBlock.contains("s.veil = 1f"), true)
+  expect("EngineStack warms incoming fade-through screen RenderNode via StackRules.shouldWarmFadeThroughAtF00 + custom draw order + skipWarmSilhouette", stack.contains("StackRules.shouldWarmFadeThroughAtF00(") && stack.contains("setFadeWarm(s, under)") && stack.contains("override fun getChildDrawingOrder(") && stack.contains("val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f"), true)
+  expect("ViewWarmup warms transition RenderThread/Skia/Mali pipeline once post-first-mount and frees all GPU resources immediately", warmup.contains("warmTransitionPipeline(") && warmup.contains("HardwareRenderer()") && warmup.contains("ImageReader.newInstance(") && warmup.contains("renderer?.destroy()") && warmup.contains("reader?.close()"), true)
+  expect("EngineStack.kt removes unnecessary ?. safe call at line 862", !stack.contains("under?.silhouette"), true)
+
+  // #205 item 8 source pins (R8 consumer rules + deprecation cleanup + no EngineHeader SAM ExternalSyntheticLambda)
+  val header = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineHeader.kt").readText()
+  expect("consumer-rules.pro disallows merging/shrinking class and inner/synthetic names under views/**", Regex("-keep,allowshrinking\\s+class\\s+expo\\.modules\\.svelteengine\\.views\\.\\*\\*").containsMatchIn(pro) && Regex("-keepnames\\s+class\\s+expo\\.modules\\.svelteengine\\.views\\.\\*\\*\\$\\*").containsMatchIn(pro) && Regex("-keep,allowshrinking\\s+class\\s+expo\\.modules\\.svelteengine\\.views\\.\\*\\*\\$\\*").containsMatchIn(pro), true)
+  expect("EngineHeader uses explicit anonymous listeners instead of SAM lambdas that R8 can repackage to views/a", header.contains("object : View.OnScrollChangeListener") && header.contains("object : View.OnClickListener") && !header.contains("= View.OnScrollChangeListener {") && !header.contains("setOnClickListener {"), true)
+  val fetchMod = File(androidDir, "src/main/java/expo/modules/sveltecore/SvelteFetchModule.kt").readText()
+  expect("SvelteFetchModule uses ArrayBuffer (not deprecated NativeArrayBuffer)", !fetchMod.contains("NativeArrayBuffer") && fetchMod.contains("ArrayBuffer"), true)
+  expect("TextLayouts uses common.ReactFontManager (not deprecated views.text.ReactFontManager)", !textLayouts.contains("com.facebook.react.views.text.ReactFontManager"), true)
+}
+
+private fun checkWave2StackRules() {
+  // #192: Production StackRules.shouldDetachOnDelete — defer removal ONLY for leaving screens inside an attached EngineStack.
+  expect("leaving screen inside attached EngineStack defers removal for pop transition", StackRules.shouldDetachOnDelete(isScreen = true, parentIsStack = true, screenLeaving = true, stackAttached = true), false)
+  expect("non-leaving screen inside attached EngineStack detaches immediately on remount/destroy", StackRules.shouldDetachOnDelete(isScreen = true, parentIsStack = true, screenLeaving = false, stackAttached = true), true)
+  expect("leaving screen inside detached EngineStack detaches immediately", StackRules.shouldDetachOnDelete(isScreen = true, parentIsStack = true, screenLeaving = true, stackAttached = false), true)
+  expect("non-stack parent detaches immediately", StackRules.shouldDetachOnDelete(isScreen = true, parentIsStack = false, screenLeaving = true, stackAttached = true), true)
+  expect("EngineStack node itself detaches immediately", StackRules.shouldDetachOnDelete(isScreen = false, parentIsStack = false, screenLeaving = false, stackAttached = true), true)
+
+  // #195: Production StackRules.shouldResetRtlAtColdStart — always true regardless of LabSwitches.
+  expect("cold start unconditionally resets stale RTL overrides", StackRules.shouldResetRtlAtColdStart(), true)
+
+  // #200: Production StackRules.shouldReleaseLayersOnTrim — releases on UI_HIDDEN/COMPLETE when not mid-transition/gesture/exit.
+  expect("TRIM_MEMORY_UI_HIDDEN (20) releases idle layers", StackRules.shouldReleaseLayersOnTrim(20, 20, transitioning = false, gesturing = false, leaving = false), true)
+  expect("TRIM_MEMORY_COMPLETE (80) releases idle layers", StackRules.shouldReleaseLayersOnTrim(80, 20, transitioning = false, gesturing = false, leaving = false), true)
+  expect("TRIM_MEMORY_RUNNING_MODERATE (5) keeps idle resident layers", StackRules.shouldReleaseLayersOnTrim(5, 20, transitioning = false, gesturing = false, leaving = false), false)
+  expect("mid-transition screen keeps layer during trim", StackRules.shouldReleaseLayersOnTrim(80, 20, transitioning = true, gesturing = false, leaving = false), false)
+  expect("gesturing screen keeps layer during trim", StackRules.shouldReleaseLayersOnTrim(80, 20, transitioning = false, gesturing = true, leaving = false), false)
+  expect("leaving screen keeps layer during trim", StackRules.shouldReleaseLayersOnTrim(80, 20, transitioning = false, gesturing = false, leaving = true), false)
+
+  // #201: Production StackRules.shouldHideImeOnScreenHide — hides when hidden screen had focus and no active input reclaimed focus.
+  expect("focused screen hidden without replacement EngineInput hides IME", StackRules.shouldHideImeOnScreenHide(hadFocusBeforeClear = true, activeFocusedIsLiveInput = false), true)
+  expect("unfocused screen hidden does not touch IME", StackRules.shouldHideImeOnScreenHide(hadFocusBeforeClear = false, activeFocusedIsLiveInput = false), false)
+  expect("new visible EngineInput claiming focus keeps IME open", StackRules.shouldHideImeOnScreenHide(hadFocusBeforeClear = true, activeFocusedIsLiveInput = true), false)
+
+  // #202: Production StackRules.shouldDeferHiddenScreenWork — defers only when hidden and completely idle.
+  expect("settled-hidden screen defers config/measure/layout", StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = false, gesturing = false, leaving = false, hasMover = false), true)
+  expect("visible screen runs layout normally", StackRules.shouldDeferHiddenScreenWork(hidden = false, transitioning = false, gesturing = false, leaving = false, hasMover = false), false)
+  expect("transitioning or mover-driven hidden screen runs layout immediately", StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = true, gesturing = false, leaving = false, hasMover = false) || StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = false, gesturing = false, leaving = false, hasMover = true), false)
+
+  // #111: Production StackRules.shouldWarmFadeThroughAtF00 — warms incoming veiled fade-through only while shown <= 0 and under is visible.
+  expect("entering veiled fade-through at f00 warms RenderNode", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false), true)
+  expect("at f07 (shown > 0) warming stops and screen draws on top", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0.05f, underHidden = false), false)
+  expect("popping transition or non-veiled transition does not swap order", StackRules.shouldWarmFadeThroughAtF00(entering = false, veiled = true, shown = 0f, underHidden = false) || StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = false, shown = 0f, underHidden = false), false)
 }
 
 private fun checkTextCacheReuseModel() {
@@ -215,6 +292,7 @@ fun main(args: Array<String>) {
   checkStackOcclusionModel()
   checkInspectTypeSafetyModel()
   checkTextCacheReuseModel()
+  checkWave2StackRules()
   if (args.isNotEmpty()) checkSources(File(args[0]))
   if (failures > 0) {
     System.err.println("$failures of $checks checks failed")

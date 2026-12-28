@@ -63,6 +63,12 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   private var selectTextOnFocus = false
   private var baseTextColor: UIColor = .label
   private var motionTextColorArgb: Int32? = nil
+  private var layoutRtl: Bool = false
+  private var textAlignCode: Int32 = 0
+  private var writingDirectionCode: Int32 = 0
+  private var currentFont: UIFont = UIFont.systemFont(ofSize: 14)
+  private var currentPlaceholder: String? = nil
+  private var currentPlaceholderColor: UIColor = .placeholderText
   private var a11yIsElement: Bool = true
   private var a11yIdentifier: String? = nil
   private var a11yLabel: String? = nil
@@ -71,8 +77,9 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
   private var a11yValue: String? = nil
   private var a11yCustomActions: [UIAccessibilityCustomAction]? = nil
 
-  public init(tag: Int32) {
+  public init(tag: Int32, rtl: Bool = DirectMountingManager.shared.currentRtl) {
     self.directState = DirectNodeState(tag: tag, kind: .input)
+    self.layoutRtl = rtl
     super.init(frame: .zero)
     isAccessibilityElement = false
     ensureField(multiline: false)
@@ -162,7 +169,11 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     baseTextColor = v.hasColor ? uiColorFromArgb(v.color) : UIColor.label
     let textColor = motionTextColorArgb.map(uiColorFromArgb) ?? baseTextColor
     let placeholderColor = v.hasPlaceholderColor ? uiColorFromArgb(v.placeholderColor) : UIColor.placeholderText
-    let alignment = nsAlignment(from: v.textAlign)
+    currentFont = font
+    currentPlaceholder = v.placeholder
+    currentPlaceholderColor = placeholderColor
+    textAlignCode = v.textAlign
+    writingDirectionCode = v.writingDirection
     let kbType = uiKeyboardType(from: v.keyboard)
     let capType = uiAutoCap(from: v.capitalize)
     let corrType = uiAutoCorrect(from: v.autoCorrect)
@@ -172,7 +183,6 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     if let tf = textField {
       tf.font = font
       tf.textColor = textColor
-      tf.textAlignment = alignment
       tf.isSecureTextEntry = v.secure
       tf.isEnabled = v.editable
       tf.keyboardType = kbType
@@ -182,14 +192,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       tf.textContentType = contentType
       if v.hasCursorColor { tf.tintColor = uiColorFromArgb(v.cursorColor) }
       else if v.hasSelectionColor { tf.tintColor = uiColorFromArgb(v.selectionColor) }
-      if let ph = v.placeholder {
-        tf.attributedPlaceholder = NSAttributedString(
-          string: ph,
-          attributes: [.foregroundColor: placeholderColor, .font: font]
-        )
-      } else {
-        tf.attributedPlaceholder = nil
-      }
+      syncDirectionAndAlignment()
       applyEchoProtectedText(to: tf, propText: v.propText, propCount: v.propCount, stateText: v.stateText, stateCount: v.stateCount)
       if v.selectionCode == 1 {
         applySelection(to: tf, start: Int(v.selectionStart), end: Int(v.selectionEnd))
@@ -197,7 +200,6 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     } else if let tv = textView {
       tv.font = font
       tv.textColor = textColor
-      tv.textAlignment = alignment
       tv.isSecureTextEntry = v.secure
       tv.isEditable = v.editable
       tv.keyboardType = kbType
@@ -207,10 +209,7 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       tv.textContentType = contentType
       if v.hasCursorColor { tv.tintColor = uiColorFromArgb(v.cursorColor) }
       else if v.hasSelectionColor { tv.tintColor = uiColorFromArgb(v.selectionColor) }
-      tv.placeholderLabel.font = font
-      tv.placeholderLabel.textColor = placeholderColor
-      tv.placeholderLabel.text = v.placeholder
-      tv.placeholderLabel.textAlignment = alignment
+      syncDirectionAndAlignment()
       applyEchoProtectedText(to: tv, propText: v.propText, propCount: v.propCount, stateText: v.stateText, stateCount: v.stateCount)
       tv.placeholderLabel.isHidden = !(tv.text?.isEmpty ?? true)
       if v.selectionCode == 1 {
@@ -490,7 +489,99 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
       textField = tf
     }
     applyStoredAccessibilityToActiveControl()
+    syncDirectionAndAlignment()
     directDidUpdateLayout()
+  }
+
+  /// Applies an explicit layout direction from `DirectMountingManager.applyDirection(rtl:)` to
+  /// both single-line `UITextField` and multiline `UITextView` (+ placeholder), honoring explicit
+  /// `textAlign` and `writingDirection` props when set (#203).
+  public func applyDirection(rtl: Bool) {
+    layoutRtl = rtl
+    syncDirectionAndAlignment()
+  }
+
+  private var effectiveRtl: Bool {
+    switch writingDirectionCode {
+    case 1: return false
+    case 2: return true
+    default: return layoutRtl
+    }
+  }
+
+  private func syncDirectionAndAlignment() {
+    let rtl = effectiveRtl
+    let attr: UISemanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+    let alignment = resolvedAlignment(rtl: rtl)
+    let writingDir: NSWritingDirection = rtl ? .rightToLeft : .leftToRight
+    let textColor = motionTextColorArgb.map(uiColorFromArgb) ?? baseTextColor
+
+    if semanticContentAttribute != attr {
+      semanticContentAttribute = attr
+    }
+
+    let pStyle = NSMutableParagraphStyle()
+    pStyle.alignment = alignment
+    pStyle.baseWritingDirection = writingDir
+
+    if let tf = textField {
+      if tf.semanticContentAttribute != attr {
+        tf.semanticContentAttribute = attr
+      }
+      tf.textAlignment = alignment
+      if tf.markedTextRange == nil {
+        var defaultAttrs = tf.defaultTextAttributes
+        defaultAttrs[.font] = currentFont
+        defaultAttrs[.foregroundColor] = textColor
+        defaultAttrs[.paragraphStyle] = pStyle
+        tf.defaultTextAttributes = defaultAttrs
+        tf.font = currentFont
+        tf.textColor = textColor
+        tf.textAlignment = alignment
+      }
+      if let ph = currentPlaceholder {
+        tf.attributedPlaceholder = NSAttributedString(
+          string: ph,
+          attributes: [
+            .foregroundColor: currentPlaceholderColor,
+            .font: currentFont,
+            .paragraphStyle: pStyle,
+          ]
+        )
+      } else {
+        tf.attributedPlaceholder = nil
+      }
+      tf.setNeedsLayout()
+    } else if let tv = textView {
+      if tv.semanticContentAttribute != attr {
+        tv.semanticContentAttribute = attr
+      }
+      tv.textAlignment = alignment
+      if tv.markedTextRange == nil {
+        var typing = tv.typingAttributes
+        typing[.font] = currentFont
+        typing[.foregroundColor] = textColor
+        typing[.paragraphStyle] = pStyle
+        tv.typingAttributes = typing
+      }
+      if tv.placeholderLabel.semanticContentAttribute != attr {
+        tv.placeholderLabel.semanticContentAttribute = attr
+      }
+      tv.placeholderLabel.textAlignment = alignment
+      if let ph = currentPlaceholder {
+        tv.placeholderLabel.attributedText = NSAttributedString(
+          string: ph,
+          attributes: [
+            .foregroundColor: currentPlaceholderColor,
+            .font: currentFont,
+            .paragraphStyle: pStyle,
+          ]
+        )
+      } else {
+        tv.placeholderLabel.attributedText = nil
+      }
+      tv.setNeedsLayout()
+    }
   }
 
   // MARK: - Helpers
@@ -532,13 +623,13 @@ public final class DirectInputView: UIView, DirectNodeView, UITextFieldDelegate,
     return base
   }
 
-  private func nsAlignment(from code: Int32) -> NSTextAlignment {
-    switch code {
+  private func resolvedAlignment(rtl: Bool) -> NSTextAlignment {
+    switch textAlignCode {
     case 1: return .center
     case 2: return .right
     case 3: return .justified
     case 4: return .left
-    default: return .natural
+    default: return rtl ? .right : .left
     }
   }
 

@@ -7,6 +7,7 @@ import {
 	badFaults,
 	bootComparison,
 	ensureHealthyChannel,
+	exportArguments,
 	parsePublished,
 	publishArguments,
 	publishEnvironment,
@@ -514,10 +515,13 @@ describe("eas update", () => {
 		expect(() => parsePublished('[{"platform":"ios","id":"a","group":"b"}]', "good", "m")).toThrow("no Android update");
 		expect(() => parsePublished("{}", "good", "m")).toThrow("no JSON array");
 	});
-	test("a bad bundle carries its fault, a good one an empty one whatever the shell exports, and the cache is cleared", () => {
-		for (const fault of badFaults) expect(publishEnvironment("bad", "m", "qa", fault)).toMatchObject({ EXPO_PUBLIC_QA_UPDATE_FAULT: fault, EXPO_PUBLIC_QA_UPDATE_MARKER: "m", UPDATES_CHANNEL: "qa" });
+	test("a bad bundle carries its fault, a good one an empty one whatever the shell exports, and export + skip-bundler arguments match", () => {
+		for (const fault of badFaults) expect(publishEnvironment("bad", "m", "qa", fault)).toMatchObject({ APP_VARIANT: "qa", EXPO_PUBLIC_QA_UPDATE_FAULT: fault, EXPO_PUBLIC_QA_UPDATE_MARKER: "m", UPDATES_CHANNEL: "qa" });
 		for (const kind of ["head", "good", "cleanup"] as const) expect(publishEnvironment(kind, "m", "qa", "mount").EXPO_PUBLIC_QA_UPDATE_FAULT).toBe("");
+		expect(exportArguments()).toEqual(["export", "--platform", "android", "--output-dir", "dist", "--source-maps", "--dump-assetmap", "--clear"]);
+		expect(exportArguments("ios", "out-dir")).toEqual(["export", "--platform", "ios", "--output-dir", "out-dir", "--source-maps", "--dump-assetmap", "--clear"]);
 		const args = publishArguments("qa", "development", "hello");
-		expect(args).toEqual(["update", "--channel", "qa", "--platform", "android", "--environment", "development", "--message", "hello", "--clear-cache", "--non-interactive", "--json"]);
+		expect(args).toEqual(["update", "--channel", "qa", "--platform", "android", "--environment", "development", "--message", "hello", "--skip-bundler", "--input-dir", "dist", "--non-interactive", "--json"]);
+		expect(args).not.toContain("--clear-cache");
 	});
 });

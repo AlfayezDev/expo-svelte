@@ -169,24 +169,40 @@ CoreStatus DirectEngineCore::applySingleProp(
   auto applyLength = [&](auto setPt, auto setPct, auto setAuto, uint8_t explicitBit) -> CoreStatus {
     int32_t unit = 0; float val = 0.f;
     if (!readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
+    const bool bypassSanitize = (dstMutant_ == 35);
+    const bool isFiniteVal = bypassSanitize || std::isfinite(val);
     if (explicitBit != 0u) {
-      const bool isExp = (unit == kUnitPoint || unit == kUnitPercent);
+      const bool isExp = isFiniteVal && (unit == kUnitPoint || unit == kUnitPercent);
       p.flags = isExp ? (p.flags | explicitBit) : (p.flags & ~explicitBit);
     }
     if (!yg) return CoreStatus::Ok;
-    if (unit == kUnitPoint) setPt(yg, val);
-    else if (unit == kUnitPercent) setPct(yg, val);
-    else if (unit == kUnitAuto) setAuto(yg);
-    else setPt(yg, YGUndefined);
+    if (!isFiniteVal && (unit == kUnitPoint || unit == kUnitPercent)) {
+      setPt(yg, YGUndefined);
+    } else if (unit == kUnitPoint) {
+      setPt(yg, bypassSanitize ? val : std::clamp(val, -1e6f, 1e6f));
+    } else if (unit == kUnitPercent) {
+      setPct(yg, bypassSanitize ? val : std::clamp(val, -1e4f, 1e4f));
+    } else if (unit == kUnitAuto) {
+      setAuto(yg);
+    } else {
+      setPt(yg, YGUndefined);
+    }
     return CoreStatus::Ok;
   };
   auto applyBoundLength = [&](auto setPt, auto setPct) -> CoreStatus {
     int32_t unit = 0; float val = 0.f;
     if (!readInt(ops, cursor, end, unit) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
     if (yg) {
-      if (unit == kUnitPoint) setPt(yg, val);
-      else if (unit == kUnitPercent) setPct(yg, val);
-      else setPt(yg, YGUndefined);
+      const bool bypassSanitize = (dstMutant_ == 35);
+      if (!bypassSanitize && !std::isfinite(val) && (unit == kUnitPoint || unit == kUnitPercent)) {
+        setPt(yg, YGUndefined);
+      } else if (unit == kUnitPoint) {
+        setPt(yg, bypassSanitize ? val : std::clamp(val, -1e6f, 1e6f));
+      } else if (unit == kUnitPercent) {
+        setPct(yg, bypassSanitize ? val : std::clamp(val, -1e4f, 1e4f));
+      } else {
+        setPt(yg, YGUndefined);
+      }
     }
     return CoreStatus::Ok;
   };
@@ -196,10 +212,18 @@ CoreStatus DirectEngineCore::applySingleProp(
     if (yg) setFn(yg, mapFn(v));
     return CoreStatus::Ok;
   };
-  auto applyYgFloat = [&](auto setFn) -> CoreStatus {
+  auto applyYgFloat = [&](auto setFn, float lo, float hi, bool requireNonNeg, bool requirePos) -> CoreStatus {
     float v = 0.f;
     if (!readFloat(ops, cursor, end, v)) return CoreStatus::TruncatedCommand;
-    if (yg) setFn(yg, v);
+    if (yg) {
+      if (dstMutant_ == 35) {
+        setFn(yg, v);
+      } else if (!std::isfinite(v) || (requireNonNeg && v < 0.f) || (requirePos && v <= 0.f)) {
+        setFn(yg, YGUndefined);
+      } else {
+        setFn(yg, std::clamp(v, lo, hi));
+      }
+    }
     return CoreStatus::Ok;
   };
   auto applyYgEdge = [&](auto mapFn, auto setPt, auto setPct, auto setAuto) -> CoreStatus {
@@ -208,10 +232,18 @@ CoreStatus DirectEngineCore::applySingleProp(
       return CoreStatus::TruncatedCommand;
     if (yg) {
       const auto e = mapFn(edge);
-      if (unit == kUnitPoint) setPt(yg, e, val);
-      else if (unit == kUnitPercent) setPct(yg, e, val);
-      else if (unit == kUnitAuto) setAuto(yg, e);
-      else setPt(yg, e, YGUndefined);
+      const bool bypassSanitize = (dstMutant_ == 35);
+      if (!bypassSanitize && !std::isfinite(val) && (unit == kUnitPoint || unit == kUnitPercent)) {
+        setPt(yg, e, YGUndefined);
+      } else if (unit == kUnitPoint) {
+        setPt(yg, e, bypassSanitize ? val : std::clamp(val, -1e6f, 1e6f));
+      } else if (unit == kUnitPercent) {
+        setPct(yg, e, bypassSanitize ? val : std::clamp(val, -1e4f, 1e4f));
+      } else if (unit == kUnitAuto) {
+        setAuto(yg, e);
+      } else {
+        setPt(yg, e, YGUndefined);
+      }
     }
     return CoreStatus::Ok;
   };
@@ -289,10 +321,10 @@ CoreStatus DirectEngineCore::applySingleProp(
       }
       return CoreStatus::Ok;
     }
-    case kStyleFlex: return applyYgFloat(YGNodeStyleSetFlex);
-    case kStyleFlexGrow: return applyYgFloat(YGNodeStyleSetFlexGrow);
-    case kStyleFlexShrink: return applyYgFloat(YGNodeStyleSetFlexShrink);
-    case kStyleAspectRatio: return applyYgFloat(YGNodeStyleSetAspectRatio);
+    case kStyleFlex: return applyYgFloat(YGNodeStyleSetFlex, -1e4f, 1e4f, false, false);
+    case kStyleFlexGrow: return applyYgFloat(YGNodeStyleSetFlexGrow, 0.f, 1e4f, true, false);
+    case kStyleFlexShrink: return applyYgFloat(YGNodeStyleSetFlexShrink, 0.f, 1e4f, true, false);
+    case kStyleAspectRatio: return applyYgFloat(YGNodeStyleSetAspectRatio, 1e-4f, 1e4f, false, true);
     case kStyleMargin: return applyYgEdge(edgeFromCode, YGNodeStyleSetMargin, YGNodeStyleSetMarginPercent, YGNodeStyleSetMarginAuto);
     case kStylePadding: return applyYgEdge(edgeFromCode, YGNodeStyleSetPadding, YGNodeStyleSetPaddingPercent, noAutoEdge);
     case kStylePosition: return applyYgEdge(edgeFromCode, YGNodeStyleSetPosition, YGNodeStyleSetPositionPercent, noAutoEdge);
@@ -300,7 +332,8 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kStyleBorderWidth: {
       int32_t edge = 0; float val = 0.f;
       if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
-      borderWidthField(ensureEdgeAux(slot), edge) = val;
+      const float safeBorder = (dstMutant_ == 35) ? val : clampFinite(val, 0.f, 1e4f, 0.f);
+      borderWidthField(ensureEdgeAux(slot), edge) = safeBorder;
       syncYogaBordersForRtl(slot, resolveNodeRtl(slot, rtl));
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
@@ -311,19 +344,23 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (!readInt(ops, cursor, end, p.backgroundColor)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
-    case kPropOpacity:
-      if (!readFloat(ops, cursor, end, p.opacity)) return CoreStatus::TruncatedCommand;
+    case kPropOpacity: {
+      float op = 1.f;
+      if (!readFloat(ops, cursor, end, op)) return CoreStatus::TruncatedCommand;
+      p.opacity = clampFinite(op, 0.f, 1.f, 1.f);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
+    }
     case kPropBorderRadiusEdge:
     case kPropBorderRadiusPercent: {
       int32_t edge = 0; float val = 0.f;
       if (!readInt(ops, cursor, end, edge) || !readFloat(ops, cursor, end, val)) return CoreStatus::TruncatedCommand;
+      const float safeRadius = clampFinite(val, 0.f, 1e5f, 0.f);
       const uint32_t bit = (edge >= 1 && edge <= 8) ? static_cast<uint32_t>(edge) : 0u;
       p.radiusPercentMask = static_cast<uint16_t>(
           propId == kPropBorderRadiusPercent ? (p.radiusPercentMask | (1u << bit)) : (p.radiusPercentMask & ~(1u << bit)));
-      if (bit != 0u) borderRadiusField(ensureEdgeAux(slot), edge) = val;
-      else p.radiusAll = val;
+      if (bit != 0u) borderRadiusField(ensureEdgeAux(slot), edge) = safeRadius;
+      else p.radiusAll = safeRadius;
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -341,18 +378,32 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropTransform:
-      if (!readFloat(ops, cursor, end, p.txDp) || !readFloat(ops, cursor, end, p.tyDp) ||
-          !readFloat(ops, cursor, end, p.sx) || !readFloat(ops, cursor, end, p.sy) ||
-          !readFloat(ops, cursor, end, p.rotDeg))
+    case kPropTransform: {
+      float tx = 0.f, ty = 0.f, sx = 1.f, sy = 1.f, rot = 0.f;
+      if (!readFloat(ops, cursor, end, tx) || !readFloat(ops, cursor, end, ty) ||
+          !readFloat(ops, cursor, end, sx) || !readFloat(ops, cursor, end, sy) ||
+          !readFloat(ops, cursor, end, rot))
         return CoreStatus::TruncatedCommand;
+      if (dstMutant_ == 35) {
+        p.txDp = tx; p.tyDp = ty; p.sx = sx; p.sy = sy; p.rotDeg = rot;
+      } else {
+        p.txDp = clampFinite(tx, -1e6f, 1e6f, 0.f);
+        p.tyDp = clampFinite(ty, -1e6f, 1e6f, 0.f);
+        p.sx = clampFinite(sx, -1e4f, 1e4f, 1.f);
+        p.sy = clampFinite(sy, -1e4f, 1e4f, 1.f);
+        p.rotDeg = clampFinite(rot, -1e6f, 1e6f, 0.f);
+      }
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
+    }
     case kPropTransformOrigin: {
       auto &d = ensureDecorAux(slot);
-      if (!readInt(ops, cursor, end, d.transformOrigin.xUnit) || !readFloat(ops, cursor, end, d.transformOrigin.x) ||
-          !readInt(ops, cursor, end, d.transformOrigin.yUnit) || !readFloat(ops, cursor, end, d.transformOrigin.y))
+      float ox = 0.f, oy = 0.f;
+      if (!readInt(ops, cursor, end, d.transformOrigin.xUnit) || !readFloat(ops, cursor, end, ox) ||
+          !readInt(ops, cursor, end, d.transformOrigin.yUnit) || !readFloat(ops, cursor, end, oy))
         return CoreStatus::TruncatedCommand;
+      d.transformOrigin.x = clampFinite(ox, -1e5f, 1e5f, 0.f);
+      d.transformOrigin.y = clampFinite(oy, -1e5f, 1e5f, 0.f);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
@@ -363,11 +414,15 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropElevation:
-      if (!readFloat(ops, cursor, end, p.zIndex) || !readFloat(ops, cursor, end, p.elevationDp))
+    case kPropElevation: {
+      float z = 0.f, el = 0.f;
+      if (!readFloat(ops, cursor, end, z) || !readFloat(ops, cursor, end, el))
         return CoreStatus::TruncatedCommand;
+      p.zIndex = clampFinite(z, -1e5f, 1e5f, 0.f);
+      p.elevationDp = clampFinite(el, -1e5f, 1e5f, 0.f);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
+    }
     case kPropTestId: return readA11yStr(&A11yAux::testId);
     case kPropAccessibilityLabel: return readA11yStr(&A11yAux::accessibilityLabel);
     case kPropAccessibilityRole: return readA11yStr(&A11yAux::accessibilityRole);
@@ -379,12 +434,18 @@ CoreStatus DirectEngineCore::applySingleProp(
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
     }
-    case kPropHitSlop:
-      if (!readFloat(ops, cursor, end, p.hitSlopL) || !readFloat(ops, cursor, end, p.hitSlopT) ||
-          !readFloat(ops, cursor, end, p.hitSlopR) || !readFloat(ops, cursor, end, p.hitSlopB))
+    case kPropHitSlop: {
+      float l = 0.f, t = 0.f, r = 0.f, b = 0.f;
+      if (!readFloat(ops, cursor, end, l) || !readFloat(ops, cursor, end, t) ||
+          !readFloat(ops, cursor, end, r) || !readFloat(ops, cursor, end, b))
         return CoreStatus::TruncatedCommand;
+      p.hitSlopL = clampFinite(l, 0.f, 1e5f, 0.f);
+      p.hitSlopT = clampFinite(t, 0.f, 1e5f, 0.f);
+      p.hitSlopR = clampFinite(r, 0.f, 1e5f, 0.f);
+      p.hitSlopB = clampFinite(b, 0.f, 1e5f, 0.f);
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
+    }
     case kPropViewFlags:
       if (!readInt(ops, cursor, end, p.viewFlags)) return CoreStatus::TruncatedCommand;
       aux_[slot].propsDirty = true;
@@ -463,6 +524,10 @@ CoreStatus DirectEngineCore::applySingleProp(
             !readFloat(ops, cursor, end, sh[i].blurRadius) || !readFloat(ops, cursor, end, sh[i].spreadDistance) ||
             !readInt(ops, cursor, end, sh[i].color) || !readInt(ops, cursor, end, inset))
           return CoreStatus::TruncatedCommand;
+        sh[i].offsetX = clampFinite(sh[i].offsetX, -1e5f, 1e5f, 0.f);
+        sh[i].offsetY = clampFinite(sh[i].offsetY, -1e5f, 1e5f, 0.f);
+        sh[i].blurRadius = clampFinite(sh[i].blurRadius, 0.f, 1e5f, 0.f);
+        sh[i].spreadDistance = clampFinite(sh[i].spreadDistance, -1e5f, 1e5f, 0.f);
         sh[i].inset = inset != 0;
       }
       aux_[slot].propsDirty = true;
@@ -478,6 +543,9 @@ CoreStatus DirectEngineCore::applySingleProp(
             !readFloat(ops, cursor, end, fl[i].b) || !readFloat(ops, cursor, end, fl[i].c) ||
             !readInt(ops, cursor, end, fl[i].color))
           return CoreStatus::TruncatedCommand;
+        fl[i].a = clampFinite(fl[i].a, -1e5f, 1e5f, 0.f);
+        fl[i].b = clampFinite(fl[i].b, -1e5f, 1e5f, 0.f);
+        fl[i].c = clampFinite(fl[i].c, -1e5f, 1e5f, 0.f);
       }
       aux_[slot].propsDirty = true;
       return CoreStatus::Ok;
@@ -516,8 +584,8 @@ CoreStatus DirectEngineCore::applySingleProp(
     case kPropScrollHorizontal: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).horizontal = v != 0; });
     case kPropScrollIndicator: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).showsIndicator = v != 0; });
     case kPropScrollEnabled: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).scrollEnabled = v != 0; });
-    case kPropScrollThrottle: return readKindFloat(kScroll, [&](float v) { ensureScrollState(slot).eventThrottle = v; });
-    case kPropScrollDeceleration: return readKindFloat(kScroll, [&](float v) { ensureScrollState(slot).decelerationRate = v; });
+    case kPropScrollThrottle: return readKindFloat(kScroll, [&](float v) { ensureScrollState(slot).eventThrottle = clampFinite(v, 0.f, 1e5f, 0.f); });
+    case kPropScrollDeceleration: return readKindFloat(kScroll, [&](float v) { ensureScrollState(slot).decelerationRate = clampFinite(v, 0.f, 1.f, 0.998f); });
     case kPropScrollKeyboardDismiss: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).keyboardDismissMode = v; });
     case kPropScrollOverScroll: return readKindInt(kScroll, [&](int32_t v) { ensureScrollState(slot).overScrollMode = v; });
     case kPropScrollContentOffset: {
@@ -525,7 +593,8 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (!readFloat(ops, cursor, end, ox) || !readFloat(ops, cursor, end, oy)) return CoreStatus::TruncatedCommand;
       if (kind == kScroll) {
         auto &sc = ensureScrollState(slot);
-        sc.contentOffsetX = ox; sc.contentOffsetY = oy;
+        sc.contentOffsetX = clampFinite(ox, -1e6f, 1e6f, 0.f);
+        sc.contentOffsetY = clampFinite(oy, -1e6f, 1e6f, 0.f);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -538,7 +607,7 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kScroll) {
         auto &sc = ensureScrollState(slot);
-        sc.pagingEnabled = paging != 0; sc.snapToInterval = interval; sc.snapToAlignment = align;
+        sc.pagingEnabled = paging != 0; sc.snapToInterval = clampFinite(interval, 0.f, 1e6f, 0.f); sc.snapToAlignment = align;
         sc.disableIntervalMomentum = disMom != 0; sc.snapToStart = sStart != 0; sc.snapToEnd = sEnd != 0;
         aux_[slot].propsDirty = true;
       }
@@ -550,7 +619,7 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (kind == kScroll) {
         auto &dst = ensureScrollState(slot).snapToOffsets;
         dst.resize(static_cast<size_t>(count));
-        for (int32_t i = 0; i < count; ++i) dst[static_cast<size_t>(i)] = bitsToFloat(ops[start + static_cast<uint32_t>(i)]);
+        for (int32_t i = 0; i < count; ++i) dst[static_cast<size_t>(i)] = clampFinite(bitsToFloat(ops[start + static_cast<uint32_t>(i)]), -1e6f, 1e6f, 0.f);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -583,10 +652,15 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kInput) {
         auto &inp = ensureInputState(slot);
-        inp.fontSizeDp = fs; inp.hasColor = hasColor; inp.color = color; inp.fontWeight = fw;
-        inp.italic = italic != 0; inp.fontFamily = std::move(fam); inp.letterSpacingDp = ls;
-        inp.lineHeightDp = lh; inp.textAlign = align; inp.allowFontScaling = allowScale != 0;
-        inp.maxFontSizeMultiplier = maxMult;
+        inp.fontSizeDp = std::clamp(finiteGt(fs, 0.f, 14.f), 0.f, 1e4f);
+        inp.hasColor = hasColor; inp.color = color; inp.fontWeight = fw;
+        inp.italic = italic != 0; inp.fontFamily = std::move(fam);
+        inp.letterSpacingDp = clampFinite(ls, -1e4f, 1e4f, 0.f);
+        inp.lineHeightDp = std::clamp(finiteGe(lh, 0.f, 0.f), 0.f, 1e4f);
+        inp.textAlign = align; inp.allowFontScaling = allowScale != 0;
+        inp.maxFontSizeMultiplier = (std::isfinite(maxMult) && maxMult >= 0.f)
+            ? std::clamp(maxMult, 0.f, 100.f)
+            : std::numeric_limits<float>::quiet_NaN();
         aux_[slot].propsDirty = true;
         markMeasureDirty();
       }
@@ -719,7 +793,7 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (!readInt(ops, cursor, end, indet) || !readFloat(ops, cursor, end, prog)) return CoreStatus::TruncatedCommand;
       if (kind == kProgress) {
         auto &sp = ensureSpinnerState(slot);
-        sp.indeterminate = indet != 0; sp.progress = prog;
+        sp.indeterminate = indet != 0; sp.progress = clampFinite(prog, 0.f, 1.f, 0.f);
         aux_[slot].propsDirty = true;
       }
       return CoreStatus::Ok;
@@ -731,7 +805,10 @@ CoreStatus DirectEngineCore::applySingleProp(
         return CoreStatus::TruncatedCommand;
       if (kind == kImage) {
         auto &im = ensureImageState(slot);
-        im.uri = std::move(uri); im.widthDp = w; im.heightDp = h; im.scale = sc;
+        im.uri = std::move(uri);
+        im.widthDp = std::clamp(finiteGe(w, 0.f, 0.f), 0.f, 1e5f);
+        im.heightDp = std::clamp(finiteGe(h, 0.f, 0.f), 0.f, 1e5f);
+        im.scale = std::clamp(finiteGt(sc, 0.f, 1.f), 0.1f, 32.f);
         aux_[slot].propsDirty = true;
         markMeasureDirty();
       }
@@ -781,10 +858,10 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (kind == kList) {
         auto &ls = ensureListState(slot);
         ls.totalCount = std::max(totalCount, 0);
-        ls.estimatedItemDp = finiteGe(estDp, 1.f, 96.f);
+        ls.estimatedItemDp = std::clamp(finiteGe(estDp, 1.f, 96.f), 1.f, 1e5f);
         ls.flags = flags;
-        ls.padStartDp = sanitizeFloat(padStartDp);
-        ls.padEndDp = sanitizeFloat(padEndDp);
+        ls.padStartDp = clampFinite(padStartDp, 0.f, 1e5f, 0.f);
+        ls.padEndDp = clampFinite(padEndDp, 0.f, 1e5f, 0.f);
         ls.overscan = std::clamp(overscan, 2, 64);
         ls.initialIndex = initialIndex;
         aux_[slot].propsDirty = true;
@@ -818,11 +895,15 @@ CoreStatus DirectEngineCore::applySingleProp(
       if (kind == kSwipeRow) {
         auto &sw = ensureSwipeState(slot);
         sw.mode = mode == 1 ? 1 : 0; sw.enabled = enabled != 0;
-        sw.leftWidthDp = finiteGt(leftW, 0.f, 0.f); sw.rightWidthDp = finiteGt(rightW, 0.f, 0.f);
-        sw.armDp = finiteGt(arm, 0.f, 0.f); sw.hysteresisDp = finiteGe(hyst, 0.f, 12.f);
+        sw.leftWidthDp = std::clamp(finiteGt(leftW, 0.f, 0.f), 0.f, 1e5f);
+        sw.rightWidthDp = std::clamp(finiteGt(rightW, 0.f, 0.f), 0.f, 1e5f);
+        sw.armDp = std::clamp(finiteGt(arm, 0.f, 0.f), 0.f, 1e5f);
+        sw.hysteresisDp = std::clamp(finiteGe(hyst, 0.f, 12.f), 0.f, 1e5f);
         sw.pullDir = pullDir >= 0 ? 1 : -1;
-        sw.linearEndDp = finiteGt(linEnd, 0.f, 56.f); sw.maxPullDp = finiteGt(maxPull, 0.f, 76.f);
-        sw.pullArmDp = finiteGt(pullArm, 0.f, 50.f); sw.pullDisarmDp = finiteGe(pullDisarm, 0.f, 42.f);
+        sw.linearEndDp = std::clamp(finiteGt(linEnd, 0.f, 56.f), 0.f, 1e5f);
+        sw.maxPullDp = std::clamp(finiteGt(maxPull, 0.f, 76.f), 0.f, 1e5f);
+        sw.pullArmDp = std::clamp(finiteGt(pullArm, 0.f, 50.f), 0.f, 1e5f);
+        sw.pullDisarmDp = std::clamp(finiteGe(pullDisarm, 0.f, 42.f), 0.f, 1e5f);
         sw.reduceMotion = reduceMotion != 0; sw.resetKey = std::move(resetKey);
         aux_[slot].propsDirty = true;
       }
@@ -1172,7 +1253,9 @@ CoreStatus DirectEngineCore::execCommands(
         spec.includeFontPadding = incPad != 0;
         spec.hyphenation = hyph;
         spec.adjustsFontSizeToFit = fit != 0;
-        spec.minimumFontSizePx = minFontPx;
+        spec.minimumFontSizePx = (std::isfinite(minFontPx) && minFontPx >= 0.f)
+            ? std::clamp(minFontPx, 0.f, 1e4f)
+            : std::numeric_limits<float>::quiet_NaN();
         spec.textAlignVertical = vAlign;
         spec.baseWritingDirection = baseDir;
         spec.fragments.resize(static_cast<size_t>(fragCount));
@@ -1195,6 +1278,12 @@ CoreStatus DirectEngineCore::execCommands(
               !readInt(cmds, cursor, cmdCount, f.targetTag) ||
               !readInt(cmds, cursor, cmdCount, isLink))
             return CoreStatus::TruncatedCommand;
+          f.fontSizeDp = (std::isfinite(f.fontSizeDp) && f.fontSizeDp >= 0.f) ? std::min(f.fontSizeDp, 1e4f) : 14.f;
+          f.letterSpacingDp = clampFinite(f.letterSpacingDp, -1e4f, 1e4f, 0.f);
+          f.lineHeightDp = (std::isfinite(f.lineHeightDp) && f.lineHeightDp >= 0.f) ? std::min(f.lineHeightDp, 1e4f) : 0.f;
+          f.maxFontSizeMultiplier = (std::isfinite(f.maxFontSizeMultiplier) && f.maxFontSizeMultiplier >= 0.f)
+              ? std::min(f.maxFontSizeMultiplier, 100.f)
+              : std::numeric_limits<float>::quiet_NaN();
           f.flags = rawFlags & ~kFragHasExtraBit;
           f.italic = italic != 0;
           f.allowFontScaling = allowScale != 0;
@@ -1208,6 +1297,10 @@ CoreStatus DirectEngineCore::execCommands(
                 !readInt(cmds, cursor, cmdCount, f.shadowColor) ||
                 !readInt(cmds, cursor, cmdCount, f.fontVariant))
               return CoreStatus::TruncatedCommand;
+            f.opacity = std::isfinite(f.opacity) ? std::clamp(f.opacity, 0.f, 1.f) : std::numeric_limits<float>::quiet_NaN();
+            f.shadowDxDp = clampFinite(f.shadowDxDp, -1e4f, 1e4f, 0.f);
+            f.shadowDyDp = clampFinite(f.shadowDyDp, -1e4f, 1e4f, 0.f);
+            f.shadowRadiusDp = clampFinite(f.shadowRadiusDp, 0.f, 1e4f, 0.f);
           }
         }
         const CoreStatus st = setTextParagraph(tag, std::move(spec));
@@ -1239,6 +1332,7 @@ CoreStatus DirectEngineCore::execCommands(
             }
             for (int32_t d = 0; d < sc.detentCount; ++d) {
               if (!readFloat(cmds, cursor, cmdCount, sc.detents[d])) return CoreStatus::TruncatedCommand;
+              sc.detents[d] = std::isfinite(sc.detents[d]) ? std::clamp(sc.detents[d], -1.f, 1.f) : 0.5f;
             }
             if (!readInt(cmds, cursor, cmdCount, sc.initialDetent) ||
                 !readInt(cmds, cursor, cmdCount, sc.grabber) ||
@@ -1467,7 +1561,10 @@ void DirectEngineCore::encodePropsForSlot(
 
   const bool hasTx = p.txDp != 0.f || p.tyDp != 0.f || p.sx != 1.f || p.sy != 1.f || p.rotDeg != 0.f;
   emitTracked(1u << 5, hasTx, kRecTransform, [&] {
-    putScaled(p.txDp); putScaled(p.tyDp); out.putFloat(p.sx); out.putFloat(p.sy); out.putFloat(sanitizeFloat(p.rotDeg));
+    putScaled(p.txDp); putScaled(p.tyDp);
+    out.putFloat(clampFinite(p.sx, -1e4f, 1e4f, 1.f));
+    out.putFloat(clampFinite(p.sy, -1e4f, 1e4f, 1.f));
+    out.putFloat(sanitizeFloat(p.rotDeg));
   });
 
   if (d) {
@@ -1566,10 +1663,13 @@ void DirectEngineCore::encodePropsForSlot(
     r.begin(kPropSpinnerStyle); out.putInt(sp.styleCode);
     r.begin(kPropSpinnerAnimating); out.putInt(sp.animating ? 1 : 0);
     r.begin(kPropSpinnerColor); optColorToBatch(out, sp.hasColor, sp.color);
-    r.begin(kPropSpinnerProgress); out.putInt(sp.indeterminate ? 1 : 0); out.putFloat(sp.progress);
+    r.begin(kPropSpinnerProgress); out.putInt(sp.indeterminate ? 1 : 0); out.putFloat(clampFinite(sp.progress, 0.f, 1.f, 0.f));
   } else if (kind == kImage) {
     const auto &im = slabOrDefault(p.kindSlab, imagePool_);
-    r.begin(kPropImageSource); putOptString(out, im.uri); out.putFloat(im.widthDp); out.putFloat(im.heightDp); out.putFloat(im.scale);
+    r.begin(kPropImageSource); putOptString(out, im.uri);
+    out.putFloat(clampFinite(im.widthDp, 0.f, 1e5f, 0.f));
+    out.putFloat(clampFinite(im.heightDp, 0.f, 1e5f, 0.f));
+    out.putFloat(clampFinite(im.scale, 0.1f, 32.f, 1.f));
     r.begin(kPropImageResizeMode); out.putInt(im.resizeMode);
     r.begin(kPropImageTint); optColorToBatch(out, im.hasTint, im.tintColor);
     if (!im.headers.empty()) {

@@ -48,6 +48,14 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     contentInsetAdjustmentBehavior = .never
     delaysContentTouches = false
     delegate = self
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      topEdgeEffect.isHidden = true
+      bottomEdgeEffect.isHidden = true
+      leftEdgeEffect.isHidden = true
+      rightEdgeEffect.isHidden = true
+    }
+    #endif
   }
 
   required init?(coder: NSCoder) {
@@ -113,6 +121,12 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
       contentInsetAdjustmentBehavior = screen == nil ? .never : .automatic
       if screen == nil { contentInset.bottom = 0 }
     }
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      let hideTop = (screen == nil)
+      if topEdgeEffect.isHidden != hideTop { topEdgeEffect.isHidden = hideTop }
+    }
+    #endif
     if screen == nil { backLargeTitle(with: nil) }
     settledInset = -1
     settleUnderHeader()
@@ -224,6 +238,14 @@ public class DirectScrollView: UIScrollView, DirectNodeView, UIScrollViewDelegat
     contentInsetAdjustmentBehavior = .never
     delaysContentTouches = false
     delegate = self
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      topEdgeEffect.isHidden = true
+      bottomEdgeEffect.isHidden = true
+      leftEdgeEffect.isHidden = true
+      rightEdgeEffect.isHidden = true
+    }
+    #endif
     withSuppressedScrollDelegate {
       contentInset = .zero
       contentSize = .zero

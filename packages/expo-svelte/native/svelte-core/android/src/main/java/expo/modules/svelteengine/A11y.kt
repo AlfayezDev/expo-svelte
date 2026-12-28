@@ -1,6 +1,7 @@
 package expo.modules.svelteengine
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,7 +12,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.accessibility.AccessibilityEventCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.RangeInfoCompat
@@ -120,14 +120,11 @@ object A11y {
     }
     val live = A11yRules.liveRegion(a.mode)
     if (live != A11yRules.liveRegion(before.mode)) {
-      ViewCompat.setAccessibilityLiveRegion(
-        view,
-        when (live) {
-          1 -> ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE
-          2 -> ViewCompat.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-          else -> ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE
-        },
-      )
+      view.accessibilityLiveRegion = when (live) {
+        1 -> View.ACCESSIBILITY_LIVE_REGION_POLITE
+        2 -> View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+        else -> View.ACCESSIBILITY_LIVE_REGION_NONE
+      }
     }
 
     applyState(view, st, a, before)
@@ -167,9 +164,14 @@ object A11y {
     if (disabled != wasDisabled) view.isEnabled = !disabled
     if (!a.hasState || !before.hasState || a.state == before.state) return
     if (!view.isAccessibilityFocused) return
-    if (wasSelected && !selected) view.announceForAccessibility(view.context.getString(ReactR.string.state_unselected_description))
+    if (wasSelected && !selected) announceUnselected(view)
     val checkedChanged = A11yRules.checked(a.state) != A11yRules.checked(before.state) && A11yRules.checked(a.state) in 1..2
     if (checkedChanged || selected != wasSelected) view.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun announceUnselected(view: View) {
+    view.announceForAccessibility(view.context.getString(ReactR.string.state_unselected_description))
   }
 
   private fun roleText(context: Context, text: RoleText): String = context.getString(
@@ -226,12 +228,15 @@ object A11y {
     if (!view.isAttachedToWindow) return
     var current: View? = view
     while (current != null) {
-      if (ViewCompat.getAccessibilityLiveRegion(current) != ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE) {
-        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-        AccessibilityEventCompat.setContentChangeTypes(
-          event,
-          if (current === view) AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT else AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE,
-        )
+      if (current.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE) {
+        val event = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        } else {
+          @Suppress("DEPRECATION")
+          AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        }
+        event.contentChangeTypes =
+          if (current === view) AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT else AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
         current.sendAccessibilityEventUnchecked(event)
         return
       }
@@ -278,7 +283,7 @@ object A11y {
         val checked = A11yRules.checked(state)
         if (checked == 1 || checked == 2) {
           info.isCheckable = true
-          info.isChecked = checked == 2
+          info.checked = if (checked == 2) 1 else 0
         }
       }
       for (k in a.actionNames.indices) {

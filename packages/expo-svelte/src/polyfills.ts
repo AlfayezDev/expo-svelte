@@ -54,6 +54,29 @@ for (const name of ["fetch", "Headers", "Request", "Response", "Blob", "File", "
   });
 }
 
+// `ReadableStream`: Hermes lacks `ReadableStream`, which `fetch/` (`NativeBodySource.stream`, `pullStream`, `Blob.stream`)
+// and user code (`res.body.getReader()`) use. Guard on `typeof ... !== "function"` and configurable descriptor (never
+// `lazy-global.ts`'s `in` trap when a runtime defines `ReadableStream: undefined`), and load `./fetch/readable-stream.ts`
+// directly without routing through `fetch/install.ts` (`optionalNative()`, `url.ts`, `xhr.ts`) so boot stays lazy
+// (`loadedAtBoot === []`) and old binaries without `SvelteFetch` still get `ReadableStream`.
+{
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "ReadableStream");
+  if ((!previous || previous.configurable) && typeof globalThis.ReadableStream !== "function") {
+    const enumerable = previous?.enumerable ?? false;
+    const settle = (value: unknown): unknown => {
+      Object.defineProperty(globalThis, "ReadableStream", { value, writable: true, configurable: true, enumerable });
+      return value;
+    };
+    Object.defineProperty(globalThis, "ReadableStream", {
+      configurable: true,
+      enumerable,
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- required on the first read
+      get: () => settle((require("./fetch/readable-stream.ts") as typeof import("./fetch/readable-stream.ts")).ReadableStream),
+      set: settle,
+    });
+  }
+}
+
 // `WebSocket`: Expo Svelte's `SvelteWebSocket` (`websocket/`), resolved on first read when the native `SvelteWebSocket`
 // module is linked, else React Native's built-in `WebSocket`.
 {

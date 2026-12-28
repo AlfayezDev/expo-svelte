@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { KeyboardAvoidingView, Pressable, SafeAreaView, Screen, ScrollView, Tabs, Text, TextInput, View, useRouter, type TabHandle, type TabItem, type ToolbarItem } from "expo-svelte";
+  import { KeyboardAvoidingView, Pressable, SafeAreaView, Screen, ScrollView, Tabs, Text, TextInput, View, insets, useRouter, type TabHandle, type TabItem, type ToolbarItem } from "expo-svelte";
   import { nativeLabEnabled, theme } from "#lib/native/state.svelte.ts";
   import { screenLab } from "#lib/native/dev/model.svelte.ts";
   import Button from "#lib/native/components/Button.svelte";
@@ -105,18 +105,20 @@
 {#if nativeLabEnabled}
   {#if mode === "menu"}
     <Screen title="Native screens" subtitle="Header, sheet, tabs" header={{ large: true }} headerRight={bell} style={{ backgroundColor: theme.background }}>
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 12, direction: theme.direction }}>
-        <Text style={{ color: theme.muted, fontSize: 14 }}>Each page below is a real screen: the engine draws its header, sheet and tab bar.</Text>
-        {@render button("Push eight screens with headers", () => router.goto("/__dev/screens?mode=header&depth=1", push), "primary")}
-        {@render button("Header slots and search", () => router.goto("/__dev/screens?mode=slots", push))}
-        {@render button("Translucent header over content", () => router.goto("/__dev/screens?mode=translucent", push))}
-        {@render button("Sheet with two detents", () => router.goto("/__dev/screens?mode=sheet", { presentation: "sheet" }))}
-        {@render button("Sheet that fits its content", () => router.goto("/__dev/screens?mode=auto", { presentation: "sheet" }))}
-        {@render button("Form sheet", () => router.goto("/__dev/screens?mode=form", { presentation: "formSheet" }))}
-        {@render button("Modal", () => router.goto("/__dev/screens?mode=header&depth=1", { presentation: "modal" }))}
-        {@render button("Bottom tabs, a stack in each", () => router.goto("/__dev/screens?mode=tabs", push))}
-        {#each rows as row (row)}{@render card(`Row ${row}`)}{/each}
-      </ScrollView>
+      <SafeAreaView edges={["left", "right"]} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 12, direction: theme.direction }}>
+          <Text style={{ color: theme.muted, fontSize: 14 }}>Each page below is a real screen: the engine draws its header, sheet and tab bar.</Text>
+          {@render button("Push eight screens with headers", () => router.goto("/__dev/screens?mode=header&depth=1", push), "primary")}
+          {@render button("Header slots and search", () => router.goto("/__dev/screens?mode=slots", push))}
+          {@render button("Translucent header over content", () => router.goto("/__dev/screens?mode=translucent", push))}
+          {@render button("Sheet with two detents", () => router.goto("/__dev/screens?mode=sheet", { presentation: "sheet" }))}
+          {@render button("Sheet that fits its content", () => router.goto("/__dev/screens?mode=auto", { presentation: "sheet" }))}
+          {@render button("Form sheet", () => router.goto("/__dev/screens?mode=form", { presentation: "formSheet" }))}
+          {@render button("Modal", () => router.goto("/__dev/screens?mode=header&depth=1", { presentation: "modal" }))}
+          {@render button("Bottom tabs, a stack in each", () => router.goto("/__dev/screens?mode=tabs", push))}
+          {#each rows as row (row)}{@render card(`Row ${row}`)}{/each}
+        </ScrollView>
+      </SafeAreaView>
     </Screen>
   {:else if mode === "header"}
     <Screen title={screenLab.header === "plain" ? undefined : `Screen ${depth}`} subtitle={screenLab.header === "full" ? "Native header" : undefined} headerRight={screenLab.header === "full" ? bell : undefined} onAppear={() => { screenLab.appears++; }} onDisappear={() => { screenLab.disappears++; }} style={{ backgroundColor: theme.background }}>
@@ -144,35 +146,45 @@
     </Screen>
   {:else if mode === "sheet"}
     <Screen sheet={{ detents: [0.4, 0.9], grabber: true }} onAppear={() => { screenLab.appears++; }} onDisappear={() => { screenLab.disappears++; }} onDetentChange={(event) => { screenLab.detents++; detent = `${event.index} (${event.fraction.toFixed(2)})`; }} style={{ backgroundColor: theme.surface }}>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 28, gap: 10, direction: theme.direction }}>
-        <Text accessibilityRole="header" style={{ color: theme.foreground, fontSize: 20, fontWeight: "600" }}>Two detents</Text>
-        <Text style={{ color: theme.muted, fontSize: 14 }}>Drag between 40 % and 90 %; below the lower one it dismisses. Detent {detent}.</Text>
-        {#each rows as row (row)}{@render card(`Sheet row ${row}`)}{/each}
-        {@render button("Close", () => router.back())}
-      </ScrollView>
+      <SafeAreaView edges={["left", "right"]} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 28, gap: 10, direction: theme.direction }}>
+          <Text accessibilityRole="header" style={{ color: theme.foreground, fontSize: 20, fontWeight: "600" }}>Two detents</Text>
+          <Text style={{ color: theme.muted, fontSize: 14 }}>Drag between 40 % and 90 %; below the lower one it dismisses. Detent {detent}.</Text>
+          {#each rows as row (row)}{@render card(`Sheet row ${row}`)}{/each}
+          {@render button("Close", () => router.back())}
+        </ScrollView>
+      </SafeAreaView>
     </Screen>
   {:else if mode === "auto"}
     <Screen sheet={{ detents: ["auto"], dismissible: true }} style={{ backgroundColor: theme.surface }}>
-      <View style={{ padding: 20, paddingTop: 32, gap: 12 }}>
-        <Text accessibilityRole="header" style={{ color: theme.foreground, fontSize: 20, fontWeight: "600" }}>Fits its content</Text>
-        <Text style={{ color: theme.muted, fontSize: 14 }}>One detent, as tall as this text and the button.</Text>
-        {@render button("Done", () => router.back(), "primary")}
-      </View>
+      <SafeAreaView edges={["left", "right"]}>
+        <View style={{ padding: 20, paddingTop: 32, gap: 12 }}>
+          <Text accessibilityRole="header" style={{ color: theme.foreground, fontSize: 20, fontWeight: "600" }}>Fits its content</Text>
+          <Text style={{ color: theme.muted, fontSize: 14 }}>One detent, as tall as this text and the button.</Text>
+          {@render button("Done", () => router.back(), "primary")}
+        </View>
+      </SafeAreaView>
     </Screen>
   {:else if mode === "form"}
     <Screen title="Form sheet" headerLeft={close} sheet={{ grabber: false }} style={{ backgroundColor: theme.background }}>
-      <View style={{ padding: 16, gap: 12 }}>
-        <TextInput accessibilityLabel="Name" placeholder="Name" placeholderTextColor={theme.muted} style={{ minHeight: 52, borderWidth: 1, borderColor: theme.border, borderRadius: 12, overflow: "hidden", paddingHorizontal: 14, backgroundColor: theme.surface, color: theme.foreground, fontSize: 17 }} />
-        {@render button("Save", () => router.back(), "primary")}
-      </View>
+      <SafeAreaView edges={["left", "right"]} style={{ flex: 1 }}>
+        <View style={{ padding: 16, gap: 12 }}>
+          <TextInput accessibilityLabel="Name" placeholder="Name" placeholderTextColor={theme.muted} style={{ minHeight: 52, borderWidth: 1, borderColor: theme.border, borderRadius: 12, overflow: "hidden", paddingHorizontal: 14, backgroundColor: theme.surface, color: theme.foreground, fontSize: 17 }} />
+          {@render button("Save", () => router.back(), "primary")}
+        </View>
+      </SafeAreaView>
     </Screen>
   {:else if mode === "keyboard"}
     <Screen title="Keyboard" style={{ backgroundColor: theme.background }}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <View style={{ flex: 1, padding: 16 }}>{@render card("The field below sits at the bottom; the keyboard must not cover it.")}</View>
-        <SafeAreaView edges={["bottom", "left", "right"]}>
-          <View style={{ padding: 16 }}>
-            <TextInput accessibilityLabel="Message" placeholder="Message" placeholderTextColor={theme.muted} style={{ minHeight: 52, borderWidth: 1, borderColor: theme.border, borderRadius: 12, overflow: "hidden", paddingHorizontal: 14, backgroundColor: theme.surface, color: theme.foreground, fontSize: 17 }} />
+        <SafeAreaView edges={["left", "right"]} style={{ flex: 1 }}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10 }}>
+            {@render card("The field below sits at the bottom; the keyboard must not cover it.")}
+          </ScrollView>
+        </SafeAreaView>
+        <SafeAreaView edges={insets.keyboardVisible ? ["left", "right"] : ["bottom", "left", "right"]}>
+          <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+            <TextInput accessibilityLabel="Message" placeholder="Message" placeholderTextColor={theme.muted} style={{ minHeight: 44, borderWidth: 1, borderColor: theme.border, borderRadius: 12, overflow: "hidden", paddingHorizontal: 14, backgroundColor: theme.surface, color: theme.foreground, fontSize: 17 }} />
           </View>
         </SafeAreaView>
       </KeyboardAvoidingView>

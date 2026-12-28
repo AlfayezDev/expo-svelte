@@ -19,6 +19,9 @@ let ours: Record<FetchGlobal, unknown> | null | undefined;
 function activate(): Record<FetchGlobal, unknown> | null {
   if (optionalNative() === null) return null;
   /* eslint-disable @typescript-eslint/no-require-imports -- required on first use */
+  if (typeof globalThis.ReadableStream !== "function") {
+    globalThis.ReadableStream = (require("./readable-stream.ts") as typeof import("./readable-stream.ts")).ReadableStream as unknown as typeof globalThis.ReadableStream;
+  }
   const layer = require("./index.ts") as typeof import("./index.ts");
   ours = { fetch: layer.fetch, Headers: layer.Headers, Request: layer.Request, Response: layer.Response, Blob: layer.Blob, File: layer.File, FileReader: layer.FileReader, FormData: layer.FormData };
   try {

@@ -324,7 +324,7 @@ function runExpo(root, args, extraEnv = {}) {
   });
 }
 async function exportNative(root, platform, options = {}) {
-  const { buildNativeBundle } = await import("./bundler-FRM2OZUR.js");
+  const { buildNativeBundle } = await import("./bundler-GYNM5KRY.js");
   const { flattenPluginOptions } = await import("./options-PCELCNUI.js");
   const plugins = options.nativePlugins !== void 0 ? await flattenPluginOptions(options.nativePlugins) : void 0;
   const result = await buildNativeBundle({

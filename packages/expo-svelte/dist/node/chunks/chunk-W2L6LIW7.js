@@ -1,6 +1,6 @@
 import {
   lowerWithMap
-} from "./chunk-7KYVV4WB.js";
+} from "./chunk-TDNU5HBU.js";
 import {
   NODE_CRYPTO,
   QUICK_CRYPTO,
@@ -28,13 +28,13 @@ import {
   hooksFile,
   routeFilesSync,
   serializeRouteTree
-} from "./chunk-3ICEGNIU.js";
+} from "./chunk-SCCLDMME.js";
 import {
   buildTree
 } from "./chunk-RAGXMI4K.js";
 import {
   buildClasses
-} from "./chunk-EQVVZR6Y.js";
+} from "./chunk-TSDA6XRQ.js";
 import {
   loadUserConfig,
   mergeUserViteConfig,
