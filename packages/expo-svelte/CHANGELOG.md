@@ -4,6 +4,18 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.35 - 2026-12-29
+
+### Changed
+
+- **Right-sized `<List>` Frame-0 mount window and single-pass `EngineList` layout/draw on Android.** Sizes the initial native `<List>` window proportionally to `estimatedRowHeight` instead of over-mounting 16 rows and immediately deleting them on the first range event, removes duplicate `EngineList.onBatchComplete()` relayouts and eager `onMeasure()` child double-measures, stamps `layoutBatchGen` on row wrappers in `MountingManager` (`dirtyListRows`) to avoid double-laying out row descendants, and skips `drawChild()` on unplaced and viewport-culled overscan rows (`listUnplaced` / `listDrawCulled`) with exact viewport-edge invalidation.
+- **Frozen `display: none` materialized descendant layouts in `DirectEngineCore` (Android & iOS).** Preserves `committedLayout` on materialized descendants under `display: none` containers (while keeping `kModal` live and `getLayoutFrame`/`getBoundingClientRect` returning `{0,0,0,0}`), deferring layout diffs until reveal/reparent/mutation so toggling kept-alive panes emits O(1) container ops instead of zeroing and restoring hundreds of child views, `StaticLayout`s, and DisplayLists (verified with C++20 VOPR + anti-theatre Mutant M36).
+- **Suppressed static-drawable visibility invalidation cascades on Android.** Guards `EngineImage` and `EngineView` `onVisibilityAggregated()` against static `Drawable.setVisible()` → `invalidateSelf()` storms during pane visibility switches (leaving `Animatable` drawables untouched) and skips child measure/layout passes inside `View.GONE` `EngineView` containers.
+
+### Fixed
+
+- **CI hostile-float Clang UBSan coverage.** Installs `clang` and `libclang-rt-14-dev` in `deploy/Dockerfile` so Debian Bookworm CI runs the full `DirectEngineCore` + `RulesCore` + Yoga Clang hostile-float UBSan and `--mutant-float` checks.
+
 ## 0.4.0-rc.34 - 2026-12-28
 
 ### Added
