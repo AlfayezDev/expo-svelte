@@ -95,13 +95,31 @@ object StackRules {
 
   /**
    * Whether an entering veiled fade-through screen should warm its `RenderNode` at `f00` (`shown <= 0f`) beneath the outgoing screen (#111).
+   * Warming runs strictly once on `f00` while `under` is still opaque (`underVeil <= 0f`) and has not yet been drawn; keeping it active
+   * across `f01..f06` causes 6 frames of 300-400% double-screen GPU overdraw and lets the incoming screen bleed through `under`'s edge strip.
    */
   fun shouldWarmFadeThroughAtF00(
     entering: Boolean,
     veiled: Boolean,
     shown: Float,
     underHidden: Boolean,
-  ): Boolean = entering && veiled && shown <= 0f && !underHidden
+    alreadyWarmed: Boolean = false,
+    underVeil: Float = 0f,
+  ): Boolean = entering && veiled && shown <= 0f && !underHidden && !alreadyWarmed && underVeil <= 0f
+
+  /**
+   * Whether a settled non-root top screen should eagerly hold a resident GPU hardware layer between transitions.
+   * Default veiled fade-through screens draw directly without a layer on pop (#111), so building a full-screen
+   * hardware FBO on settle wastes GPU memory and stalls the settle frame without benefiting pop transitions.
+   */
+  fun shouldHoldResidentLayer(
+    settled: Boolean,
+    isTop: Boolean,
+    stackDepth: Int,
+    isRoot: Boolean,
+    leaving: Boolean,
+    popWillBeVeiled: Boolean,
+  ): Boolean = settled && isTop && stackDepth >= 2 && !isRoot && !leaving && !popWillBeVeiled
 
   /**
    * Whether `EngineStack`'s `OnBackPressedCallback` must stay enabled: either the stack has a dismissible top screen

@@ -475,6 +475,10 @@ object SystemBars {
   private var target = WeakReference<Window>(null)
   // The appearance the icons were last written for: `auto` follows it, so a switch while the app runs writes the window again.
   private var appliedNight: Boolean? = null
+  private var appliedLightStatus = false
+  private var appliedLightNav = false
+  private var appliedStatusHidden = false
+  private var appliedNavColor = 0
 
   fun invalidate(view: View) {
     if (queued) return
@@ -517,25 +521,49 @@ object SystemBars {
   private fun apply(root: EngineRoot, spec: SystemBarsSpec?) {
     val night = isNight(root.resources)
     val window = activityOf(root)?.window ?: return
-    if (!SystemBarsRules.needsWrite(target.get() === window, spec == applied, night == appliedNight)) return
+    val sameWindow = target.get() === window
+    if (!SystemBarsRules.needsWrite(sameWindow, spec == applied, night == appliedNight)) return
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     if (original == null) {
       @Suppress("DEPRECATION")
       original = window.navigationBarColor
     }
+    val lightStatus = SystemBarsRules.darkIcons(spec?.statusStyle ?: SystemBarsRules.AUTO, night)
+    val lightNav = SystemBarsRules.darkIcons(spec?.navStyle ?: SystemBarsRules.AUTO, night)
+    val statusHidden = spec?.statusHidden == true
+    val navColor = if (spec?.hasNavColor == true) spec.navColor else original ?: 0
+    val mask = SystemBarsRules.diffMask(
+      sameWindow = sameWindow,
+      lightStatus = lightStatus,
+      prevLightStatus = appliedLightStatus,
+      lightNav = lightNav,
+      prevLightNav = appliedLightNav,
+      statusHidden = statusHidden,
+      prevStatusHidden = appliedStatusHidden,
+      navColor = navColor,
+      prevNavColor = appliedNavColor,
+    )
     // "light" means light icons (for a dark background): the platform flag is named for the bar, not the icons.
-    controller.isAppearanceLightStatusBars = SystemBarsRules.darkIcons(spec?.statusStyle ?: SystemBarsRules.AUTO, night)
-    controller.isAppearanceLightNavigationBars = SystemBarsRules.darkIcons(spec?.navStyle ?: SystemBarsRules.AUTO, night)
-    if (spec?.statusHidden == true) {
-      controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-      controller.hide(WindowInsetsCompat.Type.statusBars())
-    } else {
-      controller.show(WindowInsetsCompat.Type.statusBars())
+    if (mask and SystemBarsRules.FLAG_LIGHT_STATUS != 0) controller.isAppearanceLightStatusBars = lightStatus
+    if (mask and SystemBarsRules.FLAG_LIGHT_NAV != 0) controller.isAppearanceLightNavigationBars = lightNav
+    if (mask and SystemBarsRules.FLAG_STATUS_HIDDEN != 0) {
+      if (statusHidden) {
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+      } else {
+        controller.show(WindowInsetsCompat.Type.statusBars())
+      }
     }
-    @Suppress("DEPRECATION")
-    window.navigationBarColor = if (spec?.hasNavColor == true) spec.navColor else original ?: 0
+    if (mask and SystemBarsRules.FLAG_NAV_COLOR != 0) {
+      @Suppress("DEPRECATION")
+      window.navigationBarColor = navColor
+    }
     applied = spec
     appliedNight = night
+    appliedLightStatus = lightStatus
+    appliedLightNav = lightNav
+    appliedStatusHidden = statusHidden
+    appliedNavColor = navColor
     target = WeakReference(window)
   }
 }

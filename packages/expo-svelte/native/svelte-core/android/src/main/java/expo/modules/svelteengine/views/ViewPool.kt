@@ -116,8 +116,11 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     }
     // Detach before the node state resets: parents count stacked children from the values the children carried when
     // they were added. A dead tree arrives parent first or child first; either order leaves both ends detached.
-    (view.parent as? ViewGroup)?.removeView(view)
-    if (view is ViewGroup) view.removeAllViews()
+    // Use `*InLayout` variants on already-detached trees to avoid redundant requestLayout/invalidate storms.
+    (view.parent as? ViewGroup)?.let { p ->
+      if (p.isAttachedToWindow) p.removeView(view) else p.removeViewInLayout(view)
+    }
+    if (view is ViewGroup && view.childCount > 0) view.removeAllViewsInLayout()
     if (view is EngineText) view.clearForReuse()
     if (view is EngineImage) view.clearForReuse()
     if (view is EngineSpinner) view.clearForReuse()

@@ -91,8 +91,8 @@ kotlinc -nowarn "$eng/ImageCacheRules.kt" \
   "$here/kotlin/expo/modules/svelteengine/ImageCacheRulesCheck.kt" -include-runtime -d "$work/image-cache-check.jar"
 java -cp "$work/image-cache-check.jar" expo.modules.svelteengine.ImageCacheRulesCheckKt "$eng"
 
-# R8 keepnames + Inspect.ownText (#177), EngineStack occlusion (#181), toolbar center 48dp targets (#185), StackRules Wave 2 + InputRules composing-span + closed-loop back/modal/sheet/layer DST.
-kotlinc -nowarn "$eng/StackRules.kt" "$eng/InputRules.kt" "$views/ModalLayout.kt" "$here/kotlin/expo/modules/svelteengine/InspectAndStackCheck.kt" -include-runtime -d "$work/inspect-stack-check.jar"
+# R8 keepnames + Inspect.ownText (#177), EngineStack occlusion (#181), toolbar center 48dp targets (#185), StackRules Wave 2 + TransitionRules + InputRules composing-span + closed-loop back/modal/sheet/layer DST.
+kotlinc -nowarn "$eng/StackRules.kt" "$eng/TransitionRules.kt" "$eng/InputRules.kt" "$views/ModalLayout.kt" "$here/kotlin/expo/modules/svelteengine/InspectAndStackCheck.kt" -include-runtime -d "$work/inspect-stack-check.jar"
 java -cp "$work/inspect-stack-check.jar" expo.modules.svelteengine.InspectAndStackCheckKt "$here/../.."
 
 # Gesture arena parity, 2-step pinch slop, simultaneous pan/rotation (#176).

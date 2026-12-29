@@ -887,23 +887,20 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   }
 
   // Emit all OP_REMOVEs before any OP_INSERT or OP_DELETE so views are never double-parented.
-  // Detach committed children of parents being deleted in this commit.
-  for (uint16_t delSlot : surfaceDeletes) {
-    auto &a = aux_[delSlot];
-    if (a.committedChildren.empty()) continue;
-    const int32_t parentTag = arena_.tagOf(delSlot);
-    for (size_t i = a.committedChildren.size(); i > 0; --i) {
-      const uint16_t oldCh = a.committedChildren[i - 1];
+  // Order live-parent removals & surface-root detach FIRST so a dying screen/subtree detaches from the live window
+  // in a single top-level removeView before any remaining descendant removals run.
+
+  // Detach a replaced or cleared surface root before live-parent or deleted-subtree removals.
+  if (sd.committedRootSlot != kNoSlot && sd.committedRootSlot != surf->rootSlot) {
+    const uint16_t oldRoot = static_cast<uint16_t>(sd.committedRootSlot);
+    if (oldRoot < aux_.size() && aux_[oldRoot].insertedOnWire) {
       outBatch.putInt(kOpRemove);
-      outBatch.putInt(parentTag);
-      outBatch.putInt(arena_.tagOf(oldCh));
-      outBatch.putInt(static_cast<int32_t>(i - 1));
-      if (aux_[oldCh].committedParent == delSlot) {
-        aux_[oldCh].committedParent = kNoSlot;
-        aux_[oldCh].insertedOnWire = false;
-      }
+      outBatch.putInt(surfaceId);
+      outBatch.putInt(arena_.tagOf(oldRoot));
+      outBatch.putInt(0);
+      aux_[oldRoot].insertedOnWire = false;
     }
-    a.committedChildren.clear();
+    sd.committedRootSlot = kNoSlot;
   }
 
   // Wake any parent whose previously-culled children are now revealed (`display: none -> flex`).
@@ -1028,6 +1025,40 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
     a.committedChildren.resize(writePos);
   }
 
+  // Detach committed children of parents being deleted in this commit.
+  // When both parent and child are non-semantic containers being deleted in the same commit (`pendingDeleteOnWire`),
+  // skip redundant inner `OP_REMOVE`s (Mutant M37 restores them): live-parent removal already detached the root of
+  // the dying subtree, and `OP_DELETE` handles lifecycle teardown + `ViewPool` detachment on Android & iOS.
+  // Always keep `OP_REMOVE` for surviving reparented children and semantic nav/foreign/modal boundaries.
+  auto isSemanticBoundaryKind = [](Kind k) noexcept -> bool {
+    return k == kStack || k == kScreen || k == kHeader || k == kHeaderSlot ||
+           k == kTabs || k == kTab || k == kTabIcon || k == kToolbar || k == kToolbarItem ||
+           k == kForeign || k == kModal;
+  };
+  for (uint16_t delSlot : surfaceDeletes) {
+    auto &a = aux_[delSlot];
+    if (a.committedChildren.empty()) continue;
+    const int32_t parentTag = arena_.tagOf(delSlot);
+    const bool semanticParent = isSemanticBoundaryKind(arena_.kindOf(delSlot));
+    for (size_t i = a.committedChildren.size(); i > 0; --i) {
+      const uint16_t oldCh = a.committedChildren[i - 1];
+      const bool childDeleting = aux_[oldCh].pendingDeleteOnWire;
+      const bool mustEmitRemove =
+          dstMutant_ == 37 || !childDeleting || semanticParent || isSemanticBoundaryKind(arena_.kindOf(oldCh));
+      if (mustEmitRemove) {
+        outBatch.putInt(kOpRemove);
+        outBatch.putInt(parentTag);
+        outBatch.putInt(arena_.tagOf(oldCh));
+        outBatch.putInt(static_cast<int32_t>(i - 1));
+      }
+      if (aux_[oldCh].committedParent == delSlot) {
+        aux_[oldCh].committedParent = kNoSlot;
+        aux_[oldCh].insertedOnWire = false;
+      }
+    }
+    a.committedChildren.clear();
+  }
+
   // Safety net: detach any child about to be inserted that still has a `committedParent` != `slot`.
   for (uint16_t slot : ordered) {
     if (!aux_[slot].childrenDirty) continue;
@@ -1054,19 +1085,6 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
         aux_[ch].insertedOnWire = false;
       }
     }
-  }
-
-  // Detach a replaced or cleared surface root before emitting new root OP_INSERT.
-  if (sd.committedRootSlot != kNoSlot && sd.committedRootSlot != surf->rootSlot) {
-    const uint16_t oldRoot = static_cast<uint16_t>(sd.committedRootSlot);
-    if (oldRoot < aux_.size() && aux_[oldRoot].insertedOnWire) {
-      outBatch.putInt(kOpRemove);
-      outBatch.putInt(surfaceId);
-      outBatch.putInt(arena_.tagOf(oldRoot));
-      outBatch.putInt(0);
-      aux_[oldRoot].insertedOnWire = false;
-    }
-    sd.committedRootSlot = kNoSlot;
   }
 
   // Emit root OP_INSERT and unattached child OP_INSERTs.

@@ -25,6 +25,18 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
   private val density = root.resources.displayMetrics.density
   private val location = IntArray(2)
   private var last: Map<String, Any?>? = null
+  private var hasLastPrimitives = false
+  private var lastTopPx = 0
+  private var lastRightPx = 0
+  private var lastBottomPx = 0
+  private var lastLeftPx = 0
+  private var lastKeyboardPx = 0
+  private var lastAnimating = false
+  private var lastLaidOut = false
+  private var lastGapLeft = 0
+  private var lastGapTop = 0
+  private var lastWidth = 0
+  private var lastHeight = 0
   /** The keyboard's animations, counted, and the heal of one that nothing ends ([KeyboardSession]); what follows the keyboard is told through it. */
   private val session = KeyboardSession(drive)
   /** An IME animation is on its way (prepared and not ended): what publishes, settles and measures waits for its end. */
@@ -128,19 +140,22 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
    * returns is what JavaScript holds now: after a null the next value is published even when it equals the one published before (a
    * reader that subscribes then would otherwise wait for the next change).
    */
-  fun read(): Map<String, Any?>? = compute().also { last = it }
+  fun read(): Map<String, Any?>? = compute(skipIfUnchanged = false).also {
+    last = it
+    if (it == null) hasLastPrimitives = false
+  }
 
   private fun publish() {
     // A window with no size yet (the overlay just moved into a recreated Activity, whose insets may not be dispatched yet) has nothing
     // better than what JavaScript holds from the old one: the window's first layout pass publishes. A first record still goes out.
     if (last != null && (root.rootView.width <= 0 || root.rootView.height <= 0)) return
-    val next = compute() ?: return
+    val next = compute(skipIfUnchanged = true) ?: return
     if (next == last) return
     last = next
     emit(next)
   }
 
-  private fun compute(): Map<String, Any?>? {
+  private fun compute(skipIfUnchanged: Boolean = false): Map<String, Any?>? {
     if (!root.isAttachedToWindow) return null
     val all = ViewCompat.getRootWindowInsets(root) ?: return null
     val width = root.width
@@ -164,17 +179,45 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
     val bars: GraphicsInsets = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
     val ime = all.getInsets(WindowInsetsCompat.Type.ime())
     val visible = laidOut && all.isVisible(WindowInsetsCompat.Type.ime())
+    val topPx = (bars.top - gapTop).coerceAtLeast(0)
+    val rightPx = (bars.right - gapRight).coerceAtLeast(0)
+    val bottomPx = (bars.bottom - gapBottom).coerceAtLeast(0)
+    val leftPx = (bars.left - gapLeft).coerceAtLeast(0)
     val keyboardPx = if (visible) (ime.bottom - gapBottom).coerceAtLeast(0) else 0
+    val animNow = animating
+    val frameGapLeft = if (laidOut) gapLeft else 0
+    val frameGapTop = if (laidOut) gapTop else 0
+    val frameW = if (laidOut) width else 0
+    val frameH = if (laidOut) height else 0
+    if (skipIfUnchanged && hasLastPrimitives && last != null &&
+      topPx == lastTopPx && rightPx == lastRightPx && bottomPx == lastBottomPx && leftPx == lastLeftPx &&
+      keyboardPx == lastKeyboardPx && animNow == lastAnimating && laidOut == lastLaidOut &&
+      frameGapLeft == lastGapLeft && frameGapTop == lastGapTop && frameW == lastWidth && frameH == lastHeight
+    ) {
+      return null
+    }
+    hasLastPrimitives = true
+    lastTopPx = topPx
+    lastRightPx = rightPx
+    lastBottomPx = bottomPx
+    lastLeftPx = leftPx
+    lastKeyboardPx = keyboardPx
+    lastAnimating = animNow
+    lastLaidOut = laidOut
+    lastGapLeft = frameGapLeft
+    lastGapTop = frameGapTop
+    lastWidth = frameW
+    lastHeight = frameH
     val frame = if (laidOut) mapOf("x" to dp(gapLeft), "y" to dp(gapTop), "width" to dp(width), "height" to dp(height))
       else mapOf("x" to 0.0, "y" to 0.0, "width" to 0.0, "height" to 0.0)
     return mapOf(
-      "top" to dp((bars.top - gapTop).coerceAtLeast(0)),
-      "right" to dp((bars.right - gapRight).coerceAtLeast(0)),
-      "bottom" to dp((bars.bottom - gapBottom).coerceAtLeast(0)),
-      "left" to dp((bars.left - gapLeft).coerceAtLeast(0)),
+      "top" to dp(topPx),
+      "right" to dp(rightPx),
+      "bottom" to dp(bottomPx),
+      "left" to dp(leftPx),
       "keyboardHeight" to dp(keyboardPx),
       "keyboardVisible" to (keyboardPx > 0),
-      "keyboardAnimating" to animating,
+      "keyboardAnimating" to animNow,
       "frame" to frame,
     )
   }

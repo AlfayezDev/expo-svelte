@@ -75,11 +75,13 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   /** While entering in a veiled fade-through at `shown <= 0`, draw the incoming screen first (warmed at alpha 1, veiled at 1) beneath `fadeWarmUnder` (#111). */
   private var fadeWarmScreen: EngineScreen? = null
   private var fadeWarmUnder: EngineScreen? = null
+  private var fadeWarmDrawn = false
 
   private fun setFadeWarm(s: EngineScreen?, under: EngineScreen?) {
     if (fadeWarmScreen === s && fadeWarmUnder === under) return
     fadeWarmScreen = s
     fadeWarmUnder = under
+    if (s != null) fadeWarmDrawn = false
     syncDrawingOrderEnabled()
   }
 
@@ -328,19 +330,54 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
     val s = child as? EngineScreen
     // Under the screen below a fade-through, draw the coming screen's silhouette surface unless `under` is still
-    // at full opacity covering the already-warmed incoming screen at f00..f06 (#111).
+    // at full opacity covering the already-warmed incoming screen at f00 (#111). Clip to the actual uncovered strip
+    // whenever an opaque full-height screen covers the rest of `[0, width]`, avoiding a wasted full-screen GPU pass.
     val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f
     if (!skipWarmSilhouette) {
-      s?.silhouette?.let { if (s.visibility == View.VISIBLE) drawSurface(canvas, it, 0f, width.toFloat(), 1f, REACH_ACROSS) }
+      s?.silhouette?.let { sil ->
+        if (s.visibility == View.VISIBLE) {
+          val covering = opaqueCoveringForSilhouette(s)
+          if (TransitionRules.silhouetteBounds(
+              stackWidth = width.toFloat(),
+              hasOpaqueCovering = covering != null,
+              activeLeft = covering?.left?.toFloat() ?: 0f,
+              activeRight = covering?.right?.toFloat() ?: 0f,
+              activeTx = covering?.translationX ?: 0f,
+              out = silhouetteRange,
+            )
+          ) {
+            drawSurface(canvas, sil, silhouetteRange[0], silhouetteRange[1], 1f, REACH_ACROSS)
+          }
+        }
+      }
     }
     val drawn = super.drawChild(canvas, child, drawingTime)
+    if (s != null && s === fadeWarmScreen) fadeWarmDrawn = true
     if (s != null && s.extendsEdge && s.visibility == View.VISIBLE && s.alpha > 0f) drawEdge(canvas, s)
     // A fade-through draws the screen whole and lays the surface it fades against over it, at the opacity the screen lacks ([system]).
-    if (s != null && s.veil > 0f && s.visibility == View.VISIBLE && s.alpha > 0f) s.veilOf?.let {
+    if (s != null && TransitionRules.shouldDrawVeil(s.veil) && s.visibility == View.VISIBLE && s.alpha > 0f) s.veilOf?.let {
       drawSurface(canvas, it, s.left + s.translationX, s.right + s.translationX, s.veil, REACH_ACROSS, s.top + s.translationY)
     }
     return drawn
   }
+
+  /** Returns the opaque full-height transition screen currently covering `[left + tx, right + tx]`, or null when translucent/none. */
+  private fun opaqueCoveringForSilhouette(under: EngineScreen): EngineScreen? {
+    val mover = under.mover
+    if (mover != null && isOpaqueFullHeight(mover)) return mover
+    if (isOpaqueFullHeight(under)) return under
+    return null
+  }
+
+  private fun isOpaqueFullHeight(screen: EngineScreen): Boolean =
+    screen.visibility == View.VISIBLE &&
+      screen.alpha >= 1f &&
+      screen.scaleX == 1f &&
+      screen.scaleY == 1f &&
+      screen.translationY == 0f &&
+      screen.top <= 0 &&
+      screen.bottom >= height &&
+      opaque(screen)
 
   /** The strip in the screen's own colours, on the side it moved away from. */
   private fun drawEdge(canvas: Canvas, s: EngineScreen) {
@@ -357,12 +394,19 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
    * [top] is where the surface's top is drawn: [s]'s own, or that of the screen it is laid over (a veil).
    */
   private fun drawSurface(canvas: Canvas, s: EngineScreen, x0: Float, x1: Float, alpha: Float, reach: Int, top: Float = s.top + s.translationY) {
-    // The fills are composited band by band and each band drawn once ([TransitionRules.bands]): at an opacity below 1 (a veil, a fading screen's strip) the
-    // fills drawn one by one would let the background show through a header.
-    val fills = surfaceFills
-    fills.clear()
-    fun fill(color: Int?, a: Float, y0: Float, y1: Float) { if (color != null) fills.add(TransitionRules.Fill(y0, y1, color, a)) }
-    fill(solidColor(s.background), 1f, top, top + s.height)
+    // The fills are composited band by band and each band drawn once ([TransitionRules.bandsInto]): at an opacity below 1 (a veil, a fading screen's strip) the
+    // fills drawn one by one would let the background show through a header. Zero-allocation primitive scratch buffers avoid GC churn every frame.
+    var count = 0
+    fun addFill(color: Int?, a: Float, y0: Float, y1: Float) {
+      if (color == null) return
+      if (count >= fillTops.size) growSurfaceScratch(count + 1)
+      fillTops[count] = y0
+      fillBottoms[count] = y1
+      fillColors[count] = color
+      fillAlphas[count] = a
+      count++
+    }
+    addFill(solidColor(s.background), 1f, top, top + s.height)
     for (pass in 0..1) {
       for (i in 0 until s.childCount) {
         val c = s.getChildAt(i)
@@ -374,14 +418,42 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         }
         if (!reaches) continue
         val y = top + c.top + c.translationY
-        if (c is EngineHeader) fill(c.edgeColor(), c.alpha, y, y + c.edgeBottom())
-        else fill(solidColor(c.background), c.alpha, y, y + c.height)
+        if (c is EngineHeader) addFill(c.edgeColor(), c.alpha, y, y + c.edgeBottom())
+        else addFill(solidColor(c.background), c.alpha, y, y + c.height)
       }
     }
-    for (band in TransitionRules.bands(fills)) fillEdge(canvas, band.color, alpha, x0, band.top, x1, band.bottom)
+    if (count == 0) return
+    val bandCount = TransitionRules.bandsInto(
+      count, fillTops, fillBottoms, fillColors, fillAlphas,
+      bandEdges, bandTops, bandBottoms, bandColors,
+    )
+    for (k in 0 until bandCount) {
+      fillEdge(canvas, bandColors[k], alpha, x0, bandTops[k], x1, bandBottoms[k])
+    }
   }
 
-  private val surfaceFills = ArrayList<TransitionRules.Fill>(8)
+  private fun growSurfaceScratch(minCount: Int) {
+    val next = max(minCount, fillTops.size * 2)
+    fillTops = fillTops.copyOf(next)
+    fillBottoms = fillBottoms.copyOf(next)
+    fillColors = fillColors.copyOf(next)
+    fillAlphas = fillAlphas.copyOf(next)
+    val edgesCap = next * 2
+    bandEdges = FloatArray(edgesCap)
+    bandTops = FloatArray(edgesCap)
+    bandBottoms = FloatArray(edgesCap)
+    bandColors = IntArray(edgesCap)
+  }
+
+  private val silhouetteRange = FloatArray(2)
+  private var fillTops = FloatArray(8)
+  private var fillBottoms = FloatArray(8)
+  private var fillColors = IntArray(8)
+  private var fillAlphas = FloatArray(8)
+  private var bandEdges = FloatArray(16)
+  private var bandTops = FloatArray(16)
+  private var bandBottoms = FloatArray(16)
+  private var bandColors = IntArray(16)
 
   private fun fillEdge(canvas: Canvas, color: Int?, alpha: Float, x0: Float, y0: Float, x1: Float, y1: Float) {
     if (color == null) return
@@ -598,7 +670,15 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     for (i in 0 until childCount) if ((getChildAt(i) as? EngineScreen)?.transitioning == true) settled = false
     for (i in 0 until childCount) {
       val s = getChildAt(i) as? EngineScreen ?: continue
-      val wanted = settled && s === top && screens.size >= 2 && screens[0] !== s && !s.leaving
+      val popWillBeVeiled = s.presentation == 0 && TransitionRules.motion(s.transitionKind(), false)?.fadeThrough == true && opaque(s)
+      val wanted = StackRules.shouldHoldResidentLayer(
+        settled = settled,
+        isTop = s === top,
+        stackDepth = screens.size,
+        isRoot = screens.firstOrNull() === s,
+        leaving = s.leaving,
+        popWillBeVeiled = popWillBeVeiled,
+      )
       s.setResident(wanted)
     }
   }
@@ -920,10 +1000,14 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       val at = from + (to - from) * p
       if (vertical) s.translationY = at else s.translationX = at
       if (fromScale != 1f) { s.scaleX = fromScale + (1f - fromScale) * p; s.scaleY = s.scaleX }
+      val underVeilNow = if (under != null && underFade != null && !under.hidden) {
+        val uShown = underFade.at(ms, p)
+        if (uShown <= 0f || uShown >= 1f) 0f else 1f - uShown
+      } else 0f
       m.top?.let {
         val shown = if (entering) it.at(ms, p) else fromAlpha * it.at(ms, p)
         if (veiled) {
-          if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden)) {
+          if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden, fadeWarmDrawn, underVeilNow)) {
             setFadeWarm(s, under)
             s.alpha = 1f
             s.veil = 0f

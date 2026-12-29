@@ -29,4 +29,36 @@ object SystemBarsRules {
    * the app runs does not recreate the activity (React Native's template handles `uiMode` itself), so nothing else would write them again.
    */
   fun needsWrite(written: Boolean, sameAsApplied: Boolean, sameNight: Boolean = true): Boolean = !written || !sameAsApplied || !sameNight
+
+  const val FLAG_LIGHT_STATUS = 1
+  const val FLAG_LIGHT_NAV = 2
+  const val FLAG_STATUS_HIDDEN = 4
+  const val FLAG_NAV_COLOR = 8
+  const val FLAG_ALL = FLAG_LIGHT_STATUS or FLAG_LIGHT_NAV or FLAG_STATUS_HIDDEN or FLAG_NAV_COLOR
+
+  /**
+   * Bitmask of window system-bar properties that actually changed on [sameWindow].
+   * Skipping unchanged `controller.show(statusBars())` and `window.navigationBarColor` writes when only status-bar icon
+   * appearance flips prevents spurious `ViewRootImpl.relayoutWindow()` + `dispatchApplyInsets()` + `dispatchOnGlobalLayout()`
+   * storms on transition frame `f01`.
+   */
+  fun diffMask(
+    sameWindow: Boolean,
+    lightStatus: Boolean,
+    prevLightStatus: Boolean,
+    lightNav: Boolean,
+    prevLightNav: Boolean,
+    statusHidden: Boolean,
+    prevStatusHidden: Boolean,
+    navColor: Int,
+    prevNavColor: Int,
+  ): Int {
+    if (!sameWindow) return FLAG_ALL
+    var mask = 0
+    if (lightStatus != prevLightStatus) mask = mask or FLAG_LIGHT_STATUS
+    if (lightNav != prevLightNav) mask = mask or FLAG_LIGHT_NAV
+    if (statusHidden != prevStatusHidden) mask = mask or FLAG_STATUS_HIDDEN
+    if (navColor != prevNavColor) mask = mask or FLAG_NAV_COLOR
+    return mask
+  }
 }

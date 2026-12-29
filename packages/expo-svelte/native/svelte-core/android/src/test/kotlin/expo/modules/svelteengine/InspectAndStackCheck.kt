@@ -251,6 +251,13 @@ private fun checkSources(androidDir: File) {
   val viewSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineView.kt").readText()
   expect("EngineImage & EngineView suppress static-drawable visibility invalidation storms during onVisibilityAggregated", imgSrc.contains("suppressingVisibilityInvalidate") && imgSrc.contains("override fun onVisibilityAggregated(") && viewSrc.contains("suppressingVisibilityInvalidate") && viewSrc.contains("if (visibility != View.GONE) Frames.measureChildren(this)"), true)
   expect("MountingManager stamps layoutBatchGen on EngineList row wrappers (dirtyListRows) so flushLayouts avoids double-placing row descendants", mounting.contains("private val dirtyListRows = ArrayList<View>(32)") && mounting.contains("dirtyListRows.add(view)") && mounting.contains("dirtyListRows.clear()"), true)
+  expect("MountingManager defers EngineList child addView via pendingListChildren so new row subtrees assemble detached", mounting.contains("pendingListChildren.add(PendingListChild(parent, child, index))") && mounting.contains("flushListChildren("), true)
+  val viewPoolSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/ViewPool.kt").readText()
+  expect("MountingManager and ViewPool bulk-detach dead detached subtrees via removeAllViewsInLayout/removeViewInLayout to avoid O(K^2) teardown", mounting.contains("parent.removeAllViewsInLayout()") && mounting.contains("allEngineChildren(") && viewPoolSrc.contains("removeAllViewsInLayout()") && viewPoolSrc.contains("removeViewInLayout(view)"), true)
+  expect("EngineStack clips silhouette via TransitionRules.silhouetteBounds, uses zero-alloc TransitionRules.bandsInto, gates veil via shouldDrawVeil, tracks fadeWarmDrawn, and routes updateResident through StackRules.shouldHoldResidentLayer", stack.contains("TransitionRules.silhouetteBounds(") && stack.contains("TransitionRules.bandsInto(") && stack.contains("TransitionRules.shouldDrawVeil(") && stack.contains("fadeWarmDrawn = true") && stack.contains("StackRules.shouldHoldResidentLayer("), true)
+  expect("SystemBars.apply writes only changed bar attributes via SystemBarsRules.diffMask", screen.contains("SystemBarsRules.diffMask(") && screen.contains("SystemBarsRules.FLAG_STATUS_HIDDEN"), true)
+  val insetsSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/Insets.kt").readText()
+  expect("Insets.compute skips Map allocations when primitive inset/frame metrics are unchanged", insetsSrc.contains("hasLastPrimitives") && insetsSrc.contains("skipIfUnchanged"), true)
 }
 
 private fun checkWave2StackRules() {
@@ -282,10 +289,64 @@ private fun checkWave2StackRules() {
   expect("visible screen runs layout normally", StackRules.shouldDeferHiddenScreenWork(hidden = false, transitioning = false, gesturing = false, leaving = false, hasMover = false), false)
   expect("transitioning or mover-driven hidden screen runs layout immediately", StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = true, gesturing = false, leaving = false, hasMover = false) || StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = false, gesturing = false, leaving = false, hasMover = true), false)
 
-  // #111: Production StackRules.shouldWarmFadeThroughAtF00 — warms incoming veiled fade-through only while shown <= 0 and under is visible.
+  // #111: Production StackRules.shouldWarmFadeThroughAtF00 — warms incoming veiled fade-through only ONCE at f00 while under is still opaque (underVeil == 0).
   expect("entering veiled fade-through at f00 warms RenderNode", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false), true)
   expect("at f07 (shown > 0) warming stops and screen draws on top", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0.05f, underHidden = false), false)
   expect("popping transition or non-veiled transition does not swap order", StackRules.shouldWarmFadeThroughAtF00(entering = false, veiled = true, shown = 0f, underHidden = false) || StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = false, shown = 0f, underHidden = false), false)
+  expect("once f00 has drawn (alreadyWarmed=true), f01..f06 stop double-screen overdraw", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false, alreadyWarmed = true, underVeil = 0f), false)
+  expect("once outgoing screen starts fading (underVeil > 0), warming stops to prevent edge-strip bleed and double-screen overdraw", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false, alreadyWarmed = false, underVeil = 0.014f), false)
+  // Anti-theatre mutation: ignoring alreadyWarmed/underVeil keeps double-screen overdraw alive on f01..f06.
+  val buggyKeepWarming = true && true && 0f <= 0f && !false
+  expect("mutation: ignoring alreadyWarmed/underVeil fails f01..f06 single-warm gate", buggyKeepWarming && !StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false, alreadyWarmed = true, underVeil = 0.05f), true)
+
+  // Resident hardware layer policy: skip unused 1080x2340 FBO on veiled default fade-through push screens; keep on non-veiled screens.
+  expect("veiled fade-through push screen skips unused resident FBO on settle", StackRules.shouldHoldResidentLayer(settled = true, isTop = true, stackDepth = 2, isRoot = false, leaving = false, popWillBeVeiled = true), false)
+  expect("non-veiled screen (slide/activity/sheet/non-opaque) still holds resident layer on settle", StackRules.shouldHoldResidentLayer(settled = true, isTop = true, stackDepth = 2, isRoot = false, leaving = false, popWillBeVeiled = false), true)
+  expect("root screen or unsettled screen never holds resident layer", StackRules.shouldHoldResidentLayer(settled = true, isTop = true, stackDepth = 2, isRoot = true, leaving = false, popWillBeVeiled = false) || StackRules.shouldHoldResidentLayer(settled = false, isTop = true, stackDepth = 2, isRoot = false, leaving = false, popWillBeVeiled = false), false)
+
+  // TransitionRules.silhouetteBounds, shouldDrawVeil, and zero-alloc bandsInto differential parity against bands().
+  val range = FloatArray(2)
+  expect("opaque screen covering full width (tx=0) draws 0 silhouette pixels", TransitionRules.silhouetteBounds(1080f, true, 0f, 1080f, 0f, range), false)
+  expect("LTR push (tx=+136) clips silhouette strictly to left uncovered strip [0, 136]", TransitionRules.silhouetteBounds(1080f, true, 0f, 1080f, 136f, range) && range[0] == 0f && range[1] == 136f, true)
+  expect("LTR pop (tx=-66) clips silhouette strictly to right uncovered strip [1014, 1080]", TransitionRules.silhouetteBounds(1080f, true, 0f, 1080f, -66f, range) && range[0] == 1014f && range[1] == 1080f, true)
+  expect("p=0.35 midpoint (hasOpaqueCovering=false) fills full width [0, 1080]", TransitionRules.silhouetteBounds(1080f, false, 0f, 0f, 0f, range) && range[0] == 0f && range[1] == 1080f, true)
+  expect("sub-1/255 veil is skipped by shouldDrawVeil", !TransitionRules.shouldDrawVeil(0f) && !TransitionRules.shouldDrawVeil(0.001f) && TransitionRules.shouldDrawVeil(1f / 255f) && TransitionRules.shouldDrawVeil(0.5f), true)
+
+  // Differential 200-seed oracle: zero-alloc TransitionRules.bandsInto MUST match TransitionRules.bands bit-for-bit.
+  var bRng = 0x517CC1B727220A95L
+  fun nextU(): Int {
+    bRng = bRng * 6364136223846793005L + 1442695040888963407L
+    return (bRng ushr 33).toInt() and 0x7FFFFFFF
+  }
+  val fTops = FloatArray(16); val fBots = FloatArray(16); val fCols = IntArray(16); val fAlphas = FloatArray(16)
+  val sEdges = FloatArray(32); val oTops = FloatArray(32); val oBots = FloatArray(32); val oCols = IntArray(32)
+  var bandsAllMatch = true
+  for (trial in 0 until 200) {
+    val n = 1 + (nextU() % 7)
+    val list = ArrayList<TransitionRules.Fill>(n)
+    for (k in 0 until n) {
+      val a = (nextU() % 10) * 100f
+      val b = a + ((nextU() % 6) * 50f)
+      val col = ((nextU() % 256) shl 24) or ((nextU() % 256) shl 16) or ((nextU() % 256) shl 8) or (nextU() % 256)
+      val al = (nextU() % 11) / 10f
+      fTops[k] = a; fBots[k] = b; fCols[k] = col; fAlphas[k] = al
+      list.add(TransitionRules.Fill(a, b, col, al))
+    }
+    val ref = TransitionRules.bands(list)
+    val gotCount = TransitionRules.bandsInto(n, fTops, fBots, fCols, fAlphas, sEdges, oTops, oBots, oCols)
+    if (gotCount != ref.size) {
+      bandsAllMatch = false
+      break
+    }
+    for (k in 0 until gotCount) {
+      if (oTops[k] != ref[k].top || oBots[k] != ref[k].bottom || oCols[k] != ref[k].color) {
+        bandsAllMatch = false
+        break
+      }
+    }
+    if (!bandsAllMatch) break
+  }
+  expect("200-seed differential oracle: TransitionRules.bandsInto matches TransitionRules.bands bit-for-bit", bandsAllMatch, true)
 
   // Pending-dismissal back guard: keep EngineStack.backCallback enabled while a leaving screen awaits pop/JS removal so
   // a second back gesture during the exit transition does not fall through to Activity.finish(), while staying off once settled or occluded by a modal.

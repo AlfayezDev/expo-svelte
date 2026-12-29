@@ -5507,6 +5507,164 @@ void testDisplayNoneSubtreeFreezeAndMutantM36() {
               static_cast<unsigned long long>(d1));
 }
 
+void testSubtreeTeardownRemoveElisionAndMutantM37() {
+  auto runPopScenario = [](uint32_t mutantId) -> uint64_t {
+    DirectEngineCore core;
+    if (mutantId != 0u) core.setDstMutant(mutantId);
+    assert(core.createSurface(520, 400.f, 800.f, 2.f, 1.f, false) == CoreStatus::Ok);
+    auto stack = core.createNode(520, kStack);
+    auto homeScreen = core.createNode(520, kScreen);
+    auto actorScreen = core.createNode(520, kScreen);
+    auto actorBody = core.createNode(520, kView);
+    auto actorList = core.createNode(520, kList);
+    assert(core.setSurfaceRoot(520, stack.handle.tag) == CoreStatus::Ok);
+
+    std::vector<decltype(actorScreen.handle)> dyingHandles;
+    dyingHandles.push_back(actorScreen.handle);
+    dyingHandles.push_back(actorBody.handle);
+    dyingHandles.push_back(actorList.handle);
+
+    std::vector<int32_t> rowTags;
+    rowTags.reserve(100);
+    for (int r = 0; r < 100; ++r) {
+      auto row = core.createNode(520, kView);
+      auto c0 = core.createNode(520, kView);
+      auto c1 = core.createNode(520, kText);
+      auto c2 = core.createNode(520, kImage);
+      auto c3 = core.createNode(520, kView);
+      int32_t rowKids[4] = {c0.handle.tag, c1.handle.tag, c2.handle.tag, c3.handle.tag};
+      assert(core.setChildren(row.handle.tag, rowKids, 4) == CoreStatus::Ok);
+      rowTags.push_back(row.handle.tag);
+      dyingHandles.push_back(row.handle);
+      dyingHandles.push_back(c0.handle);
+      dyingHandles.push_back(c1.handle);
+      dyingHandles.push_back(c2.handle);
+      dyingHandles.push_back(c3.handle);
+    }
+    // Also place a surviving child inside a deleted kView AND a deleted kForeign boundary child inside a deleted kView.
+    auto deletedHolder = core.createNode(520, kView);
+    auto survivor = core.createNode(520, kView);
+    auto foreignChild = core.createNode(520, kForeign);
+    int32_t holderKids[2] = {survivor.handle.tag, foreignChild.handle.tag};
+    assert(core.setChildren(deletedHolder.handle.tag, holderKids, 2) == CoreStatus::Ok);
+    rowTags.push_back(deletedHolder.handle.tag);
+    dyingHandles.push_back(deletedHolder.handle);
+    dyingHandles.push_back(foreignChild.handle);
+
+    assert(core.setChildren(actorList.handle.tag, rowTags.data(), static_cast<uint32_t>(rowTags.size())) == CoreStatus::Ok);
+    int32_t bodyKids[1] = {actorList.handle.tag};
+    assert(core.setChildren(actorBody.handle.tag, bodyKids, 1) == CoreStatus::Ok);
+    int32_t screenKids[1] = {actorBody.handle.tag};
+    assert(core.setChildren(actorScreen.handle.tag, screenKids, 1) == CoreStatus::Ok);
+    int32_t stackKids[2] = {homeScreen.handle.tag, actorScreen.handle.tag};
+    assert(core.setChildren(stack.handle.tag, stackKids, 2) == CoreStatus::Ok);
+
+    OutBatch b;
+    std::string err;
+    assert(core.commit(520, 1, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+
+    // Pop actorScreen (505 deleted nodes) while reparenting `survivor` onto live `homeScreen`.
+    int32_t homeKids[1] = {survivor.handle.tag};
+    assert(core.setChildren(homeScreen.handle.tag, homeKids, 1) == CoreStatus::Ok);
+    int32_t nextStackKids[1] = {homeScreen.handle.tag};
+    assert(core.setChildren(stack.handle.tag, nextStackKids, 1) == CoreStatus::Ok);
+    for (const auto &h : dyingHandles) {
+      assert(core.deleteNode(h.tag, h.gen) == CoreStatus::Ok);
+    }
+
+    assert(core.commit(520, 2, b) == CoreStatus::Ok);
+    assert(verifyBatchWireAndTopology(b, err));
+
+    size_t removeCount = 0;
+    size_t deleteCount = 0;
+    int32_t firstRemoveParent = -1;
+    int32_t firstRemoveChild = -1;
+    bool sawSurvivorRemove = false;
+    bool sawSurvivorInsert = false;
+    bool sawForeignRemove = false;
+    size_t survivorRemovePos = 0;
+    size_t survivorInsertPos = 0;
+    size_t firstDeletePos = b.ops.size();
+
+    for (size_t i = 0; i < b.ops.size();) {
+      const size_t pos = i;
+      const int32_t op = b.ops[i++];
+      if (op == kOpEnd) break;
+      if (op == kOpRemove) {
+        const int32_t pTag = b.ops[i++];
+        const int32_t cTag = b.ops[i++];
+        i += 1;
+        if (removeCount == 0) {
+          firstRemoveParent = pTag;
+          firstRemoveChild = cTag;
+        }
+        if (pTag == deletedHolder.handle.tag && cTag == survivor.handle.tag) {
+          sawSurvivorRemove = true;
+          survivorRemovePos = pos;
+        }
+        if (pTag == deletedHolder.handle.tag && cTag == foreignChild.handle.tag) {
+          sawForeignRemove = true;
+        }
+        ++removeCount;
+      } else if (op == kOpInsert) {
+        const int32_t pTag = b.ops[i++];
+        const int32_t cTag = b.ops[i++];
+        i += 1;
+        if (pTag == homeScreen.handle.tag && cTag == survivor.handle.tag) {
+          sawSurvivorInsert = true;
+          survivorInsertPos = pos;
+        }
+      } else if (op == kOpDelete) {
+        if (firstDeletePos == b.ops.size()) firstDeletePos = pos;
+        i += 1;
+        ++deleteCount;
+      } else if (op == kOpUpdateLayout) {
+        i += 10;
+      } else if (op == kOpCreate || op == kOpUpdateProps || op == kOpUpdateState) {
+        i += 2;
+        const int32_t np = b.ops[i++];
+        assert(skipPropRecords(b, i, np, err));
+      } else if (op == kOpSetVisibility) {
+        i += 2;
+      } else {
+        assert(false && "unexpected op in pop teardown batch");
+      }
+    }
+
+    // Live-parent detach (stack -> actorScreen) MUST run strictly first.
+    assert(firstRemoveParent == stack.handle.tag && firstRemoveChild == actorScreen.handle.tag);
+    // Surviving reparented child MUST still detach from deletedHolder strictly before OP_INSERT & OP_DELETE.
+    assert(sawSurvivorRemove && sawSurvivorInsert && survivorRemovePos < survivorInsertPos && survivorRemovePos < firstDeletePos);
+    // Semantic kForeign child inside deleted kView MUST still receive OP_REMOVE.
+    assert(sawForeignRemove);
+    // All dying nodes MUST still receive OP_DELETE.
+    assert(deleteCount == dyingHandles.size());
+
+    if (mutantId == 0u) {
+      // Production: only 4 OP_REMOVEs (stack->actorScreen, actorScreen->actorBody, deletedHolder->survivor, deletedHolder->foreignChild),
+      // NOT 505+ inner kView/kList/kText/kImage OP_REMOVEs.
+      assert(removeCount == 4u);
+    } else {
+      // Anti-theatre Mutant M37 restores all 500+ inner OP_REMOVEs on deleted plain subtrees.
+      assert(removeCount >= 500u);
+    }
+
+    const uint64_t digest = core.stateDigest64();
+    core.assertInvariants();
+    assert(core.destroySurface(520) == CoreStatus::Ok);
+    assert(core.yogaAllocatedCount() == 0u);
+    return digest;
+  };
+
+  const uint64_t d1 = runPopScenario(0u);
+  const uint64_t d2 = runPopScenario(0u);
+  assert(d1 == d2);
+  (void)runPopScenario(37u);
+  std::printf("PASS  direct:subtree-teardown-remove-elision (4 OP_REMOVE vs 500+ M37, live-parent-first, reparent+foreign preserved, 2x digest=0x%llx)\n",
+              static_cast<unsigned long long>(d1));
+}
+
 void testDirectHostileFloatMutant35() {
   DirectEngineCore core;
   core.setDstMutant(35);
@@ -5571,6 +5729,7 @@ int main(int argc, char **argv) {
   testIssue182DeepTailPerfAndMutantM34();
   testIssue199HostileFloatF2AndF4();
   testDisplayNoneSubtreeFreezeAndMutantM36();
+  testSubtreeTeardownRemoveElisionAndMutantM37();
   testTsanConcurrencySuite();
   testChaosSwarm();
   testAntiTheatreMutants();

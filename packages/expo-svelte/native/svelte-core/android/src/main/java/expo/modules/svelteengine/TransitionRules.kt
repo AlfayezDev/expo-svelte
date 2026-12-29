@@ -42,6 +42,122 @@ internal object TransitionRules {
   class Band(val top: Float, val bottom: Float, val color: Int)
 
   /**
+   * Zero-allocation band compositor matching [bands] bit-for-bit: writes merged horizontal bands into
+   * [outTops]/[outBottoms]/[outColors] and returns the band count. [scratchEdges] must hold at least `2 * fillCount` floats,
+   * and output arrays at least `max(0, 2 * fillCount - 1)` elements.
+   */
+  fun bandsInto(
+    fillCount: Int,
+    fillTops: FloatArray,
+    fillBottoms: FloatArray,
+    fillColors: IntArray,
+    fillAlphas: FloatArray,
+    scratchEdges: FloatArray,
+    outTops: FloatArray,
+    outBottoms: FloatArray,
+    outColors: IntArray,
+  ): Int {
+    if (fillCount <= 0) return 0
+    var edgeCount = 0
+    for (i in 0 until fillCount) {
+      scratchEdges[edgeCount++] = fillTops[i]
+      scratchEdges[edgeCount++] = fillBottoms[i]
+    }
+    // Insertion sort in place (typical fillCount is 1..4).
+    for (i in 1 until edgeCount) {
+      val v = scratchEdges[i]
+      var j = i - 1
+      while (j >= 0 && scratchEdges[j] > v) {
+        scratchEdges[j + 1] = scratchEdges[j]
+        j--
+      }
+      scratchEdges[j + 1] = v
+    }
+    // Deduplicate sorted edges in place.
+    var uniqueCount = 1
+    for (i in 1 until edgeCount) {
+      if (scratchEdges[i] != scratchEdges[uniqueCount - 1]) {
+        scratchEdges[uniqueCount++] = scratchEdges[i]
+      }
+    }
+    var outCount = 0
+    for (i in 0 until uniqueCount - 1) {
+      val y0 = scratchEdges[i]
+      val y1 = scratchEdges[i + 1]
+      var a = 0f; var r = 0f; var g = 0f; var b = 0f
+      for (k in 0 until fillCount) {
+        if (fillTops[k] > y0 || fillBottoms[k] < y1) continue
+        val c = fillColors[k]
+        val sa = (c ushr 24) / 255f * fillAlphas[k].coerceIn(0f, 1f)
+        if (sa <= 0f) continue
+        r = ((c shr 16) and 0xff) / 255f * sa + r * (1f - sa)
+        g = ((c shr 8) and 0xff) / 255f * sa + g * (1f - sa)
+        b = (c and 0xff) / 255f * sa + b * (1f - sa)
+        a = sa + a * (1f - sa)
+      }
+      if (a <= 0f) continue
+      val ba = (a * 255f + 0.5f).toInt().coerceIn(0, 255)
+      val br = ((r / a) * 255f + 0.5f).toInt().coerceIn(0, 255)
+      val bg = ((g / a) * 255f + 0.5f).toInt().coerceIn(0, 255)
+      val bb = ((b / a) * 255f + 0.5f).toInt().coerceIn(0, 255)
+      val color = (ba shl 24) or (br shl 16) or (bg shl 8) or bb
+      if (outCount > 0 && outColors[outCount - 1] == color && outBottoms[outCount - 1] == y0) {
+        outBottoms[outCount - 1] = y1
+      } else {
+        outTops[outCount] = y0
+        outBottoms[outCount] = y1
+        outColors[outCount] = color
+        outCount++
+      }
+    }
+    return outCount
+  }
+
+  /** Whether a veil opacity quantizes to at least 1/255 alpha (`fillEdge` draws nothing when 0). */
+  fun shouldDrawVeil(veil: Float): Boolean = veil > 0f && (veil * 255f + 0.5f).toInt() > 0
+
+  /**
+   * Computes the horizontal interval `[out[0], out[1]]` where `under.silhouette` is actually uncovered and visible.
+   * When an opaque full-height active screen (`hasOpaqueCovering`) sits at `[activeLeft + activeTx, activeRight + activeTx]`,
+   * only the uncovered edge strip needs to be filled instead of painting a redundant full-screen quad behind it;
+   * returns `false` when the opaque screen covers `[0, stackWidth]` completely.
+   */
+  fun silhouetteBounds(
+    stackWidth: Float,
+    hasOpaqueCovering: Boolean,
+    activeLeft: Float,
+    activeRight: Float,
+    activeTx: Float,
+    out: FloatArray,
+  ): Boolean {
+    if (stackWidth <= 0f) return false
+    if (!hasOpaqueCovering) {
+      out[0] = 0f
+      out[1] = stackWidth
+      return true
+    }
+    val covL = activeLeft + activeTx
+    val covR = activeRight + activeTx
+    if (covL <= 0f && covR >= stackWidth) return false
+    val x0: Float
+    val x1: Float
+    if (covL > 0f && covR >= stackWidth) {
+      x0 = 0f
+      x1 = min(stackWidth, covL)
+    } else if (covL <= 0f && covR < stackWidth) {
+      x0 = max(0f, covR)
+      x1 = stackWidth
+    } else {
+      x0 = 0f
+      x1 = stackWidth
+    }
+    if (x1 <= x0) return false
+    out[0] = x0
+    out[1] = x1
+    return true
+  }
+
+  /**
    * A surface as bands of one colour each: its fills, in the order they are painted (the background, the children, the headers), composited over one
    * another band by band. Drawn so at an opacity, the surface is that much of what its fills make together; each fill drawn at that opacity would let the
    * fills below show through the ones above (the white background of a screen through its dark header, while a fade-through veils it, #111).
