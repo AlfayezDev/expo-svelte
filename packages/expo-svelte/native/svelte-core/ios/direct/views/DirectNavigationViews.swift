@@ -267,6 +267,14 @@ public final class DirectStackView: UIView, DirectNodeView, UINavigationControll
     needsSync = true
   }
 
+  /// Re-syncs the stack on the next main-queue turn, after UIKit finishes its current callback.
+  private func scheduleSync() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.directState.exiting else { return }
+      self.flushStack()
+    }
+  }
+
   public func directDidUpdateLayout() {
     navController.view.bounds = CGRect(origin: .zero, size: bounds.size)
     navController.view.center = CGPoint(x: bounds.width * 0.5, y: bounds.height * 0.5)
@@ -816,7 +824,7 @@ public final class DirectScreenView: UIView, DirectNodeView, UIAdaptivePresentat
   private var appliedSheetInitialDetent: Int32 = -1
   private var appliedSheetGrabber: Bool?
   private var appliedSheetBackdropNone: Bool?
-  private var appliedSheetHeight: Float = -1
+  private var appliedSheetHeight: CGFloat = -1
 
   private var exitReported = false
   private var headerView: DirectHeaderView?
