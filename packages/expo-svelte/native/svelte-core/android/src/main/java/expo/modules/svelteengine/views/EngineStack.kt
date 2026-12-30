@@ -1001,95 +1001,102 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     val fromAlpha = s.alpha
     // Predictive back scales the screen down; the exit brings it back to 1 as the other transitions do, so a screen shown again is whole.
     val fromScale = s.scaleX
-    var hasPrevFrame = false
-    var prevSTx = 0f
-    var prevSTy = 0f
-    var prevSScale = 1f
-    var prevSAlpha = 1f
-    var prevSVeilByte = 0
-    var prevUnderTx = 0f
-    var prevUnderAlpha = 1f
-    var prevUnderVeilByte = 0
-    var prevFadeWarm = false
-    fun frame(f: Float) {
-      // The default's fade-through follows the movement's progress, as Material's fades do, so the screen going away is gone by about 70 ms.
-      val p = TransitionRules.curve(m.curve, f)
-      val ms = f * m.durationMs
-      val at = TransitionRules.snapPixel(from + (to - from) * p)
-      if (vertical) {
-        if (s.translationY != at) s.translationY = at
-      } else {
-        if (s.translationX != at) s.translationX = at
+    val updater = object : ValueAnimator.AnimatorUpdateListener {
+      private var hasPrevFrame = false
+      private var prevSTx = 0f
+      private var prevSTy = 0f
+      private var prevSScale = 1f
+      private var prevSAlpha = 1f
+      private var prevSVeilByte = 0
+      private var prevUnderTx = 0f
+      private var prevUnderAlpha = 1f
+      private var prevUnderVeilByte = 0
+      private var prevFadeWarm = false
+
+      override fun onAnimationUpdate(animation: ValueAnimator) {
+        applyFrame(animation.animatedFraction)
       }
-      if (fromScale != 1f) {
-        val sc = fromScale + (1f - fromScale) * p
-        if (s.scaleX != sc) { s.scaleX = sc; s.scaleY = sc }
-      }
-      val underVeilNow = if (under != null && underFade != null && !under.hidden) {
-        val uShown = underFade.at(ms, p)
-        if (uShown <= 0f || uShown >= 1f) 0f else 1f - uShown
-      } else 0f
-      m.top?.let {
-        val shown = if (entering) it.at(ms, p) else fromAlpha * it.at(ms, p)
-        if (veiled) {
-          if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden, fadeWarmDrawn, underVeilNow)) {
-            setFadeWarm(s, under)
-            if (s.alpha != 1f) s.alpha = 1f
-            s.veil = 0f
-            s.veilOf = null
+
+      fun applyFrame(f: Float) {
+        // The default's fade-through follows the movement's progress, as Material's fades do, so the screen going away is gone by about 70 ms.
+        val p = TransitionRules.curve(m.curve, f)
+        val ms = f * m.durationMs
+        val at = TransitionRules.snapPixel(from + (to - from) * p)
+        if (vertical) {
+          if (s.translationY != at) s.translationY = at
+        } else {
+          if (s.translationX != at) s.translationX = at
+        }
+        if (fromScale != 1f) {
+          val sc = fromScale + (1f - fromScale) * p
+          if (s.scaleX != sc) { s.scaleX = sc; s.scaleY = sc }
+        }
+        val underVeilNow = if (under != null && underFade != null && !under.hidden) {
+          val uShown = underFade.at(ms, p)
+          if (uShown <= 0f || uShown >= 1f) 0f else 1f - uShown
+        } else 0f
+        m.top?.let {
+          val shown = if (entering) it.at(ms, p) else fromAlpha * it.at(ms, p)
+          if (veiled) {
+            if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden, fadeWarmDrawn, underVeilNow)) {
+              setFadeWarm(s, under)
+              if (s.alpha != 1f) s.alpha = 1f
+              s.veil = 0f
+              s.veilOf = null
+            } else {
+              if (fadeWarmScreen === s) setFadeWarm(null, null)
+              fade(s, shown, under.silhouette)
+            }
           } else {
             if (fadeWarmScreen === s) setFadeWarm(null, null)
-            fade(s, shown, under.silhouette)
+            if (s.alpha != shown) s.alpha = shown
           }
-        } else {
-          if (fadeWarmScreen === s) setFadeWarm(null, null)
-          if (s.alpha != shown) s.alpha = shown
         }
+        if (under != null) {
+          if (m.moveUnder) {
+            val uTx = TransitionRules.snapPixel(TransitionRules.underX(s.translationX, distance))
+            if (under.translationX != uTx) under.translationX = uTx
+          }
+          // A screen below that JavaScript took away meanwhile (hidden by the stack) stays hidden.
+          if (underFade != null && !under.hidden) {
+            val shown = underFade.at(ms, p)
+            if (veiled) fade(under, shown, under.silhouette) else if (under.alpha != shown) under.alpha = shown
+          }
+        }
+        val sTxNow = s.translationX
+        val sTyNow = s.translationY
+        val sScaleNow = s.scaleX
+        val sAlphaNow = s.alpha
+        val sVeilByteNow = TransitionRules.quantizedVeilAlpha(s.veil)
+        val uTxNow = under?.translationX ?: 0f
+        val uAlphaNow = under?.alpha ?: 0f
+        val uVeilByteNow = if (under != null) TransitionRules.quantizedVeilAlpha(under.veil) else 0
+        val fadeWarmNow = fadeWarmScreen === s
+        val dirty = TransitionRules.shouldInvalidateTransitionFrame(
+          hasPrev = hasPrevFrame,
+          sTx = sTxNow, prevSTx = prevSTx,
+          sTy = sTyNow, prevSTy = prevSTy,
+          sScale = sScaleNow, prevSScale = prevSScale,
+          sAlpha = sAlphaNow, prevSAlpha = prevSAlpha,
+          sVeilByte = sVeilByteNow, prevSVeilByte = prevSVeilByte,
+          underTx = uTxNow, prevUnderTx = prevUnderTx,
+          underAlpha = uAlphaNow, prevUnderAlpha = prevUnderAlpha,
+          underVeilByte = uVeilByteNow, prevUnderVeilByte = prevUnderVeilByte,
+          fadeWarmActive = fadeWarmNow, prevFadeWarmActive = prevFadeWarm,
+        )
+        hasPrevFrame = true
+        prevSTx = sTxNow
+        prevSTy = sTyNow
+        prevSScale = sScaleNow
+        prevSAlpha = sAlphaNow
+        prevSVeilByte = sVeilByteNow
+        prevUnderTx = uTxNow
+        prevUnderAlpha = uAlphaNow
+        prevUnderVeilByte = uVeilByteNow
+        prevFadeWarm = fadeWarmNow
+        // The strips and veils are drawn by the stack only when visual state changed on this tick.
+        if (dirty) invalidate()
       }
-      if (under != null) {
-        if (m.moveUnder) {
-          val uTx = TransitionRules.snapPixel(TransitionRules.underX(s.translationX, distance))
-          if (under.translationX != uTx) under.translationX = uTx
-        }
-        // A screen below that JavaScript took away meanwhile (hidden by the stack) stays hidden.
-        if (underFade != null && !under.hidden) {
-          val shown = underFade.at(ms, p)
-          if (veiled) fade(under, shown, under.silhouette) else if (under.alpha != shown) under.alpha = shown
-        }
-      }
-      val sTxNow = s.translationX
-      val sTyNow = s.translationY
-      val sScaleNow = s.scaleX
-      val sAlphaNow = s.alpha
-      val sVeilByteNow = TransitionRules.quantizedVeilAlpha(s.veil)
-      val uTxNow = under?.translationX ?: 0f
-      val uAlphaNow = under?.alpha ?: 0f
-      val uVeilByteNow = if (under != null) TransitionRules.quantizedVeilAlpha(under.veil) else 0
-      val fadeWarmNow = fadeWarmScreen === s
-      val dirty = TransitionRules.shouldInvalidateTransitionFrame(
-        hasPrev = hasPrevFrame,
-        sTx = sTxNow, prevSTx = prevSTx,
-        sTy = sTyNow, prevSTy = prevSTy,
-        sScale = sScaleNow, prevSScale = prevSScale,
-        sAlpha = sAlphaNow, prevSAlpha = prevSAlpha,
-        sVeilByte = sVeilByteNow, prevSVeilByte = prevSVeilByte,
-        underTx = uTxNow, prevUnderTx = prevUnderTx,
-        underAlpha = uAlphaNow, prevUnderAlpha = prevUnderAlpha,
-        underVeilByte = uVeilByteNow, prevUnderVeilByte = prevUnderVeilByte,
-        fadeWarmActive = fadeWarmNow, prevFadeWarmActive = prevFadeWarm,
-      )
-      hasPrevFrame = true
-      prevSTx = sTxNow
-      prevSTy = sTyNow
-      prevSScale = sScaleNow
-      prevSAlpha = sAlphaNow
-      prevSVeilByte = sVeilByteNow
-      prevUnderTx = uTxNow
-      prevUnderAlpha = uAlphaNow
-      prevUnderVeilByte = uVeilByteNow
-      prevFadeWarm = fadeWarmNow
-      // The strips and veils are drawn by the stack only when visual state changed on this tick.
-      if (dirty) invalidate()
     }
     fun putBack() {
       if (under == null || (under.mover != null && under.mover !== s)) return
@@ -1113,7 +1120,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     }
     val a = ValueAnimator.ofFloat(0f, 1f).setDuration(m.durationMs)
     a.interpolator = LinearInterpolator()
-    a.addUpdateListener { frame(it.animatedFraction) }
+    a.addUpdateListener(updater)
     var cancelled = false
     a.addListener(object : AnimatorListenerAdapter() {
       override fun onAnimationCancel(animation: Animator) { cancelled = true }
@@ -1151,7 +1158,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       putBack()
       releaseUnder()
     }
-    frame(0f)
+    updater.applyFrame(0f)
     a.start()
   }
 

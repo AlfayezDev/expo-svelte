@@ -27,6 +27,7 @@ import expo.modules.svelteengine.views.EngineInput
 import expo.modules.svelteengine.views.EngineList
 import expo.modules.svelteengine.views.EngineModal
 import expo.modules.svelteengine.views.EngineNode
+import expo.modules.svelteengine.views.ModalContent
 import expo.modules.svelteengine.views.EngineRoot
 import expo.modules.svelteengine.views.EngineScreen
 import expo.modules.svelteengine.views.EngineScroll
@@ -85,6 +86,7 @@ import expo.modules.svelteengine.views.ViewPool
 import kotlin.math.roundToInt
 
 private const val SWEEP_DELAY_MS = 500L
+private const val POOL_DRAIN_DELAY_MS = 32L
 /** A hold of the transaction queue that JavaScript does not end (a thread that stopped between the two commits) ends by itself after this long. */
 private const val HOLD_TIMEOUT_MS = 100L
 private const val RECLAIM_RING_CAP = 512
@@ -212,9 +214,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
   /** A screen INSERT waiting for the end of its batch (see [flushScreens]). */
   private class PendingScreen(val stack: EngineStack, val screen: EngineScreen, val index: Int)
   private val pendingScreens = ArrayList<PendingScreen>(2)
-  /** An EngineList child INSERT deferred until its row subtree finishes assembling detached (see [flushListChildren]). */
-  private class PendingListChild(val list: EngineList, val child: View, val index: Int)
-  private val pendingListChildren = ArrayList<PendingListChild>(16)
+  /** A detached subtree root INSERT into an already-attached parent, deferred until batch end so children assemble detached (see [flushPendingAttachments]). */
+  private class PendingAttachment(val parent: ViewGroup, val child: View, val index: Int)
+  private val pendingAttachments = ArrayList<PendingAttachment>(16)
   /** Screens retired (`activityState: !=0 -> 0`) during the batch, flushed after [pendingScreens] so replace/reset pairs outgoing -> incoming. */
   private val pendingExits = ArrayList<EngineScreen>(2)
   private val visibilityWalkStack = ArrayList<View>(32)
@@ -386,6 +388,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     appContext.unregisterComponentCallbacks(componentCallbacks)
     handler.removeCallbacksAndMessages(null)
     configFlushQueued = false
+    sweepQueued = false
+    poolDrainQueued = false
     pendingConfigChanges = 0
     pendingAppearance = false
     pendingSpareRebuild = false
@@ -543,8 +547,22 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     flushDetachedDirectSlots()
     val stillHeld = pool.sweep()
     if (stillHeld || heldDirectViews.isNotEmpty()) scheduleSweep()
+    if (pool.hasPending) schedulePoolDrain()
   }
   private var sweepQueued = false
+
+  /** Incrementally resets deferred [ViewPool] entries in <= 1.5 ms idle chunks so large teardowns never stall UI frames. */
+  private val drainPool = Runnable {
+    poolDrainQueued = false
+    if (pool.drainPending()) schedulePoolDrain()
+  }
+  private var poolDrainQueued = false
+
+  private fun schedulePoolDrain() {
+    if (poolDrainQueued) return
+    poolDrainQueued = true
+    handler.postDelayed(drainPool, POOL_DRAIN_DELAY_MS)
+  }
 
   private fun flushDetachedDirectSlots() {
     if (heldDirectViews.isEmpty()) return
@@ -636,6 +654,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       flushDetachedDirectSlots()
       pool.sweep()
     }
+    pool.beginBatch()
     BootBoost.release() // the first screen is being mounted: the start-up threads get their cores back
     if (ops.size >= 4000) boost.pulse()
     layoutBatchSeq = if (layoutBatchSeq == Int.MAX_VALUE) 1 else layoutBatchSeq + 1
@@ -677,7 +696,7 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             (view as? EngineDirectPluginHost)?.onDestroy()
             if (view is ForeignSlotView) foreign?.dropped(tag, view)
             if (view is EngineScreen) dropPending(view)
-            if (view != null && pendingListChildren.isNotEmpty()) dropPendingListChild(view)
+            if (view != null && pendingAttachments.isNotEmpty()) dropPendingAttachment(view)
             if (view != null) {
               // Detach non-exiting views immediately on OP_DELETE so a deleted view without a preceding
               // Exiting screens on an attached EngineStack defer detachment until their pop transition completes;
@@ -762,14 +781,35 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val child = getView(childTag)
             val parent = if (parentTag == surfaceId) root else getView(parentTag) as? ViewGroup
             if (child != null && parent != null) {
+              val oldParent = child.parent as? ViewGroup
+              if (pendingAttachments.isNotEmpty()) {
+                val willDefer = parent !is EngineStack && StackRules.shouldDeferAttachedInsert(
+                  parentAttached = parent.isAttachedToWindow,
+                  childAttached = child.isAttachedToWindow,
+                  parentSupportsDeferredAttach = supportsDeferredAttachParent(parent),
+                  childSupportsDeferredAttach = supportsDeferredAttachChild(child),
+                )
+                if (hasPendingChild(child) ||
+                  (!willDefer && hasPendingParent(parent)) ||
+                  (oldParent != null && hasPendingParent(oldParent))
+                ) {
+                  flushPendingAttachments(batchSeq)
+                }
+              }
               (child.parent as? ViewGroup)?.removeView(child)
-              // Commits insert top-down: the screen arrives before its subtree. Attaching it at the end of the batch
-              // lets the subtree be built, measured and laid out detached, and starts the transition on a finished tree.
-              // Deferring attached EngineList row roots identically lets new row subtrees assemble detached before one addView.
+              // Commits insert top-down: defer attaching detached subtree roots into already-attached containers
+              // until batch end so all descendant inserts, layouts, and text builds finish detached with zero
+              // per-child dispatchAttachedToWindow / dispatchCollectViewAttributes / invalidate storms.
               if (parent is EngineStack && child is EngineScreen) pendingScreens.add(PendingScreen(parent, child, index))
-              else if (parent is EngineList && parent.isAttachedToWindow) {
-                pendingListChildren.add(PendingListChild(parent, child, index))
-                markListDirty(parent)
+              else if (StackRules.shouldDeferAttachedInsert(
+                  parentAttached = parent.isAttachedToWindow,
+                  childAttached = child.isAttachedToWindow,
+                  parentSupportsDeferredAttach = supportsDeferredAttachParent(parent),
+                  childSupportsDeferredAttach = supportsDeferredAttachChild(child),
+                )
+              ) {
+                pendingAttachments.add(PendingAttachment(parent, child, index))
+                if (parent is EngineList) markListDirty(parent)
               } else {
                 parent.addView(child, minOf(index, parent.childCount))
                 if (parent is EngineList) markListDirty(parent)
@@ -788,13 +828,14 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               // A screen whose REMOVE arrives in the batch that inserted it never reaches the stack.
               if (!dropPending(child)) parent.removeScreen(child) // keeps the view attached while its exit plays; the DELETE that follows only drops the registry entry
             } else if (child != null && parent != null) {
-              if (parent is EngineList && pendingListChildren.isNotEmpty() && dropPendingListChild(child)) {
-                markListDirty(parent)
-              } else {
-                if (index < parent.childCount && parent.getChildAt(index) === child) parent.removeViewAt(index)
-                else parent.removeView(child)
-                if (parent is EngineList) markListDirty(parent)
+              if (pendingAttachments.isNotEmpty() && hasPendingParent(parent)) {
+                val flc0 = System.nanoTime()
+                flushPendingAttachments(batchSeq)
+                insertNs += System.nanoTime() - flc0
               }
+              if (index < parent.childCount && parent.getChildAt(index) === child) parent.removeViewAt(index)
+              else parent.removeView(child)
+              if (parent is EngineList) markListDirty(parent)
             }
             remove++
           }
@@ -841,9 +882,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
           OP_SET_VISIBILITY -> {
             val tag = ops[i++]
             val vis = ops[i++]
-            if (pendingListChildren.isNotEmpty()) {
+            if (pendingAttachments.isNotEmpty()) {
               val flc0 = System.nanoTime()
-              flushListChildren(batchSeq)
+              flushPendingAttachments(batchSeq)
               insertNs += System.nanoTime() - flc0
             }
             val v = getView(tag)
@@ -876,9 +917,9 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
       val fl0 = System.nanoTime()
       flushLayouts(batchSeq)
       layoutNs += System.nanoTime() - fl0
-      if (pendingListChildren.isNotEmpty()) {
+      if (pendingAttachments.isNotEmpty()) {
         val flc0 = System.nanoTime()
-        flushListChildren(batchSeq)
+        flushPendingAttachments(batchSeq)
         insertNs += System.nanoTime() - flc0
       }
       for (k in 0 until dirtyLists.size) dirtyLists[k].onBatchComplete()
@@ -913,9 +954,10 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
         }
       }
       dirtyListRows.clear()
-      pendingListChildren.clear()
+      pendingAttachments.clear()
       pendingScreens.clear()
       pendingExits.clear()
+      if (pool.hasPending) schedulePoolDrain()
       Trace.endSection()
     }
     val totalNs = System.nanoTime() - t0
@@ -957,13 +999,43 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     return false
   }
 
-  private fun dropPendingListChild(view: View): Boolean {
+  private fun supportsDeferredAttachParent(parent: ViewGroup): Boolean =
+    parent is EngineList ||
+      parent.javaClass == EngineView::class.java ||
+      parent is EngineScreen ||
+      parent is EngineScroll ||
+      parent is EngineHScroll ||
+      parent is ModalContent
+
+  private fun supportsDeferredAttachChild(child: View): Boolean =
+    child !is EngineScreen &&
+      child !is EngineModal &&
+      child !is ForeignSlotView &&
+      child !is EngineHeaderSlot &&
+      child !is EngineToolbarItem &&
+      child !is EngineTab
+
+  private fun hasPendingParent(parent: ViewGroup): Boolean {
+    for (i in 0 until pendingAttachments.size) {
+      if (pendingAttachments[i].parent === parent) return true
+    }
+    return false
+  }
+
+  private fun hasPendingChild(child: View): Boolean {
+    for (i in 0 until pendingAttachments.size) {
+      if (pendingAttachments[i].child === child) return true
+    }
+    return false
+  }
+
+  private fun dropPendingAttachment(view: View): Boolean {
     var removed = false
-    var i = pendingListChildren.size - 1
+    var i = pendingAttachments.size - 1
     while (i >= 0) {
-      val item = pendingListChildren[i]
-      if (item.child === view || item.list === view) {
-        pendingListChildren.removeAt(i)
+      val item = pendingAttachments[i]
+      if (item.child === view || item.parent === view) {
+        pendingAttachments.removeAt(i)
         removed = true
       }
       i--
@@ -971,20 +1043,27 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     return removed
   }
 
-  /** Attaches deferred EngineList row roots after their subtrees finished assembling detached. */
-  private fun flushListChildren(batchSeq: Int) {
-    if (pendingListChildren.isEmpty()) return
-    for (i in 0 until pendingListChildren.size) {
-      val p = pendingListChildren[i]
-      val st = (p.child as? EngineNode)?.node
-      if (st != null && st.layoutBatchGen != batchSeq) {
-        st.layoutBatchGen = batchSeq
-        dirtyListRows.add(p.child)
+  /** Attaches deferred subtree roots after descendant inserts, layouts, and text builds finished detached. */
+  private fun flushPendingAttachments(batchSeq: Int) {
+    if (pendingAttachments.isEmpty()) return
+    for (i in 0 until pendingAttachments.size) {
+      val p = pendingAttachments[i]
+      val parent = p.parent
+      val child = p.child
+      val st = (child as? EngineNode)?.node
+      (child.parent as? ViewGroup)?.removeView(child)
+      if (parent is EngineList) {
+        if (st != null && st.layoutBatchGen != batchSeq) {
+          st.layoutBatchGen = batchSeq
+          dirtyListRows.add(child)
+        }
+        parent.addView(child, minOf(p.index, parent.childCount))
+      } else {
+        if (st != null && st.hasFrame) Frames.place(child)
+        parent.addView(child, minOf(p.index, parent.childCount))
       }
-      (p.child.parent as? ViewGroup)?.removeView(p.child)
-      p.list.addView(p.child, minOf(p.index, p.list.childCount))
     }
-    pendingListChildren.clear()
+    pendingAttachments.clear()
   }
 
   /**

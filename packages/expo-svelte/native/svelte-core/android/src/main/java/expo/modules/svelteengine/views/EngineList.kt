@@ -251,6 +251,7 @@ class EngineList(context: Context) : EngineView(context), EngineScrollable {
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    if (!changed && !layoutDirty) return
     layoutDirty = false
     relayout(0, stickyBiasVelocity, emitEvents = true)
   }

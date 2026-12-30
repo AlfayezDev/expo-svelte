@@ -22,27 +22,55 @@ import android.view.ViewGroup
  */
 class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
   private val free = Array(SLOTS) { ArrayList<View>(16) }
+  /** Detached views awaiting incremental idle [reset] so large screen teardowns never stall a frame. */
+  private val pending = Array(SLOTS) { ArrayList<View>(16) }
+  private var pendingTotal = 0
+  private var batchSyncResets = 0
   /** Deleted views that were still attached to the window; their tree is held by something that will let go. */
   private val held = ArrayList<View>()
+
+  /** Resets the per-commit synchronous reset counter at the start of a mounting transaction. */
+  fun beginBatch() {
+    batchSyncResets = 0
+  }
 
   /** A reset view of [slot] (one of the `VIEW`, `TEXT`, `SCROLL`, `HSCROLL` constants), or null when the pool has none. */
   fun obtain(slot: Int): View? {
     val list = free[slot]
-    return if (list.isEmpty()) null else list.removeAt(list.size - 1)
+    if (list.isNotEmpty()) return list.removeAt(list.size - 1)
+    val pend = pending[slot]
+    while (pend.isNotEmpty()) {
+      val v = pend.removeAt(pend.size - 1)
+      if (pendingTotal > 0) pendingTotal--
+      if (reusable(v)) {
+        reset(v)
+        return v
+      }
+    }
+    return null
   }
 
   /**
-   * Takes a view the mutation stream deleted: stored now, or remembered for [sweep] when it is still attached. True when
-   * the view is waiting to be swept (the caller should sweep again later).
+   * Takes a view the mutation stream deleted: stored now (or queued for incremental idle reset past
+   * [SYNC_RESET_BUDGET] per commit), or remembered for [sweep] when it is still attached. Returns true ONLY when
+   * the view is still attached and awaiting detach sweep (so Direct slot reclaim stays immediate for detached views).
    */
   fun release(view: View): Boolean {
-    if (slotOf(view) < 0) return false
+    val slot = slotOf(view)
+    if (slot < 0) return false
     if (view.isAttachedToWindow) {
       if (held.size >= MAX_HELD) return false
       held.add(view)
       return true
     }
-    recycle(view)
+    if (free[slot].size + pending[slot].size >= capacity) return false
+    if (batchSyncResets < SYNC_RESET_BUDGET) {
+      batchSyncResets++
+      recycle(view)
+    } else if (reusable(view)) {
+      pending[slot].add(view)
+      pendingTotal++
+    }
     return false
   }
 
@@ -54,14 +82,48 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
       if (!view.isAttachedToWindow) {
         held[i] = held[held.size - 1]
         held.removeAt(held.size - 1)
-        recycle(view)
+        val slot = slotOf(view)
+        if (slot >= 0 && free[slot].size + pending[slot].size < capacity && reusable(view)) {
+          pending[slot].add(view)
+          pendingTotal++
+        }
       }
       i--
     }
     return held.isNotEmpty()
   }
 
+  /**
+   * Incrementally resets queued detached views into [free] within [budgetNs] (always making at least 1 view
+   * of progress when non-empty). Returns true while more pending views remain.
+   */
+  fun drainPending(budgetNs: Long = DRAIN_BUDGET_NS): Boolean {
+    if (pendingTotal <= 0) return false
+    val start = System.nanoTime()
+    var drained = 0
+    for (slot in 0 until SLOTS) {
+      val pend = pending[slot]
+      val list = free[slot]
+      while (pend.isNotEmpty()) {
+        val v = pend.removeAt(pend.size - 1)
+        if (pendingTotal > 0) pendingTotal--
+        if (list.size < capacity && reusable(v)) {
+          reset(v)
+          list.add(v)
+        }
+        drained++
+        if (drained >= 1 && (System.nanoTime() - start) >= budgetNs) {
+          return pendingTotal > 0
+        }
+      }
+    }
+    pendingTotal = 0
+    return false
+  }
+
   val hasHeld: Boolean get() = held.isNotEmpty()
+
+  val hasPending: Boolean get() = pendingTotal > 0
 
   val heldCount: Int get() = held.size
 
@@ -79,10 +141,12 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
   /** Drops every stored view (memory pressure). */
   fun clear() {
     for (list in free) list.clear()
+    for (list in pending) list.clear()
+    pendingTotal = 0
     held.clear()
   }
 
-  val size: Int get() = free.sumOf { it.size }
+  val size: Int get() = free.sumOf { it.size } + pendingTotal
 
   private fun slotOf(view: View): Int = when (view.javaClass) {
     EngineView::class.java -> VIEW
@@ -135,8 +199,8 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
       view.rotation = 0f
     }
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-      view.resetPivot()
-    } else {
+      if (view.isPivotSet) view.resetPivot()
+    } else if (st.transformed) {
       view.pivotX = 0f
       view.pivotY = 0f
     }
@@ -184,6 +248,8 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     private const val SLOTS = 8
     const val DEFAULT_CAPACITY = 512
     private const val MAX_HELD = 1024
+    const val SYNC_RESET_BUDGET = 24
+    const val DRAIN_BUDGET_NS = 1_500_000L
 
     fun spinnerSlot(styleCode: Int): Int = when (styleCode) {
       0 -> SPINNER_DEFAULT

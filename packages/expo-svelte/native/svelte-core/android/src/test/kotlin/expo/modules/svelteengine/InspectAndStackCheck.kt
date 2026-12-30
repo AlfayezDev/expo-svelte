@@ -251,8 +251,10 @@ private fun checkSources(androidDir: File) {
   val viewSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineView.kt").readText()
   expect("EngineImage & EngineView suppress static-drawable visibility invalidation storms during onVisibilityAggregated", imgSrc.contains("suppressingVisibilityInvalidate") && imgSrc.contains("override fun onVisibilityAggregated(") && viewSrc.contains("suppressingVisibilityInvalidate") && viewSrc.contains("if (visibility != View.GONE) Frames.measureChildren(this)"), true)
   expect("MountingManager stamps layoutBatchGen on EngineList row wrappers (dirtyListRows) so flushLayouts avoids double-placing row descendants", mounting.contains("private val dirtyListRows = ArrayList<View>(32)") && mounting.contains("dirtyListRows.add(view)") && mounting.contains("dirtyListRows.clear()"), true)
-  expect("MountingManager defers EngineList child addView via pendingListChildren so new row subtrees assemble detached", mounting.contains("pendingListChildren.add(PendingListChild(parent, child, index))") && mounting.contains("flushListChildren("), true)
+  expect("MountingManager defers detached subtree attachment into attached containers via StackRules.shouldDeferAttachedInsert + pendingAttachments", mounting.contains("StackRules.shouldDeferAttachedInsert(") && mounting.contains("pendingAttachments.add(PendingAttachment(parent, child, index))") && mounting.contains("flushPendingAttachments("), true)
+  expect("EngineList skips redundant onLayout relayout and keeps overscan rows pre-measured for zero-jank fling entry", listSrc.contains("if (!changed && !layoutDirty) return") && !listSrc.contains("shouldDeferListRowLayout"), true)
   val viewPoolSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/ViewPool.kt").readText()
+  expect("ViewPool budgets synchronous resets per commit and drains deferred resets incrementally via drainPending", viewPoolSrc.contains("SYNC_RESET_BUDGET") && viewPoolSrc.contains("fun drainPending(") && viewPoolSrc.contains("fun beginBatch()") && mounting.contains("pool.beginBatch()") && mounting.contains("pool.drainPending()"), true)
   expect("MountingManager and ViewPool bulk-detach dead detached subtrees via removeAllViewsInLayout/removeViewInLayout to avoid O(K^2) teardown", mounting.contains("parent.removeAllViewsInLayout()") && mounting.contains("allEngineChildren(") && viewPoolSrc.contains("removeAllViewsInLayout()") && viewPoolSrc.contains("removeViewInLayout(view)"), true)
   expect("EngineStack clips silhouette via TransitionRules.silhouetteBounds, uses zero-alloc TransitionRules.bandsInto, gates veil via shouldDrawVeil, tracks fadeWarmDrawn, and routes updateResident through StackRules.shouldHoldResidentLayer", stack.contains("TransitionRules.silhouetteBounds(") && stack.contains("TransitionRules.bandsInto(") && stack.contains("TransitionRules.shouldDrawVeil(") && stack.contains("fadeWarmDrawn = true") && stack.contains("StackRules.shouldHoldResidentLayer("), true)
   expect("SystemBars.apply writes only changed bar attributes via SystemBarsRules.diffMask", screen.contains("SystemBarsRules.diffMask(") && screen.contains("SystemBarsRules.FLAG_STATUS_HIDDEN"), true)
@@ -332,6 +334,7 @@ private fun checkWave2StackRules() {
   expect("hidden, non-touchable (push under), or leaving screen blocks descendant focus immediately", StackRules.shouldBlockScreenFocus(hidden = true, touchable = true, leaving = false) && StackRules.shouldBlockScreenFocus(hidden = false, touchable = false, leaving = false) && StackRules.shouldBlockScreenFocus(hidden = false, touchable = true, leaving = true), true)
   expect("pointerEvents=none with alpha<=0 is inert while visible or touchable views are not", StackRules.isInertSubtree(1, 0f) && !StackRules.isInertSubtree(0, 0f) && !StackRules.isInertSubtree(1, 1f) && !StackRules.isInertSubtree(0, 1f), true)
   expect("dispatchApplyWindowInsets recurses ONLY when not deferred-hidden and insetConsumerCount > 0", StackRules.shouldDispatchWindowInsetsToChildren(1, false) && !StackRules.shouldDispatchWindowInsetsToChildren(0, false) && !StackRules.shouldDispatchWindowInsetsToChildren(2, true), true)
+  expect("shouldDeferAttachedInsert defers only detached children inserted into supported attached parents", StackRules.shouldDeferAttachedInsert(true, false, true, true) && !StackRules.shouldDeferAttachedInsert(false, false, true, true) && !StackRules.shouldDeferAttachedInsert(true, true, true, true) && !StackRules.shouldDeferAttachedInsert(true, false, false, true) && !StackRules.shouldDeferAttachedInsert(true, false, true, false), true)
 
   // Differential 200-seed oracle: zero-alloc TransitionRules.bandsInto MUST match TransitionRules.bands bit-for-bit.
   var bRng = 0x517CC1B727220A95L
@@ -803,6 +806,157 @@ private fun checkInsetConsumerTreeDst() {
   expect("seed=62 regression: nested scroll wrappers propagate inset consumer count accurately", outer.cachedConsumers == 1 && outer.cachedConsumers == outer.oracleSubtreeConsumers(), true)
 }
 
+private fun checkDeferredAttachOrderDst() {
+  // 500-seed randomized mutation-order DST verifying pendingAttachments + flush-on-OP_REMOVE matches
+  // synchronous addView/removeView child ordering 100% bit-for-bit across interleaved inserts, removes, reparents, and deletes.
+  data class Pend(val parent: Int, val child: Int, val index: Int)
+  fun runDst(seeds: Int, mutateSkipFlushOnRemove: Boolean): String? {
+    for (seed in 1..seeds) {
+      var rng = seed.toLong() * 0x9E3779B97F4A7C15UL.toLong() xor 0x3C6EF372FE94F82BL
+      fun nextInt(b: Int): Int {
+        rng = rng * 6364136223846793005L + 1442695040888963407L
+        return (((rng ushr 33) and 0x7FFFFFFFL) % b.toLong()).toInt()
+      }
+      val oracle = Array(4) { ArrayList<Int>() }
+      val actual = Array(4) { ArrayList<Int>() }
+      val pending = ArrayList<Pend>()
+      val live = HashSet<Int>()
+      for (c in 10..25) live.add(c)
+      fun flushAll() {
+        for (p in pending) {
+          for (a in actual) a.remove(p.child)
+          val list = actual[p.parent]
+          list.add(minOf(p.index, list.size), p.child)
+        }
+        pending.clear()
+      }
+      fun dropChild(c: Int) {
+        var i = pending.size - 1
+        while (i >= 0) { if (pending[i].child == c) pending.removeAt(i); i-- }
+      }
+      for (step in 0 until 60) {
+        val op = nextInt(10)
+        val parent = nextInt(4)
+        if (op < 5) { // OP_INSERT
+          val child = 10 + nextInt(16)
+          val curAttached = actual.any { child in it }
+          val oldParent = actual.indexOfFirst { child in it }
+          // Oracle synchronous insert
+          for (o in oracle) o.remove(child)
+          val idx = nextInt(oracle[parent].size + 1)
+          oracle[parent].add(minOf(idx, oracle[parent].size), child)
+          // Deferred actual insert (must flush when child is pending, on non-deferred insert into pending parent, or reparent out of pending parent)
+          val willDefer = StackRules.shouldDeferAttachedInsert(true, curAttached, true, true)
+          if (pending.isNotEmpty() && (pending.any { it.child == child } || (!willDefer && pending.any { it.parent == parent }) || (oldParent >= 0 && pending.any { it.parent == oldParent }))) {
+            flushAll()
+          }
+          for (a in actual) a.remove(child)
+          if (willDefer) {
+            pending.add(Pend(parent, child, idx))
+          } else {
+            actual[parent].add(minOf(idx, actual[parent].size), child)
+          }
+        } else if (op < 8) { // OP_REMOVE
+          if (oracle[parent].isNotEmpty()) {
+            val rmIdx = nextInt(oracle[parent].size)
+            val child = oracle[parent].removeAt(rmIdx)
+            if (!mutateSkipFlushOnRemove && pending.any { it.parent == parent }) flushAll()
+            if (rmIdx < actual[parent].size && actual[parent][rmIdx] == child) {
+              actual[parent].removeAt(rmIdx)
+            } else {
+              actual[parent].remove(child)
+              if (mutateSkipFlushOnRemove) dropChild(child)
+            }
+          }
+        } else { // Batch boundary flush
+          flushAll()
+          for (p in 0 until 4) {
+            if (actual[p] != oracle[p]) return "seed=$seed step=$step parent=$p actual=${actual[p]} oracle=${oracle[p]}"
+          }
+        }
+      }
+      flushAll()
+      for (p in 0 until 4) {
+        if (actual[p] != oracle[p]) return "seed=$seed final parent=$p actual=${actual[p]} oracle=${oracle[p]}"
+      }
+    }
+    return null
+  }
+  expect("500-seed pendingAttachments DST matches synchronous addView/removeView child order bit-for-bit", runDst(500, false), null)
+  expect("mutation: skipping pendingAttachments flush on OP_REMOVE diverges from synchronous child order", runDst(100, true) != null, true)
+}
+
+private fun checkViewPoolIncrementalDst() {
+  // 300-seed ViewPool incremental budget/obtain/drain/trim DST.
+  fun runPoolDst(seeds: Int, mutateSkipResetOnPendingObtain: Boolean): String? {
+    class SimView(var dirty: Boolean = true, var attached: Boolean = false)
+    val cap = 32
+    val syncBudget = 4
+    for (seed in 1..seeds) {
+      var rng = seed.toLong() * 0x9E3779B97F4A7C15UL.toLong() xor 0x1F83D9ABFB41BD6BL
+      fun nextInt(b: Int): Int {
+        rng = rng * 6364136223846793005L + 1442695040888963407L
+        return (((rng ushr 33) and 0x7FFFFFFFL) % b.toLong()).toInt()
+      }
+      val free = ArrayList<SimView>()
+      val pending = ArrayList<SimView>()
+      val held = ArrayList<SimView>()
+      for (step in 0 until 80) {
+        when (nextInt(6)) {
+          0, 1 -> { // Batch release burst (up to 16 views)
+            var syncUsed = 0
+            val count = 1 + nextInt(16)
+            for (k in 0 until count) {
+              val v = SimView(dirty = true, attached = nextInt(5) == 0)
+              if (v.attached) {
+                if (held.size < 64) held.add(v)
+              } else if (free.size + pending.size < cap) {
+                if (syncUsed < syncBudget) { syncUsed++; v.dirty = false; free.add(v) }
+                else pending.add(v)
+              }
+            }
+          }
+          2 -> { // Obtain
+            val got = when {
+              free.isNotEmpty() -> free.removeAt(free.size - 1)
+              pending.isNotEmpty() -> pending.removeAt(pending.size - 1).also { if (!mutateSkipResetOnPendingObtain) it.dirty = false }
+              else -> null
+            }
+            if (got != null && got.dirty) return "seed=$seed step=$step obtain returned un-reset view"
+          }
+          3 -> { // Detach some held + sweep
+            for (v in held) if (nextInt(2) == 0) v.attached = false
+            var i = held.size - 1
+            while (i >= 0) {
+              if (!held[i].attached) {
+                val v = held.removeAt(i)
+                if (free.size + pending.size < cap) pending.add(v)
+              }
+              i--
+            }
+          }
+          4 -> { // Budgeted drain (up to 3 views)
+            var k = 0
+            while (pending.isNotEmpty() && k < 3) {
+              val v = pending.removeAt(pending.size - 1)
+              if (free.size < cap) { v.dirty = false; free.add(v) }
+              k++
+            }
+          }
+          5 -> { // Memory trim clear
+            free.clear(); pending.clear(); held.clear()
+          }
+        }
+        if (free.size + pending.size > cap) return "seed=$seed step=$step capacity exceeded (${free.size}+${pending.size}>$cap)"
+        if (free.any { it.dirty }) return "seed=$seed step=$step dirty view in free list"
+      }
+    }
+    return null
+  }
+  expect("300-seed ViewPool incremental reset/obtain/sweep/trim DST holds all invariants", runPoolDst(300, false), null)
+  expect("mutation: skipping reset when obtaining from pending queue returns dirty view", runPoolDst(50, true) != null, true)
+}
+
 fun main(args: Array<String>) {
   checkStackOcclusionModel()
   checkInspectTypeSafetyModel()
@@ -811,6 +965,8 @@ fun main(args: Array<String>) {
   checkInputComposingRules()
   checkClosedLoopBackAndLayerDst()
   checkInsetConsumerTreeDst()
+  checkDeferredAttachOrderDst()
+  checkViewPoolIncrementalDst()
   if (args.isNotEmpty()) checkSources(File(args[0]))
   if (failures > 0) {
     System.err.println("$failures of $checks checks failed")

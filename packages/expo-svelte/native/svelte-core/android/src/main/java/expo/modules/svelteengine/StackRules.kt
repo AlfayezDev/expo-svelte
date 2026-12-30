@@ -151,6 +151,18 @@ object StackRules {
   ): Boolean = !isDeferredHidden && insetConsumerCount > 0
 
   /**
+   * Whether `MountingManager.OP_INSERT` should defer attaching a newly-created detached subtree root into an
+   * already-attached parent until batch end (after all descendant inserts, layout frames, and text builds finish),
+   * eliminating per-child `dispatchAttachedToWindow`, `dispatchCollectViewAttributes`, and `onDescendantInvalidated` storms.
+   */
+  fun shouldDeferAttachedInsert(
+    parentAttached: Boolean,
+    childAttached: Boolean,
+    parentSupportsDeferredAttach: Boolean,
+    childSupportsDeferredAttach: Boolean,
+  ): Boolean = parentAttached && !childAttached && parentSupportsDeferredAttach && childSupportsDeferredAttach
+
+  /**
    * Whether `EngineStack`'s `OnBackPressedCallback` must stay enabled: either the stack has a dismissible top screen
    * (`canDismiss`), or an earlier dismissal/exit is still leaving (`hasPendingDismissal && isActive`), so a second
    * back gesture during the exit transition or JS commit round-trip is absorbed rather than falling through to
