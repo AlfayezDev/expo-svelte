@@ -13,8 +13,10 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
+import expo.modules.svelteengine.StackRules
 import expo.modules.svelteengine.SvelteEngineNative
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -635,6 +637,25 @@ class EngineScroll(context: Context) : ScrollView(context), EngineNode, EngineSc
     bridge.onDetached()
   }
 
+  override fun onViewAdded(child: View) {
+    super.onViewAdded(child)
+    val delta = EngineView.insetCountOf(child)
+    if (delta != 0) EngineView.propagateInsetConsumers(parent, delta)
+  }
+
+  override fun onViewRemoved(child: View) {
+    super.onViewRemoved(child)
+    val delta = EngineView.insetCountOf(child)
+    if (delta != 0) EngineView.propagateInsetConsumers(parent, -delta)
+  }
+
+  override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+    val content = getChildAt(0)
+    val count = if (content != null) EngineView.insetCountOf(content) else 0
+    if (!StackRules.shouldDispatchWindowInsetsToChildren(count, false)) return onApplyWindowInsets(insets)
+    return super.dispatchApplyWindowInsets(insets)
+  }
+
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
     if (node.pointer == 1) return false
     bridge.onDispatch(ev)
@@ -755,6 +776,25 @@ class EngineHScroll(context: Context) : HorizontalScrollView(context), EngineNod
   override fun onDetachedFromWindow() {
     super.onDetachedFromWindow()
     bridge.onDetached()
+  }
+
+  override fun onViewAdded(child: View) {
+    super.onViewAdded(child)
+    val delta = EngineView.insetCountOf(child)
+    if (delta != 0) EngineView.propagateInsetConsumers(parent, delta)
+  }
+
+  override fun onViewRemoved(child: View) {
+    super.onViewRemoved(child)
+    val delta = EngineView.insetCountOf(child)
+    if (delta != 0) EngineView.propagateInsetConsumers(parent, -delta)
+  }
+
+  override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+    val content = getChildAt(0)
+    val count = if (content != null) EngineView.insetCountOf(content) else 0
+    if (!StackRules.shouldDispatchWindowInsetsToChildren(count, false)) return onApplyWindowInsets(insets)
+    return super.dispatchApplyWindowInsets(insets)
   }
 
   override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

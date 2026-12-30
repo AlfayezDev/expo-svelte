@@ -122,6 +122,35 @@ object StackRules {
   ): Boolean = settled && isTop && stackDepth >= 2 && !isRoot && !leaving && !popWillBeVeiled
 
   /**
+   * Whether `EngineScreen` must block descendant focus (`FOCUS_BLOCK_DESCENDANTS`) and release any focused
+   * `EngineInput` inside it: true when hidden, leaving, or non-touchable beneath an incoming/covering screen,
+   * preventing invisible `EditText` instances from keeping `Editor$PositionListener.onPreDraw` running at 90 Hz.
+   */
+  fun shouldBlockScreenFocus(
+    hidden: Boolean,
+    touchable: Boolean,
+    leaving: Boolean,
+  ): Boolean = hidden || !touchable || leaving
+
+  /**
+   * Whether a plain `EngineView` subtree is both untouchable (`pointerEvents="none"`, code 1) and fully transparent
+   * (`alpha <= 0f`, e.g. inactive tab pane / hidden overlay), so any focused `EngineInput` inside it must blur and
+   * descendant focus must be blocked until visible/interactive again.
+   */
+  fun isInertSubtree(pointerEvents: Int, alpha: Float): Boolean =
+    pointerEvents == 1 && (!alpha.isFinite() || alpha <= 0f)
+
+  /**
+   * Whether `EngineView.dispatchApplyWindowInsets` must recurse into child views: false when the container is a
+   * settled-hidden screen / unselected tab pane or has zero inset-consuming descendants (`EngineHeader`,
+   * `EngineToolbar`, `EngineSheet`, `EngineTabs`, `ForeignSlotView`), pruning 1,000+ list/card views in O(1).
+   */
+  fun shouldDispatchWindowInsetsToChildren(
+    insetConsumerCount: Int,
+    isDeferredHidden: Boolean,
+  ): Boolean = !isDeferredHidden && insetConsumerCount > 0
+
+  /**
    * Whether `EngineStack`'s `OnBackPressedCallback` must stay enabled: either the stack has a dismissible top screen
    * (`canDismiss`), or an earlier dismissal/exit is still leaving (`hasPendingDismissal && isActive`), so a second
    * back gesture during the exit transition or JS commit round-trip is absorbed rather than falling through to

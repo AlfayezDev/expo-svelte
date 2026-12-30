@@ -102,18 +102,62 @@ open class EngineScreen(context: Context) : EngineView(context) {
   private var deferredConfig: Configuration? = null
   private var deferredMeasure = false
   private var deferredLayout = false
+  private var deferredInsets = false
 
   /** True when this screen is hidden and idle (no transition, gesture, exit, or mover driving it) so config/measure/layout churn can be deferred until reveal (#202). */
   val isSettledHidden: Boolean
     get() = StackRules.shouldDeferHiddenScreenWork(hidden, transitioning, gesturing, leaving, mover != null)
 
+  override fun isDeferredHiddenForInsets(): Boolean = isSettledHidden
+
+  override fun onDeferredInsetsSkipped() {
+    deferredInsets = true
+  }
+
   private fun isInsideHiddenScreen(view: View): Boolean {
     var p: View? = view
     while (p != null) {
-      if (p is EngineScreen && (p.hidden || p.leaving || p.exited)) return true
+      if (p is EngineScreen && (p.hidden || p.leaving || p.exited || !p.touchable)) return true
+      if (p is EngineView && p.inertSubtree) return true
       p = p.parent as? View
     }
     return false
+  }
+
+  /**
+   * Updates whether this screen takes touches and blocks descendant focus whenever hidden, leaving, or non-touchable
+   * beneath a pushing/covering screen — immediately blurring any focused `EngineInput` at transition start `f00` so
+   * `Editor$PositionListener.onPreDraw` never runs on invisible screens.
+   */
+  internal fun setTouchableState(value: Boolean) {
+    touchable = value
+    syncFocusability()
+  }
+
+  private fun syncFocusability() {
+    val block = StackRules.shouldBlockScreenFocus(hidden = hidden, touchable = touchable, leaving = leaving)
+    val wanted = if (block) FOCUS_BLOCK_DESCENDANTS else FOCUS_AFTER_DESCENDANTS
+    if (descendantFocusability != wanted) descendantFocusability = wanted
+    if (block) releaseFocusedDescendant()
+  }
+
+  private fun releaseFocusedDescendant() {
+    val hadFocus = hasFocus()
+    if (!hadFocus) return
+    (findFocus() as? EngineInput)?.blur(hideIme = false)
+    clearFocus()
+    val hostRoot = engineRoot() ?: rootView
+    post {
+      val focused = hostRoot?.findFocus()
+      val activeInput = focused is EngineInput && focused.isAttachedToWindow && !isInsideHiddenScreen(focused)
+      if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
+        val token = windowToken ?: hostRoot?.windowToken
+        if (token != null) {
+          val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+          imm?.hideSoftInputFromWindow(token, 0)
+        }
+      }
+    }
   }
 
   fun setHidden(hidden: Boolean) {
@@ -121,8 +165,10 @@ open class EngineScreen(context: Context) : EngineView(context) {
     this.hidden = hidden
     veil = 0f
     if (hidden) {
+      descendantFocusability = FOCUS_BLOCK_DESCENDANTS
       val hadFocus = hasFocus()
       if (hadFocus) {
+        (findFocus() as? EngineInput)?.blur(hideIme = false)
         clearFocus()
         val hostRoot = engineRoot() ?: rootView
         post {
@@ -140,6 +186,7 @@ open class EngineScreen(context: Context) : EngineView(context) {
       alpha = 0f
     } else {
       alpha = 1f
+      syncFocusability()
       flushDeferredUpdates()
     }
     applyA11y()
@@ -153,6 +200,12 @@ open class EngineScreen(context: Context) : EngineView(context) {
     deferredConfig?.let { cfg ->
       deferredConfig = null
       super.dispatchConfigurationChanged(cfg)
+    }
+    if (deferredInsets) {
+      deferredInsets = false
+      if (isAttachedToWindow) {
+        rootWindowInsets?.let { super.dispatchApplyWindowInsets(it) }
+      }
     }
     if (deferredMeasure || deferredLayout) {
       deferredMeasure = false
@@ -469,6 +522,7 @@ object SafeArea {
  */
 object SystemBars {
   private var queued = false
+  private var deferred = false
   private var original: Int? = null
   private var applied: SystemBarsSpec? = null
   // The window last written: before the first, `applied == null` is also the spec of an app that sets no option, and a recreated activity's window is in its theme's state.
@@ -488,6 +542,22 @@ object SystemBars {
       queued = false
       if (root.isAttachedToWindow) apply(root, find(root))
     }
+  }
+
+  /** Flushes a system-bar update deferred while a `<Stack>` transition was in flight once stacks settle. */
+  fun flushIfDeferred(view: View) {
+    if (!deferred) return
+    invalidate(view)
+  }
+
+  private fun hasActiveStackTransition(view: View): Boolean {
+    if (view is EngineStack && view.hasActiveTransition()) return true
+    if (view is android.view.ViewGroup) {
+      for (i in 0 until view.childCount) {
+        if (hasActiveStackTransition(view.getChildAt(i))) return true
+      }
+    }
+    return false
   }
 
   private fun find(view: View): SystemBarsSpec? {
@@ -522,7 +592,15 @@ object SystemBars {
     val night = isNight(root.resources)
     val window = activityOf(root)?.window ?: return
     val sameWindow = target.get() === window
-    if (!SystemBarsRules.needsWrite(sameWindow, spec == applied, night == appliedNight)) return
+    if (!SystemBarsRules.needsWrite(sameWindow, spec == applied, night == appliedNight)) {
+      deferred = false
+      return
+    }
+    if (SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition(root), sameWindow)) {
+      deferred = true
+      return
+    }
+    deferred = false
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     if (original == null) {
       @Suppress("DEPRECATION")

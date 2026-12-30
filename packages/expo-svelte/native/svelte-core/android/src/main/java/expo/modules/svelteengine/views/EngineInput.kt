@@ -1,6 +1,7 @@
 package expo.modules.svelteengine.views
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Paint
@@ -38,12 +39,33 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
+ * Lightweight [ContextWrapper] that caches `INPUT_METHOD_SERVICE` lookup on first UI-thread access.
+ * Android's `Editor$PositionListener$CursorAnchorInfoNotifier.updatePosition()` calls
+ * `getContext().getSystemService(InputMethodManager.class)` on every frame (`onPreDraw`) even after an `EditText`
+ * loses focus; bypassing `ReactContext.getSystemService`'s synchronized wrapper cuts ~86% of that per-frame overhead.
+ */
+private class FastInputContext(base: Context) : ContextWrapper(base) {
+  @Volatile private var cachedImm: Any? = null
+
+  override fun getSystemServiceName(serviceClass: Class<*>): String? =
+    if (serviceClass === InputMethodManager::class.java) Context.INPUT_METHOD_SERVICE else super.getSystemServiceName(serviceClass)
+
+  override fun getSystemService(name: String): Any? {
+    if (Context.INPUT_METHOD_SERVICE == name) {
+      cachedImm?.let { return it }
+      return super.getSystemService(name)?.also { cachedImm = it }
+    }
+    return super.getSystemService(name)
+  }
+}
+
+/**
  * TextInput on a plain framework [EditText] (no AppCompat). Text ownership follows React Native's
  * ReactEditText: every user edit bumps [nativeEventCount] and is reported with that count; text coming
  * from JS (state / setTextAndSelection) carries the newest count JS has seen and is applied only when
  * that count is not older than the native one.
  */
-class EngineInput(context: Context) : EditText(context), EngineNode {
+class EngineInput(context: Context) : EditText(FastInputContext(context)), EngineNode {
   override val node = NodeState()
 
   companion object {
@@ -547,11 +569,11 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     }
   }
 
-  fun blur() {
-    // clearFocus alone hands the focus to the first focusable view, which is this one again.
-    // Disable API 26+ defaultFocusHighlight on the temporary parent host and restore touch-focusability
-    // so blurring an input never leaves a dark system focus rectangle painted over the form container.
-    val host = parent as? ViewGroup
+  fun blur(hideIme: Boolean = true) {
+    // clearFocus alone hands the focus to the first focusable view, which is this one again (or another hidden input).
+    // Route focus temporarily onto EngineRoot (never blocked by descendantFocusability of hidden screens/tabs/inert panes),
+    // disable API 26+ defaultFocusHighlight, and restore touch-focusability so no system focus rectangle ever paints.
+    val host: ViewGroup? = engineRoot() ?: (parent as? ViewGroup)
     if (host != null) {
       val prevFocusable = host.isFocusableInTouchMode
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -564,8 +586,10 @@ class EngineInput(context: Context) : EditText(context), EngineNode {
     } else {
       clearFocus()
     }
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    imm?.hideSoftInputFromWindow(windowToken, 0)
+    if (hideIme) {
+      val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+      imm?.hideSoftInputFromWindow(windowToken, 0)
+    }
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {

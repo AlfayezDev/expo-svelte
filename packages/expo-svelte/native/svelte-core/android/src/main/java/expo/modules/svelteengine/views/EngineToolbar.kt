@@ -372,6 +372,7 @@ class EngineToolbar(context: Context) : EngineView(context) {
   /** Top offset (px) and height (px) of the 56 dp toolbar row within this view (excluding bottom safe-area inset). */
   internal val barRowTop: Int get() = lastRowTop
   internal val barRowHeight: Int get() = barPx
+  override val selfInsetConsumer: Boolean get() = true
 
   init {
     setWillNotDraw(false)

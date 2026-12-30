@@ -142,7 +142,10 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     }
     if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
     if (view.elevation != 0f) view.elevation = 0f
-    if (view is EngineView && view.offscreenAlpha) view.offscreenAlpha = false
+    if (view is EngineView) {
+      if (view.offscreenAlpha) view.offscreenAlpha = false
+      view.resetPoolTransientState()
+    }
     FilterStyle.apply(view, st, null)
     if (view.layerType != View.LAYER_TYPE_NONE) view.setLayerType(View.LAYER_TYPE_NONE, null)
     st.viewFlags = 0

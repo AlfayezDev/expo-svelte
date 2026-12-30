@@ -109,6 +109,7 @@ class EngineSheet(context: Context) : EngineScreen(context), NativeClaim {
   }
 
   override val dismissible: Boolean get() = dismissibleFlag
+  override val selfInsetConsumer: Boolean get() = true
 
   override fun apply(p: NavProps, deferredExits: ArrayList<EngineScreen>?) {
     super.apply(p, deferredExits)

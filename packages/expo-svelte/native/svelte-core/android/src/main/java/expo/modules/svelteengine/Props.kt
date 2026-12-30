@@ -8,6 +8,7 @@ import android.graphics.Outline
 import expo.modules.svelteengine.views.EngineImage
 import expo.modules.svelteengine.views.EngineScreen
 import expo.modules.svelteengine.views.EngineScrollable
+import expo.modules.svelteengine.views.EngineTab
 import expo.modules.svelteengine.views.EngineText
 import expo.modules.svelteengine.views.EngineView
 import expo.modules.svelteengine.views.NodeState
@@ -404,6 +405,9 @@ object Props {
     A11y.apply(view, st, p)
     if (p.style.filters != null || st.appliedFilters != null) FilterStyle.apply(view, st, p.style.filters)
     st.reanimated?.reapply(view, st)
+    if (view is EngineView && view !is EngineScreen && view !is EngineTab) {
+      view.syncInertFocusability(st.pointer, view.alpha)
+    }
   }
 
   /**

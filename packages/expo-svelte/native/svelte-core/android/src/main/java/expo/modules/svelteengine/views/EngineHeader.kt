@@ -84,6 +84,7 @@ class EngineHeaderSlot(context: Context) : EngineView(context) {
  * Search: the icon expands to a field in the title area; the results slot is shown while it is active.
  */
 class EngineHeader(context: Context) : EngineView(context) {
+  override val selfInsetConsumer: Boolean get() = true
   private val density = resources.displayMetrics.density
   private val barPx = dp(BAR_DP)
   private val largePx = dp(LARGE_DP)

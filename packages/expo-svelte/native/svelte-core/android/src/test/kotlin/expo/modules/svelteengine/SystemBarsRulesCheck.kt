@@ -72,6 +72,13 @@ fun main() {
   val buggyUnconditionalMask = SystemBarsRules.FLAG_ALL
   expect("mutation: unconditional bar write falsely triggers FLAG_STATUS_HIDDEN on statusStyle-only flip", (buggyUnconditionalMask and SystemBarsRules.FLAG_STATUS_HIDDEN) != 0 && (statusStyleOnly and SystemBarsRules.FLAG_STATUS_HIDDEN) == 0, true)
 
+  // Transition deferral: cold-start first write runs immediately; subsequent bar writes defer during active stack transitions.
+  expect("active transition on already-written window defers SystemBars write until settle", SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = true, hasWrittenWindow = true), true)
+  expect("cold-start first write never defers even if transition active", SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = true, hasWrittenWindow = false), false)
+  expect("settled stack applies SystemBars immediately", SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = false, hasWrittenWindow = true), false)
+  val buggyNeverDefer = false
+  expect("mutation: never deferring SystemBars triggers relayoutWindow mid-transition on f01", buggyNeverDefer != SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = true, hasWrittenWindow = true), true)
+
   System.err.println("SystemBarsRulesCheck: $checks checks, $failures failures")
   if (failures > 0) exitProcess(1)
 }

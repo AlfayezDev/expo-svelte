@@ -61,4 +61,14 @@ object SystemBarsRules {
     if (navColor != prevNavColor) mask = mask or FLAG_NAV_COLOR
     return mask
   }
+
+  /**
+   * Whether `SystemBars.apply` should defer its window attribute write until active `<Stack>` transitions settle.
+   * Cold-start first write (`!hasWrittenWindow`) always runs immediately; subsequent flips during a push/pop wait
+   * for settle so `ViewRootImpl.relayoutWindow()` (5+ ms) never stalls frame `f01` while the outgoing screen is still visible.
+   */
+  fun shouldDeferForTransition(
+    hasActiveStackTransition: Boolean,
+    hasWrittenWindow: Boolean,
+  ): Boolean = hasActiveStackTransition && hasWrittenWindow
 }

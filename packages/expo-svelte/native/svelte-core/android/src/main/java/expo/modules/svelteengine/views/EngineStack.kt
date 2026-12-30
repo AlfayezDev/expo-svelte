@@ -627,14 +627,14 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       // Inactive or covered screens are hidden through alpha, not INVISIBLE (see EngineScreen.setHidden).
       // Keep an outgoing screen driven as `under` by an entering replace/reset transition visible until `putBack`.
       s.setHidden(!s.displayNone && ((!s.leaving && s.mover == null && (s.activityState == 0 || covered(screens, s))) || s.exited))
-      s.touchable = !s.leaving && s === top
+      s.setTouchableState(!s.leaving && s === top)
       if (s is EngineSheet) s.scrim.isClickable = !s.leaving && s === top && s.dismissible
     }
     // Below a sheet that has no scrim the screens stay interactive, down to the first screen that blocks them.
     if (top != null) {
       var through = top is EngineSheet && top.backdropNone
       for (j in screens.indexOf(top) - 1 downTo 0) {
-        screens[j].touchable = through
+        screens[j].setTouchableState(through)
         through = through && screens[j] is EngineSheet && (screens[j] as EngineSheet).backdropNone
       }
     }
@@ -656,7 +656,15 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
       SystemBars.invalidate(this)
     }
     updateResident(screens, top)
+    if (!hasActiveTransition()) SystemBars.flushIfDeferred(this)
     syncAppearance()
+  }
+
+  internal fun hasActiveTransition(): Boolean {
+    for (i in 0 until childCount) {
+      if ((getChildAt(i) as? EngineScreen)?.transitioning == true) return true
+    }
+    return false
   }
 
   /**
@@ -993,13 +1001,30 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     val fromAlpha = s.alpha
     // Predictive back scales the screen down; the exit brings it back to 1 as the other transitions do, so a screen shown again is whole.
     val fromScale = s.scaleX
+    var hasPrevFrame = false
+    var prevSTx = 0f
+    var prevSTy = 0f
+    var prevSScale = 1f
+    var prevSAlpha = 1f
+    var prevSVeilByte = 0
+    var prevUnderTx = 0f
+    var prevUnderAlpha = 1f
+    var prevUnderVeilByte = 0
+    var prevFadeWarm = false
     fun frame(f: Float) {
       // The default's fade-through follows the movement's progress, as Material's fades do, so the screen going away is gone by about 70 ms.
       val p = TransitionRules.curve(m.curve, f)
       val ms = f * m.durationMs
-      val at = from + (to - from) * p
-      if (vertical) s.translationY = at else s.translationX = at
-      if (fromScale != 1f) { s.scaleX = fromScale + (1f - fromScale) * p; s.scaleY = s.scaleX }
+      val at = TransitionRules.snapPixel(from + (to - from) * p)
+      if (vertical) {
+        if (s.translationY != at) s.translationY = at
+      } else {
+        if (s.translationX != at) s.translationX = at
+      }
+      if (fromScale != 1f) {
+        val sc = fromScale + (1f - fromScale) * p
+        if (s.scaleX != sc) { s.scaleX = sc; s.scaleY = sc }
+      }
       val underVeilNow = if (under != null && underFade != null && !under.hidden) {
         val uShown = underFade.at(ms, p)
         if (uShown <= 0f || uShown >= 1f) 0f else 1f - uShown
@@ -1009,7 +1034,7 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
         if (veiled) {
           if (StackRules.shouldWarmFadeThroughAtF00(entering, true, shown, under.hidden, fadeWarmDrawn, underVeilNow)) {
             setFadeWarm(s, under)
-            s.alpha = 1f
+            if (s.alpha != 1f) s.alpha = 1f
             s.veil = 0f
             s.veilOf = null
           } else {
@@ -1018,19 +1043,53 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
           }
         } else {
           if (fadeWarmScreen === s) setFadeWarm(null, null)
-          s.alpha = shown
+          if (s.alpha != shown) s.alpha = shown
         }
       }
       if (under != null) {
-        if (m.moveUnder) under.translationX = TransitionRules.underX(s.translationX, distance)
+        if (m.moveUnder) {
+          val uTx = TransitionRules.snapPixel(TransitionRules.underX(s.translationX, distance))
+          if (under.translationX != uTx) under.translationX = uTx
+        }
         // A screen below that JavaScript took away meanwhile (hidden by the stack) stays hidden.
         if (underFade != null && !under.hidden) {
           val shown = underFade.at(ms, p)
-          if (veiled) fade(under, shown, under.silhouette) else under.alpha = shown
+          if (veiled) fade(under, shown, under.silhouette) else if (under.alpha != shown) under.alpha = shown
         }
       }
-      // The strips are drawn by the stack, from where the screens are now.
-      invalidate()
+      val sTxNow = s.translationX
+      val sTyNow = s.translationY
+      val sScaleNow = s.scaleX
+      val sAlphaNow = s.alpha
+      val sVeilByteNow = TransitionRules.quantizedVeilAlpha(s.veil)
+      val uTxNow = under?.translationX ?: 0f
+      val uAlphaNow = under?.alpha ?: 0f
+      val uVeilByteNow = if (under != null) TransitionRules.quantizedVeilAlpha(under.veil) else 0
+      val fadeWarmNow = fadeWarmScreen === s
+      val dirty = TransitionRules.shouldInvalidateTransitionFrame(
+        hasPrev = hasPrevFrame,
+        sTx = sTxNow, prevSTx = prevSTx,
+        sTy = sTyNow, prevSTy = prevSTy,
+        sScale = sScaleNow, prevSScale = prevSScale,
+        sAlpha = sAlphaNow, prevSAlpha = prevSAlpha,
+        sVeilByte = sVeilByteNow, prevSVeilByte = prevSVeilByte,
+        underTx = uTxNow, prevUnderTx = prevUnderTx,
+        underAlpha = uAlphaNow, prevUnderAlpha = prevUnderAlpha,
+        underVeilByte = uVeilByteNow, prevUnderVeilByte = prevUnderVeilByte,
+        fadeWarmActive = fadeWarmNow, prevFadeWarmActive = prevFadeWarm,
+      )
+      hasPrevFrame = true
+      prevSTx = sTxNow
+      prevSTy = sTyNow
+      prevSScale = sScaleNow
+      prevSAlpha = sAlphaNow
+      prevSVeilByte = sVeilByteNow
+      prevUnderTx = uTxNow
+      prevUnderAlpha = uAlphaNow
+      prevUnderVeilByte = uVeilByteNow
+      prevFadeWarm = fadeWarmNow
+      // The strips and veils are drawn by the stack only when visual state changed on this tick.
+      if (dirty) invalidate()
     }
     fun putBack() {
       if (under == null || (under.mover != null && under.mover !== s)) return
@@ -1098,7 +1157,8 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
 
   /** A screen of a fade-through [shown] this far (0 out of sight, 1 whole): drawn whole under [surface] laid over it at the rest ([drawChild]), or not at all. */
   private fun fade(x: EngineScreen, shown: Float, surface: EngineScreen?) {
-    x.alpha = if (shown <= 0f) 0f else 1f
+    val nextAlpha = if (shown <= 0f) 0f else 1f
+    if (x.alpha != nextAlpha) x.alpha = nextAlpha
     x.veil = if (shown <= 0f || shown >= 1f) 0f else 1f - shown
     x.veilOf = surface
   }

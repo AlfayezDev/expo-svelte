@@ -258,6 +258,13 @@ private fun checkSources(androidDir: File) {
   expect("SystemBars.apply writes only changed bar attributes via SystemBarsRules.diffMask", screen.contains("SystemBarsRules.diffMask(") && screen.contains("SystemBarsRules.FLAG_STATUS_HIDDEN"), true)
   val insetsSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/Insets.kt").readText()
   expect("Insets.compute skips Map allocations when primitive inset/frame metrics are unchanged", insetsSrc.contains("hasLastPrimitives") && insetsSrc.contains("skipIfUnchanged"), true)
+
+  // fix20 source pins: pixel-snapped transitions, dirty-gated invalidate, inert/screen focus blocking, O(chrome) inset pruning, SystemBars transition deferral.
+  expect("EngineStack snaps transition translation to whole pixels and gates invalidate() via TransitionRules.shouldInvalidateTransitionFrame", stack.contains("TransitionRules.snapPixel(") && stack.contains("TransitionRules.shouldInvalidateTransitionFrame(") && stack.contains("SystemBars.flushIfDeferred(this)"), true)
+  expect("EngineScreen blocks descendant focus on hidden/non-touchable/leaving screens and defers SystemBars during active transitions", screen.contains("StackRules.shouldBlockScreenFocus(") && screen.contains("FOCUS_BLOCK_DESCENDANTS") && screen.contains("SystemBarsRules.shouldDeferForTransition(") && screen.contains("fun flushIfDeferred("), true)
+  expect("EngineView tracks insetConsumers for O(chrome) dispatchApplyWindowInsets pruning, blurs inert subtrees, and preserves RenderNode DisplayLists", viewSrc.contains("StackRules.shouldDispatchWindowInsetsToChildren(") && viewSrc.contains("StackRules.isInertSubtree(") && !viewSrc.contains("shouldSkipChildDraw") && !stack.contains("shouldSkipChildDraw") && viewSrc.contains("fun resetPoolTransientState()"), true)
+  expect("EngineModal blocks descendant focus on its 0x0 placeholder and avoids full-window requestApplyInsets on ModalLayer attach", modal.contains("descendantFocusability = FOCUS_BLOCK_DESCENDANTS") && !modal.contains("requestApplyInsets()"), true)
+  expect("EngineInput caches InputMethodManager via FastInputContext and routes blur focus sink to EngineRoot", input.contains("private class FastInputContext(") && input.contains("val host: ViewGroup? = engineRoot() ?: (parent as? ViewGroup)"), true)
 }
 
 private fun checkWave2StackRules() {
@@ -311,6 +318,20 @@ private fun checkWave2StackRules() {
   expect("LTR pop (tx=-66) clips silhouette strictly to right uncovered strip [1014, 1080]", TransitionRules.silhouetteBounds(1080f, true, 0f, 1080f, -66f, range) && range[0] == 1014f && range[1] == 1080f, true)
   expect("p=0.35 midpoint (hasOpaqueCovering=false) fills full width [0, 1080]", TransitionRules.silhouetteBounds(1080f, false, 0f, 0f, 0f, range) && range[0] == 0f && range[1] == 1080f, true)
   expect("sub-1/255 veil is skipped by shouldDrawVeil", !TransitionRules.shouldDrawVeil(0f) && !TransitionRules.shouldDrawVeil(0.001f) && TransitionRules.shouldDrawVeil(1f / 255f) && TransitionRules.shouldDrawVeil(0.5f), true)
+
+  // Pixel snapping & dirty-skip transition invalidation (eliminates Skia fractional TextBlob atlas misses + tail full-screen redraws).
+  expect("snapPixel rounds fractional screen offsets to whole physical pixels and guards NaN/Inf", TransitionRules.snapPixel(12.4f) == 12f && TransitionRules.snapPixel(12.6f) == 13f && TransitionRules.snapPixel(-0.05f) == 0f && TransitionRules.snapPixel(Float.NaN) == 0f, true)
+  expect("quantizedVeilAlpha maps veil to exact 0..255 alpha byte", TransitionRules.quantizedVeilAlpha(0f) == 0 && TransitionRules.quantizedVeilAlpha(0.001f) == 0 && TransitionRules.quantizedVeilAlpha(1f / 255f) == 1 && TransitionRules.quantizedVeilAlpha(1f) == 255, true)
+  expect("shouldInvalidateTransitionFrame always invalidates first frame and skips identical asymptotic tail frames", TransitionRules.shouldInvalidateTransitionFrame(false, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0, 0, 0f, 0f, 0f, 0f, 0, 0, false, false) && !TransitionRules.shouldInvalidateTransitionFrame(true, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0, 0, 0f, 0f, 0f, 0f, 0, 0, false, false) && TransitionRules.shouldInvalidateTransitionFrame(true, 1f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0, 0, 0f, 0f, 0f, 0f, 0, 0, false, false) && TransitionRules.shouldInvalidateTransitionFrame(true, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 1, 0, 0f, 0f, 0f, 0f, 0, 0, false, false), true)
+  // Anti-theatre mutation: unsnapped fractional tx=-0.05f differs from 0f and breaks pixel alignment.
+  val buggyUnsnapped = -0.05f
+  expect("mutation: unsnapped fractional translation violates integer-pixel alignment", buggyUnsnapped != TransitionRules.snapPixel(buggyUnsnapped), true)
+
+  // Screen/inert focus blocking and O(chrome) WindowInsets dispatch pruning.
+  expect("active visible touchable screen allows descendant focus", StackRules.shouldBlockScreenFocus(hidden = false, touchable = true, leaving = false), false)
+  expect("hidden, non-touchable (push under), or leaving screen blocks descendant focus immediately", StackRules.shouldBlockScreenFocus(hidden = true, touchable = true, leaving = false) && StackRules.shouldBlockScreenFocus(hidden = false, touchable = false, leaving = false) && StackRules.shouldBlockScreenFocus(hidden = false, touchable = true, leaving = true), true)
+  expect("pointerEvents=none with alpha<=0 is inert while visible or touchable views are not", StackRules.isInertSubtree(1, 0f) && !StackRules.isInertSubtree(0, 0f) && !StackRules.isInertSubtree(1, 1f) && !StackRules.isInertSubtree(0, 1f), true)
+  expect("dispatchApplyWindowInsets recurses ONLY when not deferred-hidden and insetConsumerCount > 0", StackRules.shouldDispatchWindowInsetsToChildren(1, false) && !StackRules.shouldDispatchWindowInsetsToChildren(0, false) && !StackRules.shouldDispatchWindowInsetsToChildren(2, true), true)
 
   // Differential 200-seed oracle: zero-alloc TransitionRules.bandsInto MUST match TransitionRules.bands bit-for-bit.
   var bRng = 0x517CC1B727220A95L
@@ -651,6 +672,137 @@ private fun checkInputComposingRules() {
   expect("mutation proof: unconditional setSelection violates composing invariant", buggyAlwaysSelect != InputRules.shouldApplySelection(composingStart = 0), true)
 }
 
+private fun checkInsetConsumerTreeDst() {
+  // 200-seed randomized tree DST verifying exact parity between incrementally propagated `insetConsumers`
+  // and brute-force DFS oracle across add, remove, reparent, scroll-wrapper nesting, and removeAllViewsInLayout.
+  class SimNode(val id: Int, val isEngineView: Boolean, val selfConsumer: Boolean) {
+    var parent: SimNode? = null
+    val children = ArrayList<SimNode>()
+    var cachedConsumers = 0
+    fun total(): Int = (if (selfConsumer) 1 else 0) + cachedConsumers
+    fun oracleSubtreeConsumers(): Int {
+      var sum = 0
+      for (c in children) sum += (if (c.selfConsumer) 1 else 0) + c.oracleSubtreeConsumers()
+      return sum
+    }
+  }
+  fun countOf(child: SimNode): Int {
+    var cur: SimNode? = child
+    var hops = 0
+    while (cur != null && hops < 64) {
+      when {
+        cur.isEngineView -> return cur.total()
+        cur.selfConsumer -> return 1
+        else -> {
+          cur = cur.children.firstOrNull()
+          hops++
+        }
+      }
+    }
+    return 0
+  }
+  fun propagate(start: SimNode?, delta: Int) {
+    if (delta == 0) return
+    var p = start
+    while (p != null) {
+      if (p.isEngineView) p.cachedConsumers = maxOf(0, p.cachedConsumers + delta)
+      p = p.parent
+    }
+  }
+  fun addChild(parent: SimNode, child: SimNode) {
+    child.parent = parent
+    parent.children.add(child)
+    val d = countOf(child)
+    if (parent.isEngineView) {
+      parent.cachedConsumers += d
+      propagate(parent.parent, d)
+    } else {
+      propagate(parent.parent, d)
+    }
+  }
+  fun removeChild(parent: SimNode, child: SimNode) {
+    if (!parent.children.remove(child)) return
+    child.parent = null
+    val d = countOf(child)
+    if (parent.isEngineView) {
+      parent.cachedConsumers = maxOf(0, parent.cachedConsumers - d)
+      propagate(parent.parent, -d)
+    } else {
+      propagate(parent.parent, -d)
+    }
+  }
+  fun removeAllInLayout(parent: SimNode, mutateSkipParentPropagate: Boolean) {
+    val prev = parent.cachedConsumers
+    for (c in parent.children) c.parent = null
+    parent.children.clear()
+    parent.cachedConsumers = 0
+    if (!mutateSkipParentPropagate && prev != 0) propagate(parent.parent, -prev)
+  }
+
+  fun runDst(seeds: Int, mutateSkipRemoveAllPropagate: Boolean): String? {
+    for (seed in 1..seeds) {
+      var rng = seed.toLong() * 0x9E3779B97F4A7C15UL.toLong() xor 0x6A09E667F3BCC908L
+      fun nextInt(b: Int): Int {
+        rng = rng * 6364136223846793005L + 1442695040888963407L
+        return (((rng ushr 33) and 0x7FFFFFFFL) % b.toLong()).toInt()
+      }
+      val root = SimNode(0, isEngineView = true, selfConsumer = false)
+      val nodes = ArrayList<SimNode>()
+      nodes.add(root)
+      for (i in 1..24) {
+        val kind = nextInt(6)
+        val n = when (kind) {
+          0 -> SimNode(i, isEngineView = true, selfConsumer = true)   // EngineHeader/Toolbar/Sheet/Tabs
+          1 -> SimNode(i, isEngineView = false, selfConsumer = true)  // ForeignSlotView
+          2 -> SimNode(i, isEngineView = false, selfConsumer = false) // EngineScroll wrapper
+          else -> SimNode(i, isEngineView = true, selfConsumer = false)
+        }
+        nodes.add(n)
+      }
+      fun isAncestor(a: SimNode, b: SimNode): Boolean {
+        var cur: SimNode? = b
+        while (cur != null) { if (cur === a) return true; cur = cur.parent }
+        return false
+      }
+      for (step in 0 until 80) {
+        val op = nextInt(10)
+        val target = nodes[1 + nextInt(nodes.size - 1)]
+        when {
+          op < 5 -> { // attach / reparent
+            val newParent = nodes[nextInt(nodes.size)]
+            if (newParent !== target && !isAncestor(target, newParent) &&
+              !(newParent.selfConsumer && !newParent.isEngineView) &&
+              !(!newParent.isEngineView && newParent.children.isNotEmpty())
+            ) {
+              target.parent?.let { removeChild(it, target) }
+              addChild(newParent, target)
+            }
+          }
+          op < 8 -> target.parent?.let { removeChild(it, target) }
+          else -> if (target.isEngineView && target.children.isNotEmpty()) {
+            removeAllInLayout(target, mutateSkipRemoveAllPropagate)
+          }
+        }
+        for (n in nodes) {
+          if (n.isEngineView && n.cachedConsumers != n.oracleSubtreeConsumers()) {
+            return "seed=$seed step=$step node=${n.id} cached=${n.cachedConsumers} oracle=${n.oracleSubtreeConsumers()}"
+          }
+        }
+      }
+    }
+    return null
+  }
+  expect("200-seed insetConsumers tree DST matches brute-force DFS oracle across add/remove/reparent/scroll/removeAllViewsInLayout", runDst(200, false), null)
+  expect("mutation: skipping ancestor decrement on removeAllViewsInLayout is caught by insetConsumers DST", runDst(50, true) != null, true)
+  // Pinned seed=62 regression: nested Scroll -> HScroll -> Header must propagate count 1 into outer EngineView.
+  val outer = SimNode(100, isEngineView = true, selfConsumer = false)
+  val s1 = SimNode(101, isEngineView = false, selfConsumer = false)
+  val s2 = SimNode(102, isEngineView = false, selfConsumer = false)
+  val hdr = SimNode(103, isEngineView = true, selfConsumer = true)
+  addChild(s2, hdr); addChild(s1, s2); addChild(outer, s1)
+  expect("seed=62 regression: nested scroll wrappers propagate inset consumer count accurately", outer.cachedConsumers == 1 && outer.cachedConsumers == outer.oracleSubtreeConsumers(), true)
+}
+
 fun main(args: Array<String>) {
   checkStackOcclusionModel()
   checkInspectTypeSafetyModel()
@@ -658,6 +810,7 @@ fun main(args: Array<String>) {
   checkWave2StackRules()
   checkInputComposingRules()
   checkClosedLoopBackAndLayerDst()
+  checkInsetConsumerTreeDst()
   if (args.isNotEmpty()) checkSources(File(args[0]))
   if (failures > 0) {
     System.err.println("$failures of $checks checks failed")

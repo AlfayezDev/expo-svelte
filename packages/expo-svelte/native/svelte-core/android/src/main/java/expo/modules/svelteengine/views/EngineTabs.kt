@@ -17,6 +17,7 @@ import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -25,6 +26,7 @@ import expo.modules.svelteengine.Fragment
 import expo.modules.svelteengine.InsetRules
 import expo.modules.svelteengine.NavEvents
 import expo.modules.svelteengine.NavProps
+import expo.modules.svelteengine.StackRules
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.TextSpec
 import kotlin.math.max
@@ -118,11 +120,37 @@ class EngineTab(context: Context) : EngineView(context) {
   private var deferredConfig: Configuration? = null
   private var deferredMeasure = false
   private var deferredLayout = false
+  private var deferredInsets = false
 
-  /** A hidden pane takes no touches (it is invisible) and nothing of it reaches accessibility services; config/layout churn is deferred until shown (#202). */
+  override fun isDeferredHiddenForInsets(): Boolean = paneHidden
+
+  override fun onDeferredInsetsSkipped() {
+    deferredInsets = true
+  }
+
+  /** A hidden pane takes no touches (it is invisible) and nothing of it reaches accessibility services; config/layout/insets churn is deferred until shown (#202). */
   fun setPaneHidden(hidden: Boolean) {
     paneHidden = hidden
+    val wantedFocus = if (hidden) FOCUS_BLOCK_DESCENDANTS else FOCUS_AFTER_DESCENDANTS
+    if (descendantFocusability != wantedFocus) descendantFocusability = wantedFocus
     if (hidden) {
+      val hadFocus = hasFocus()
+      if (hadFocus) {
+        (findFocus() as? EngineInput)?.blur(hideIme = false)
+        clearFocus()
+        val hostRoot = engineRoot() ?: rootView
+        post {
+          val focused = hostRoot?.findFocus()
+          val activeInput = focused is EngineInput && focused.isAttachedToWindow && focused.parent != null
+          if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
+            val token = windowToken ?: hostRoot?.windowToken
+            if (token != null) {
+              val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+              imm?.hideSoftInputFromWindow(token, 0)
+            }
+          }
+        }
+      }
       if (importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     } else {
       if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
@@ -131,6 +159,12 @@ class EngineTab(context: Context) : EngineView(context) {
       deferredConfig?.let { cfg ->
         deferredConfig = null
         super.dispatchConfigurationChanged(cfg)
+      }
+      if (deferredInsets) {
+        deferredInsets = false
+        if (isAttachedToWindow) {
+          rootWindowInsets?.let { super.dispatchApplyWindowInsets(it) }
+        }
       }
       if (deferredMeasure || deferredLayout) {
         deferredMeasure = false
@@ -191,6 +225,7 @@ class EngineTab(context: Context) : EngineView(context) {
  * the press puts the bar back with its next commit.
  */
 class EngineTabs(context: Context) : EngineView(context) {
+  override val selfInsetConsumer: Boolean get() = true
   private val density = resources.displayMetrics.density
   private val barPx = (BAR_DP * density).roundToInt()
   private val compactBarPx = (COMPACT_BAR_DP * density).roundToInt()

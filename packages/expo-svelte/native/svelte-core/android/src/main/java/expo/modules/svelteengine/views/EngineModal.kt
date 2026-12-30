@@ -35,6 +35,12 @@ class EngineModal(context: Context, root: EngineRoot) : ViewGroup(context), Engi
 
   private val layer = ModalLayer(context, this, root)
 
+  init {
+    // Children live in the detached/overlay `ModalLayer.content`, never inside this 0x0 host placeholder:
+    // block descendant focus so Android's focus search never hands focus into hidden modal inputs.
+    descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+  }
+
   fun apply(v: ViewProps) {
     // The frame is not for hit testing: the content lives in the layer.
     node.pointer = 1
@@ -76,6 +82,7 @@ class EngineModal(context: Context, root: EngineRoot) : ViewGroup(context), Engi
  * is immediate. Which step follows a state change is [ModalLayout.Phase].
  */
 internal class ModalLayer(context: Context, private val owner: EngineModal, private val root: EngineRoot) : EngineView(context) {
+  override val selfInsetConsumer: Boolean get() = true
   val content = ModalContent(context, owner)
   private val scrim = View(context).apply {
     setBackgroundColor(Color.BLACK)
@@ -289,7 +296,6 @@ internal class ModalLayer(context: Context, private val owner: EngineModal, priv
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     registerBack()
-    requestApplyInsets()
   }
 
   override fun onDetachedFromWindow() {

@@ -11,10 +11,13 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import expo.modules.svelteengine.A11y
 import expo.modules.svelteengine.BoxStyle
 import expo.modules.svelteengine.A11yRecords
+import expo.modules.svelteengine.ForeignSlotView
 import expo.modules.svelteengine.Props
 import expo.modules.svelteengine.StyleRecords
 import expo.modules.svelteengine.BoxDrawable
@@ -75,6 +78,7 @@ class DirectReanimatedState {
     val density = view.resources.displayMetrics.density
     if (m and MASK_OPACITY != 0 && view !is EngineScreen && !st.swipeOverridesAlpha) {
       if (view.alpha != opacity) view.alpha = opacity
+      if (view is EngineView && view !is EngineTab) view.syncInertFocusability(st.pointer, view.alpha)
     }
     if (m and MASK_ORIGIN != 0) {
       val oxUnit = if (mask and MASK_ORIGIN_X != 0) originXUnit else st.baseOriginXUnit
@@ -105,7 +109,10 @@ class DirectReanimatedState {
     }
     if (m and MASK_BORDER_COLOR != 0) Props.writeBorderColor(view, st, borderColor)
     if (m and MASK_ZINDEX != 0) Props.setStacking(view, st, zIndex, st.baseElevation)
-    if (m and MASK_POINTER != 0) st.pointer = pointer
+    if (m and MASK_POINTER != 0) {
+      st.pointer = pointer
+      if (view is EngineView && view !is EngineScreen && view !is EngineTab) view.syncInertFocusability(st.pointer, view.alpha)
+    }
     if (m and MASK_TEXT_COLOR != 0) {
       when (view) {
         is EngineInput -> {
@@ -146,7 +153,10 @@ class DirectReanimatedState {
   fun restore(view: View, st: NodeState) {
     val m = mask
     mask = 0
-    if (m and MASK_OPACITY != 0 && view !is EngineScreen && !st.swipeOverridesAlpha) view.alpha = st.baseOpacity
+    if (m and MASK_OPACITY != 0 && view !is EngineScreen && !st.swipeOverridesAlpha) {
+      view.alpha = st.baseOpacity
+      if (view is EngineView && view !is EngineTab) view.syncInertFocusability(st.pointer, view.alpha)
+    }
     if (m and MASK_ORIGIN != 0) Props.setOrigin(view, st, st.baseOriginXUnit, st.baseOriginX, st.baseOriginYUnit, st.baseOriginY)
     if (m and MASK_TRANSFORM != 0 && view !is EngineScreen && !st.swipeOverridesTransform) {
       Props.setTransform(view, st, st.baseTx, st.baseTy, st.baseSx, st.baseSy, st.baseRot)
@@ -155,7 +165,10 @@ class DirectReanimatedState {
     if (m and MASK_RADIUS != 0) Props.writeRadii(view, st, st.baseRadii[0], st.baseRadii[1], st.baseRadii[2], st.baseRadii[3])
     if (m and MASK_BORDER_COLOR != 0) Props.restoreBorderColor(view, st)
     if (m and MASK_ZINDEX != 0) Props.setStacking(view, st, st.baseZIndex, st.baseElevation)
-    if (m and MASK_POINTER != 0) st.pointer = st.basePointer
+    if (m and MASK_POINTER != 0) {
+      st.pointer = st.basePointer
+      if (view is EngineView && view !is EngineScreen && view !is EngineTab) view.syncInertFocusability(st.pointer, view.alpha)
+    }
     if (m and MASK_TEXT_COLOR != 0) {
       when (view) {
         is EngineInput -> if (savedInputTextColor) {
@@ -568,6 +581,108 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
   private var drawOrder = IntArray(0)
   private var hitOrder = IntArray(0)
 
+  /** True when this container itself consumes `WindowInsets` (`EngineHeader`, `EngineToolbar`, `EngineSheet`, `EngineTabs`, `ModalLayer`). */
+  protected open val selfInsetConsumer: Boolean get() = false
+  /** Exact count of inset-consuming descendants under this container, maintained on add/remove so `dispatchApplyWindowInsets` prunes 0-consumer subtrees in O(1). */
+  internal var insetConsumers = 0
+  /** True when this plain container is both `pointerEvents="none"` and `alpha <= 0f` (hidden inert overlay/tab pane). */
+  internal var inertSubtree = false
+  private var deferredInertMeasure = false
+  private var deferredInertLayout = false
+  private var deferredInertInsets = false
+
+  internal fun totalInsetConsumers(): Int = (if (selfInsetConsumer) 1 else 0) + insetConsumers
+
+  protected open fun isDeferredHiddenForInsets(): Boolean = inertSubtree
+  protected open fun onDeferredInsetsSkipped() {
+    if (inertSubtree) deferredInertInsets = true
+  }
+
+  override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
+    if (isDeferredHiddenForInsets()) {
+      onDeferredInsetsSkipped()
+      return insets
+    }
+    if (!StackRules.shouldDispatchWindowInsetsToChildren(insetConsumers, false)) {
+      return onApplyWindowInsets(insets)
+    }
+    return super.dispatchApplyWindowInsets(insets)
+  }
+
+  private fun adjustInsetConsumers(delta: Int) {
+    if (delta == 0) return
+    val next = insetConsumers + delta
+    insetConsumers = if (next > 0) next else 0
+    propagateInsetConsumers(parent, delta)
+  }
+
+  internal fun syncInertFocusability(pointerEvents: Int, currentAlpha: Float) {
+    val inert = StackRules.isInertSubtree(pointerEvents, currentAlpha)
+    if (inert == inertSubtree) return
+    inertSubtree = inert
+    descendantFocusability = if (inert) FOCUS_BLOCK_DESCENDANTS else FOCUS_AFTER_DESCENDANTS
+    // Intentionally keep alpha == 0f inert children referenced by the parent DisplayList (no drawChild skip /
+    // parent invalidate): dropping the RenderNode ref triggers HWUI RenderNode::decParentRefCount() == 0, which
+    // evicts the entire subtree's DisplayLists and causes 3-15 ms UI-thread re-record spikes on tab switch / pop.
+    if (!inert) {
+      if (deferredInertInsets) {
+        deferredInertInsets = false
+        if (isAttachedToWindow) rootWindowInsets?.let { super.dispatchApplyWindowInsets(it) }
+      }
+      if (deferredInertMeasure || deferredInertLayout) {
+        deferredInertMeasure = false
+        deferredInertLayout = false
+        requestLayout()
+      }
+    }
+    if (inert && hasFocus()) {
+      val hadFocus = true
+      (findFocus() as? EngineInput)?.blur(hideIme = false)
+      clearFocus()
+      val hostRoot = engineRoot() ?: rootView
+      post {
+        val focused = hostRoot?.findFocus()
+        var hidden = false
+        var p: View? = focused
+        while (p != null) {
+          if (p is EngineScreen && (p.hidden || p.leaving || p.exited || !p.touchable)) { hidden = true; break }
+          if (p is EngineView && p.inertSubtree) { hidden = true; break }
+          p = p.parent as? View
+        }
+        val activeInput = focused is EngineInput && focused.isAttachedToWindow && !hidden
+        if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
+          val token = windowToken ?: hostRoot?.windowToken
+          if (token != null) {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(token, 0)
+          }
+        }
+      }
+    }
+  }
+
+  internal fun resetPoolTransientState() {
+    if (insetConsumers != 0) {
+      val prev = insetConsumers
+      insetConsumers = 0
+      var p = parent
+      while (p != null) {
+        if (p is EngineView) {
+          val next = p.insetConsumers - prev
+          p.insetConsumers = if (next > 0) next else 0
+        }
+        p = p.parent
+      }
+    }
+    if (inertSubtree) {
+      inertSubtree = false
+      deferredInertMeasure = false
+      deferredInertLayout = false
+      deferredInertInsets = false
+      descendantFocusability = FOCUS_AFTER_DESCENDANTS
+    }
+  }
+
   private var suppressingVisibilityInvalidate = false
 
   override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -591,10 +706,20 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     setMeasuredDimension(node.w, node.h)
+    if (inertSubtree) {
+      deferredInertMeasure = true
+      return
+    }
+    deferredInertMeasure = false
     if (visibility != View.GONE) Frames.measureChildren(this)
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    if (inertSubtree) {
+      deferredInertLayout = true
+      return
+    }
+    deferredInertLayout = false
     if (visibility != View.GONE) Frames.layoutChildren(this)
   }
 
@@ -669,12 +794,32 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     super.onViewAdded(child)
     orderDirty = true
     if (isStacked(child)) stackingChanged(false, true, countOnly = true)
+    val delta = insetCountOf(child)
+    if (delta != 0) adjustInsetConsumers(delta)
   }
 
   override fun onViewRemoved(child: View) {
     super.onViewRemoved(child)
     orderDirty = true
     if (isStacked(child)) stackingChanged(true, false, countOnly = true)
+    val delta = insetCountOf(child)
+    if (delta != 0) adjustInsetConsumers(-delta)
+  }
+
+  override fun removeAllViewsInLayout() {
+    val prev = insetConsumers
+    super.removeAllViewsInLayout()
+    if (prev != 0) {
+      insetConsumers = 0
+      var p = parent
+      while (p != null) {
+        if (p is EngineView) {
+          val next = p.insetConsumers - prev
+          p.insetConsumers = if (next > 0) next else 0
+        }
+        p = p.parent
+      }
+    }
   }
 
   /** A child's zIndex/elevation changed (called by Props for attached children). */
@@ -717,5 +862,38 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     if (stacked == 0) return rank
     if (orderDirty || hitOrder.size != childCount) sortOrders()
     return hitOrder[rank]
+  }
+
+  companion object {
+    private const val MAX_SCROLL_UNWRAP_HOPS = 64
+
+    internal fun insetCountOf(child: View): Int {
+      var cur: View? = child
+      var hops = 0
+      while (cur != null && hops < MAX_SCROLL_UNWRAP_HOPS) {
+        when (cur) {
+          is EngineView -> return cur.totalInsetConsumers()
+          is ForeignSlotView -> return 1
+          is EngineScroll, is EngineHScroll -> {
+            cur = (cur as ViewGroup).getChildAt(0)
+            hops++
+          }
+          else -> return 0
+        }
+      }
+      return 0
+    }
+
+    internal fun propagateInsetConsumers(start: android.view.ViewParent?, delta: Int) {
+      if (delta == 0) return
+      var p = start
+      while (p != null) {
+        if (p is EngineView) {
+          val next = p.insetConsumers + delta
+          p.insetConsumers = if (next > 0) next else 0
+        }
+        p = p.parent
+      }
+    }
   }
 }
