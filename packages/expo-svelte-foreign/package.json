@@ -1,6 +1,6 @@
 {
   "name": "@expo-svelte/foreign",
-  "version": "0.4.0-rc.36",
+  "version": "0.4.0-rc.37",
   "type": "module",
   "license": "MIT",
   "description": "Native views, react-native-svg and React components for Expo Svelte.",

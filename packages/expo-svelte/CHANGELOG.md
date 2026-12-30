@@ -4,6 +4,12 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.37 - 2026-12-30
+
+### Fixed
+
+- **iOS apps build again.** `0.4.0-rc.34` through `0.4.0-rc.36` failed to compile `DirectNavigationViews.swift`. `DirectStackView` defines `scheduleSync()` to run `flushStack()` on the next main-queue turn unless the view is exiting, and `DirectScreenView.appliedSheetHeight` is a `CGFloat` matching `DirectNodeState.height`.
+
 ## 0.4.0-rc.36 - 2026-12-30
 
 ### Changed
