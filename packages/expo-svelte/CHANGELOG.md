@@ -4,6 +4,18 @@ Notable changes to `expo-svelte` (named `@alfayez/svelte-native` up to 0.4.0-rc.
 
 ## Unreleased
 
+## 0.4.0-rc.36 - 2026-12-30
+
+### Changed
+
+- **Eliminated Android stack transition overdraw, glyph-atlas churn, and frame-tick allocations (`EngineStack`, `TransitionRules`, `StackRules`).** Restricts veiled fade-through RenderNode warming to a single `f00` draw while `under.veil <= 0` and skips unused full-screen resident FBO layers on veiled default push screens, clips `under.silhouette` strictly to the uncovered edge strip (`silhouetteBounds`), snaps screen translations to whole physical pixels (`snapPixel`), dirty-gates transition `invalidate()` via quantized veil alpha (`quantizedVeilAlpha` / `shouldInvalidateTransitionFrame`), replaces per-frame `bands()` allocations with zero-alloc `bandsInto()`, and replaces 10 heap-allocated `Ref$*` closure boxes in `EngineStack.system()` with primitive listener fields.
+- **O(chrome) Android window-inset pruning, inert subtree deferral, and deferred transition `SystemBars` updates (`EngineView`, `EngineScroll`, `EngineScreen`, `EngineTabs`, `EngineModal`, `SystemBarsRules`, `Insets`).** Maintains exact `insetConsumers` counts across container mutations to prune `dispatchApplyWindowInsets` walks to O(chrome), defers measure/layout/insets on inert (`pointerEvents="none"` + `alpha == 0`) subtrees while preserving HWUI DisplayLists, delta-writes only changed window bar attributes (`SystemBarsRules.diffMask`), compares primitive inset metrics before allocating `onGlobalLayout` maps, and defers `SystemBars` window updates until active stack transitions settle.
+- **Unified detached subtree assembly, incremental `ViewPool` draining, and elided inner teardown removals (`CoreLayout`, `MountingManager`, `ViewPool`, `EngineList`).** Emits live-parent `OP_REMOVE` before dead subtrees and elides redundant inner `OP_REMOVE` ops between co-deleted plain containers (verified with C++20 VOPR Mutant M37), bulk-detaches dead containers with `removeAllViewsInLayout`, unifies deferred attached inserts across `EngineView`/`EngineScreen`/`EngineScroll`/`EngineHScroll`/`EngineList`/`ModalContent` (`pendingAttachments`) so newly mounted subtrees assemble, lay out, and build text detached before one root `addView`, budgets synchronous `ViewPool.reset()` calls per commit (`SYNC_RESET_BUDGET = 24`) with on-demand reset in `obtain()` and bounded `<= 1.5 ms` idle `drainPending()` chunks (guarding `resetPivot()` with `isPivotSet` on API 28+), and skips redundant `EngineList.onLayout()` relayouts when bounds and `layoutDirty` are unchanged.
+
+### Fixed
+
+- **Hidden and covered Android `<TextInput>` focus cleanup and `Editor$PositionListener` overhead (`EngineInput`, `EngineScreen`, `EngineView`, `EngineTabs`, `EngineModal`).** Enforces `FOCUS_BLOCK_DESCENDANTS` and blurs hidden, covered, or inert text inputs cleanly (routing the focus sink to `EngineRoot`), and caches `INPUT_METHOD_SERVICE` in `FastInputContext` to cut post-IME `onPreDraw` overhead.
+
 ## 0.4.0-rc.35 - 2026-12-29
 
 ### Changed
