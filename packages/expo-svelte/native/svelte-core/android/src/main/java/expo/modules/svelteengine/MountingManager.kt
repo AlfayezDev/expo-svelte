@@ -781,14 +781,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
             val child = getView(childTag)
             val parent = if (parentTag == surfaceId) root else getView(parentTag) as? ViewGroup
             if (child != null && parent != null) {
-              val oldParent = child.parent as? ViewGroup
+              val isStackScreen = parent is EngineStack && child is EngineScreen
+              val willDefer = !isStackScreen && StackRules.shouldDeferAttachedInsert(
+                parentAttached = parent.isAttachedToWindow,
+                childAttached = child.isAttachedToWindow,
+                parentSupportsDeferredAttach = supportsDeferredAttachParent(parent),
+                childSupportsDeferredAttach = supportsDeferredAttachChild(child),
+              )
               if (pendingAttachments.isNotEmpty()) {
-                val willDefer = parent !is EngineStack && StackRules.shouldDeferAttachedInsert(
-                  parentAttached = parent.isAttachedToWindow,
-                  childAttached = child.isAttachedToWindow,
-                  parentSupportsDeferredAttach = supportsDeferredAttachParent(parent),
-                  childSupportsDeferredAttach = supportsDeferredAttachChild(child),
-                )
+                val oldParent = child.parent as? ViewGroup
                 if (hasPendingChild(child) ||
                   (!willDefer && hasPendingParent(parent)) ||
                   (oldParent != null && hasPendingParent(oldParent))
@@ -800,14 +801,8 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
               // Commits insert top-down: defer attaching detached subtree roots into already-attached containers
               // until batch end so all descendant inserts, layouts, and text builds finish detached with zero
               // per-child dispatchAttachedToWindow / dispatchCollectViewAttributes / invalidate storms.
-              if (parent is EngineStack && child is EngineScreen) pendingScreens.add(PendingScreen(parent, child, index))
-              else if (StackRules.shouldDeferAttachedInsert(
-                  parentAttached = parent.isAttachedToWindow,
-                  childAttached = child.isAttachedToWindow,
-                  parentSupportsDeferredAttach = supportsDeferredAttachParent(parent),
-                  childSupportsDeferredAttach = supportsDeferredAttachChild(child),
-                )
-              ) {
+              if (isStackScreen) pendingScreens.add(PendingScreen(parent, child, index))
+              else if (willDefer) {
                 pendingAttachments.add(PendingAttachment(parent, child, index))
                 if (parent is EngineList) markListDirty(parent)
               } else {
@@ -1029,18 +1024,15 @@ class MountingManager(private val reactContext: ReactApplicationContext, private
     return false
   }
 
-  private fun dropPendingAttachment(view: View): Boolean {
-    var removed = false
+  private fun dropPendingAttachment(view: View) {
     var i = pendingAttachments.size - 1
     while (i >= 0) {
       val item = pendingAttachments[i]
       if (item.child === view || item.parent === view) {
         pendingAttachments.removeAt(i)
-        removed = true
       }
       i--
     }
-    return removed
   }
 
   /** Attaches deferred subtree roots after descendant inserts, layouts, and text builds finished detached. */

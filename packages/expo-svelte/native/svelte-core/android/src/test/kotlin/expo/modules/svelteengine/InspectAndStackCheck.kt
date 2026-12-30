@@ -199,8 +199,9 @@ private fun checkSources(androidDir: File) {
   expect("EngineScreen tracks trimMemoryLayers() via StackRules.shouldReleaseLayersOnTrim and releaseAllLayers()", screen.contains("StackRules.shouldReleaseLayersOnTrim(") && screen.contains("internal fun releaseAllLayers()") && screen.contains("restoreTrimmedResident()"), true)
   expect("EngineBlur and SoftCopies expose trimMemory/clear hooks", blur.contains("fun trimMemory()") && softCopies.contains("fun clear()"), true)
 
-  // #201 source pins (EngineScreen.setHidden IME dismissal)
-  expect("EngineScreen.setHidden captures hadFocus before clearFocus and checks StackRules.shouldHideImeOnScreenHide before hiding IME", screen.contains("val hadFocus = hasFocus()") && screen.contains("clearFocus()") && screen.contains("StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)") && screen.contains("hideSoftInputFromWindow(token, 0)"), true)
+  // #201 source pins (EngineView.releaseFocusedDescendant IME dismissal shared by EngineScreen, EngineTab, and inert EngineView)
+  val viewSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineView.kt").readText()
+  expect("EngineView.releaseFocusedDescendant captures hadFocus before clearFocus and checks StackRules.shouldHideImeOnScreenHide before hiding IME", screen.contains("releaseFocusedDescendant()") && tabs.contains("releaseFocusedDescendant()") && viewSrc.contains("val hadFocus = hasFocus()") && viewSrc.contains("clearFocus()") && viewSrc.contains("StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)") && viewSrc.contains("hideSoftInputFromWindow(token, 0)"), true)
 
   // #202 source pins (settled-hidden deferral + config/appearance coalescing)
   expect("EngineScreen defines isSettledHidden via StackRules.shouldDeferHiddenScreenWork and flushes on reveal", screen.contains("StackRules.shouldDeferHiddenScreenWork(") && screen.contains("flushDeferredUpdates()") && screen.contains("if (isSettledHidden) {"), true)
@@ -248,7 +249,6 @@ private fun checkSources(androidDir: File) {
   expect("EngineList.onMeasure avoids eager Frames.measureChildren double-measure pass", !listMeasureBlock.contains("Frames.measureChildren("), true)
   expect("EngineList skips drawChild on listUnplaced/listDrawCulled rows and invalidates on viewport edge transitions", listSrc.contains("if (st != null && (st.listUnplaced || st.listDrawCulled)) return false") && listSrc.contains("val wasDrawCulled = st.listDrawCulled") && listSrc.contains("val visEdgeChanged = wasUnplaced || (wasDrawCulled != st.listDrawCulled)"), true)
   val imgSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineImage.kt").readText()
-  val viewSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/views/EngineView.kt").readText()
   expect("EngineImage & EngineView suppress static-drawable visibility invalidation storms during onVisibilityAggregated", imgSrc.contains("suppressingVisibilityInvalidate") && imgSrc.contains("override fun onVisibilityAggregated(") && viewSrc.contains("suppressingVisibilityInvalidate") && viewSrc.contains("if (visibility != View.GONE) Frames.measureChildren(this)"), true)
   expect("MountingManager stamps layoutBatchGen on EngineList row wrappers (dirtyListRows) so flushLayouts avoids double-placing row descendants", mounting.contains("private val dirtyListRows = ArrayList<View>(32)") && mounting.contains("dirtyListRows.add(view)") && mounting.contains("dirtyListRows.clear()"), true)
   expect("MountingManager defers detached subtree attachment into attached containers via StackRules.shouldDeferAttachedInsert + pendingAttachments", mounting.contains("StackRules.shouldDeferAttachedInsert(") && mounting.contains("pendingAttachments.add(PendingAttachment(parent, child, index))") && mounting.contains("flushPendingAttachments("), true)
@@ -261,7 +261,6 @@ private fun checkSources(androidDir: File) {
   val insetsSrc = File(androidDir, "src/main/java/expo/modules/svelteengine/Insets.kt").readText()
   expect("Insets.compute skips Map allocations when primitive inset/frame metrics are unchanged", insetsSrc.contains("hasLastPrimitives") && insetsSrc.contains("skipIfUnchanged"), true)
 
-  // fix20 source pins: pixel-snapped transitions, dirty-gated invalidate, inert/screen focus blocking, O(chrome) inset pruning, SystemBars transition deferral.
   expect("EngineStack snaps transition translation to whole pixels and gates invalidate() via TransitionRules.shouldInvalidateTransitionFrame", stack.contains("TransitionRules.snapPixel(") && stack.contains("TransitionRules.shouldInvalidateTransitionFrame(") && stack.contains("SystemBars.flushIfDeferred(this)"), true)
   expect("EngineScreen blocks descendant focus on hidden/non-touchable/leaving screens and defers SystemBars during active transitions", screen.contains("StackRules.shouldBlockScreenFocus(") && screen.contains("FOCUS_BLOCK_DESCENDANTS") && screen.contains("SystemBarsRules.shouldDeferForTransition(") && screen.contains("fun flushIfDeferred("), true)
   expect("EngineView tracks insetConsumers for O(chrome) dispatchApplyWindowInsets pruning, blurs inert subtrees, and preserves RenderNode DisplayLists", viewSrc.contains("StackRules.shouldDispatchWindowInsetsToChildren(") && viewSrc.contains("StackRules.isInertSubtree(") && !viewSrc.contains("shouldSkipChildDraw") && !stack.contains("shouldSkipChildDraw") && viewSrc.contains("fun resetPoolTransientState()"), true)
@@ -298,15 +297,12 @@ private fun checkWave2StackRules() {
   expect("visible screen runs layout normally", StackRules.shouldDeferHiddenScreenWork(hidden = false, transitioning = false, gesturing = false, leaving = false, hasMover = false), false)
   expect("transitioning or mover-driven hidden screen runs layout immediately", StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = true, gesturing = false, leaving = false, hasMover = false) || StackRules.shouldDeferHiddenScreenWork(hidden = true, transitioning = false, gesturing = false, leaving = false, hasMover = true), false)
 
-  // #111: Production StackRules.shouldWarmFadeThroughAtF00 — warms incoming veiled fade-through only ONCE at f00 while under is still opaque (underVeil == 0).
+  // #111: Production StackRules.shouldWarmFadeThroughAtF00 warms incoming veiled fade-through once at f00 while under is still opaque (underVeil == 0).
   expect("entering veiled fade-through at f00 warms RenderNode", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false), true)
   expect("at f07 (shown > 0) warming stops and screen draws on top", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0.05f, underHidden = false), false)
   expect("popping transition or non-veiled transition does not swap order", StackRules.shouldWarmFadeThroughAtF00(entering = false, veiled = true, shown = 0f, underHidden = false) || StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = false, shown = 0f, underHidden = false), false)
   expect("once f00 has drawn (alreadyWarmed=true), f01..f06 stop double-screen overdraw", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false, alreadyWarmed = true, underVeil = 0f), false)
   expect("once outgoing screen starts fading (underVeil > 0), warming stops to prevent edge-strip bleed and double-screen overdraw", StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false, alreadyWarmed = false, underVeil = 0.014f), false)
-  // Anti-theatre mutation: ignoring alreadyWarmed/underVeil keeps double-screen overdraw alive on f01..f06.
-  val buggyKeepWarming = true && true && 0f <= 0f && !false
-  expect("mutation: ignoring alreadyWarmed/underVeil fails f01..f06 single-warm gate", buggyKeepWarming && !StackRules.shouldWarmFadeThroughAtF00(entering = true, veiled = true, shown = 0f, underHidden = false, alreadyWarmed = true, underVeil = 0.05f), true)
 
   // Resident hardware layer policy: skip unused 1080x2340 FBO on veiled default fade-through push screens; keep on non-veiled screens.
   expect("veiled fade-through push screen skips unused resident FBO on settle", StackRules.shouldHoldResidentLayer(settled = true, isTop = true, stackDepth = 2, isRoot = false, leaving = false, popWillBeVeiled = true), false)
@@ -325,9 +321,6 @@ private fun checkWave2StackRules() {
   expect("snapPixel rounds fractional screen offsets to whole physical pixels and guards NaN/Inf", TransitionRules.snapPixel(12.4f) == 12f && TransitionRules.snapPixel(12.6f) == 13f && TransitionRules.snapPixel(-0.05f) == 0f && TransitionRules.snapPixel(Float.NaN) == 0f, true)
   expect("quantizedVeilAlpha maps veil to exact 0..255 alpha byte", TransitionRules.quantizedVeilAlpha(0f) == 0 && TransitionRules.quantizedVeilAlpha(0.001f) == 0 && TransitionRules.quantizedVeilAlpha(1f / 255f) == 1 && TransitionRules.quantizedVeilAlpha(1f) == 255, true)
   expect("shouldInvalidateTransitionFrame always invalidates first frame and skips identical asymptotic tail frames", TransitionRules.shouldInvalidateTransitionFrame(false, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0, 0, 0f, 0f, 0f, 0f, 0, 0, false, false) && !TransitionRules.shouldInvalidateTransitionFrame(true, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0, 0, 0f, 0f, 0f, 0f, 0, 0, false, false) && TransitionRules.shouldInvalidateTransitionFrame(true, 1f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0, 0, 0f, 0f, 0f, 0f, 0, 0, false, false) && TransitionRules.shouldInvalidateTransitionFrame(true, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 1, 0, 0f, 0f, 0f, 0f, 0, 0, false, false), true)
-  // Anti-theatre mutation: unsnapped fractional tx=-0.05f differs from 0f and breaks pixel alignment.
-  val buggyUnsnapped = -0.05f
-  expect("mutation: unsnapped fractional translation violates integer-pixel alignment", buggyUnsnapped != TransitionRules.snapPixel(buggyUnsnapped), true)
 
   // Screen/inert focus blocking and O(chrome) WindowInsets dispatch pruning.
   expect("active visible touchable screen allows descendant focus", StackRules.shouldBlockScreenFocus(hidden = false, touchable = true, leaving = false), false)
@@ -336,7 +329,7 @@ private fun checkWave2StackRules() {
   expect("dispatchApplyWindowInsets recurses ONLY when not deferred-hidden and insetConsumerCount > 0", StackRules.shouldDispatchWindowInsetsToChildren(1, false) && !StackRules.shouldDispatchWindowInsetsToChildren(0, false) && !StackRules.shouldDispatchWindowInsetsToChildren(2, true), true)
   expect("shouldDeferAttachedInsert defers only detached children inserted into supported attached parents", StackRules.shouldDeferAttachedInsert(true, false, true, true) && !StackRules.shouldDeferAttachedInsert(false, false, true, true) && !StackRules.shouldDeferAttachedInsert(true, true, true, true) && !StackRules.shouldDeferAttachedInsert(true, false, false, true) && !StackRules.shouldDeferAttachedInsert(true, false, true, false), true)
 
-  // Differential 200-seed oracle: zero-alloc TransitionRules.bandsInto MUST match TransitionRules.bands bit-for-bit.
+  // Differential 200-seed oracle: zero-alloc TransitionRules.bandsInto must match TransitionRules.bands bit-for-bit.
   var bRng = 0x517CC1B727220A95L
   fun nextU(): Int {
     bRng = bRng * 6364136223846793005L + 1442695040888963407L
@@ -820,8 +813,6 @@ private fun checkDeferredAttachOrderDst() {
       val oracle = Array(4) { ArrayList<Int>() }
       val actual = Array(4) { ArrayList<Int>() }
       val pending = ArrayList<Pend>()
-      val live = HashSet<Int>()
-      for (c in 10..25) live.add(c)
       fun flushAll() {
         for (p in pending) {
           for (a in actual) a.remove(p.child)

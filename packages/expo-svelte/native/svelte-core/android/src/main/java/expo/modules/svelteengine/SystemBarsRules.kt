@@ -37,9 +37,9 @@ object SystemBarsRules {
   const val FLAG_ALL = FLAG_LIGHT_STATUS or FLAG_LIGHT_NAV or FLAG_STATUS_HIDDEN or FLAG_NAV_COLOR
 
   /**
-   * Bitmask of window system-bar properties that actually changed on [sameWindow].
+   * Bitmask of window system-bar properties that changed on [sameWindow].
    * Skipping unchanged `controller.show(statusBars())` and `window.navigationBarColor` writes when only status-bar icon
-   * appearance flips prevents spurious `ViewRootImpl.relayoutWindow()` + `dispatchApplyInsets()` + `dispatchOnGlobalLayout()`
+   * appearance flips avoids `ViewRootImpl.relayoutWindow()`, `dispatchApplyInsets()`, and `dispatchOnGlobalLayout()`
    * storms on transition frame `f01`.
    */
   fun diffMask(

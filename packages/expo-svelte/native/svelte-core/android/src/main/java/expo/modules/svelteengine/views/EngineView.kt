@@ -581,15 +581,43 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
   private var drawOrder = IntArray(0)
   private var hitOrder = IntArray(0)
 
-  /** True when this container itself consumes `WindowInsets` (`EngineHeader`, `EngineToolbar`, `EngineSheet`, `EngineTabs`, `ModalLayer`). */
   protected open val selfInsetConsumer: Boolean get() = false
   /** Exact count of inset-consuming descendants under this container, maintained on add/remove so `dispatchApplyWindowInsets` prunes 0-consumer subtrees in O(1). */
   internal var insetConsumers = 0
-  /** True when this plain container is both `pointerEvents="none"` and `alpha <= 0f` (hidden inert overlay/tab pane). */
   internal var inertSubtree = false
   private var deferredInertMeasure = false
   private var deferredInertLayout = false
   private var deferredInertInsets = false
+
+  protected open val isHiddenSubtree: Boolean get() = inertSubtree
+
+  private fun isInsideHiddenHierarchy(view: View): Boolean {
+    var p: View? = view
+    while (p != null) {
+      if (p is EngineView && p.isHiddenSubtree) return true
+      p = p.parent as? View
+    }
+    return false
+  }
+
+  protected fun releaseFocusedDescendant() {
+    val hadFocus = hasFocus()
+    if (!hadFocus) return
+    (findFocus() as? EngineInput)?.blur(hideIme = false)
+    clearFocus()
+    val hostRoot = engineRoot() ?: rootView
+    post {
+      val focused = hostRoot?.findFocus()
+      val activeInput = focused is EngineInput && focused.isAttachedToWindow && !isInsideHiddenHierarchy(focused)
+      if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
+        val token = windowToken ?: hostRoot?.windowToken
+        if (token != null) {
+          val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+          imm?.hideSoftInputFromWindow(token, 0)
+        }
+      }
+    }
+  }
 
   internal fun totalInsetConsumers(): Int = (if (selfInsetConsumer) 1 else 0) + insetConsumers
 
@@ -621,9 +649,9 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     if (inert == inertSubtree) return
     inertSubtree = inert
     descendantFocusability = if (inert) FOCUS_BLOCK_DESCENDANTS else FOCUS_AFTER_DESCENDANTS
-    // Intentionally keep alpha == 0f inert children referenced by the parent DisplayList (no drawChild skip /
-    // parent invalidate): dropping the RenderNode ref triggers HWUI RenderNode::decParentRefCount() == 0, which
-    // evicts the entire subtree's DisplayLists and causes 3-15 ms UI-thread re-record spikes on tab switch / pop.
+    // Keep alpha == 0f inert children referenced by the parent DisplayList (no drawChild skip or parent invalidate).
+    // Dropping the RenderNode ref triggers HWUI RenderNode::decParentRefCount() == 0, which evicts the entire
+    // subtree's DisplayLists and causes 3-15 ms UI-thread re-record spikes on tab switch or pop.
     if (!inert) {
       if (deferredInertInsets) {
         deferredInertInsets = false
@@ -635,44 +663,14 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
         requestLayout()
       }
     }
-    if (inert && hasFocus()) {
-      val hadFocus = true
-      (findFocus() as? EngineInput)?.blur(hideIme = false)
-      clearFocus()
-      val hostRoot = engineRoot() ?: rootView
-      post {
-        val focused = hostRoot?.findFocus()
-        var hidden = false
-        var p: View? = focused
-        while (p != null) {
-          if (p is EngineScreen && (p.hidden || p.leaving || p.exited || !p.touchable)) { hidden = true; break }
-          if (p is EngineView && p.inertSubtree) { hidden = true; break }
-          p = p.parent as? View
-        }
-        val activeInput = focused is EngineInput && focused.isAttachedToWindow && !hidden
-        if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
-          val token = windowToken ?: hostRoot?.windowToken
-          if (token != null) {
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(token, 0)
-          }
-        }
-      }
-    }
+    if (inert) releaseFocusedDescendant()
   }
 
   internal fun resetPoolTransientState() {
     if (insetConsumers != 0) {
       val prev = insetConsumers
       insetConsumers = 0
-      var p = parent
-      while (p != null) {
-        if (p is EngineView) {
-          val next = p.insetConsumers - prev
-          p.insetConsumers = if (next > 0) next else 0
-        }
-        p = p.parent
-      }
+      propagateInsetConsumers(parent, -prev)
     }
     if (inertSubtree) {
       inertSubtree = false
@@ -811,14 +809,7 @@ open class EngineView(context: Context) : ViewGroup(context), EngineNode {
     super.removeAllViewsInLayout()
     if (prev != 0) {
       insetConsumers = 0
-      var p = parent
-      while (p != null) {
-        if (p is EngineView) {
-          val next = p.insetConsumers - prev
-          p.insetConsumers = if (next > 0) next else 0
-        }
-        p = p.parent
-      }
+      propagateInsetConsumers(parent, -prev)
     }
   }
 

@@ -5541,7 +5541,7 @@ void testSubtreeTeardownRemoveElisionAndMutantM37() {
       dyingHandles.push_back(c2.handle);
       dyingHandles.push_back(c3.handle);
     }
-    // Also place a surviving child inside a deleted kView AND a deleted kForeign boundary child inside a deleted kView.
+    // Also place a surviving child and a deleted kForeign boundary child inside a deleted kView.
     auto deletedHolder = core.createNode(520, kView);
     auto survivor = core.createNode(520, kView);
     auto foreignChild = core.createNode(520, kForeign);
@@ -5632,18 +5632,18 @@ void testSubtreeTeardownRemoveElisionAndMutantM37() {
       }
     }
 
-    // Live-parent detach (stack -> actorScreen) MUST run strictly first.
+    // Live-parent detach (stack -> actorScreen) runs first.
     assert(firstRemoveParent == stack.handle.tag && firstRemoveChild == actorScreen.handle.tag);
-    // Surviving reparented child MUST still detach from deletedHolder strictly before OP_INSERT & OP_DELETE.
+    // Surviving reparented child still detaches from deletedHolder before OP_INSERT and OP_DELETE.
     assert(sawSurvivorRemove && sawSurvivorInsert && survivorRemovePos < survivorInsertPos && survivorRemovePos < firstDeletePos);
-    // Semantic kForeign child inside deleted kView MUST still receive OP_REMOVE.
+    // Semantic kForeign child inside deleted kView still receives OP_REMOVE.
     assert(sawForeignRemove);
-    // All dying nodes MUST still receive OP_DELETE.
+    // Every dying node receives OP_DELETE.
     assert(deleteCount == dyingHandles.size());
 
     if (mutantId == 0u) {
-      // Production: only 4 OP_REMOVEs (stack->actorScreen, actorScreen->actorBody, deletedHolder->survivor, deletedHolder->foreignChild),
-      // NOT 505+ inner kView/kList/kText/kImage OP_REMOVEs.
+      // Production emits 4 OP_REMOVEs (stack->actorScreen, actorScreen->actorBody, deletedHolder->survivor, deletedHolder->foreignChild),
+      // not 505+ inner kView/kList/kText/kImage OP_REMOVEs.
       assert(removeCount == 4u);
     } else {
       // Anti-theatre Mutant M37 restores all 500+ inner OP_REMOVEs on deleted plain subtrees.

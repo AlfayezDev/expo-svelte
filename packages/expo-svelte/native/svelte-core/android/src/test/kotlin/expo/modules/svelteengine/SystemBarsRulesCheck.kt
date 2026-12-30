@@ -34,8 +34,8 @@ fun main() {
   expect("an unchanged spec is written again after a switch to or from night", SystemBarsRules.needsWrite(written = true, sameAsApplied = true, sameNight = false), true)
   expect("an unchanged spec in the same appearance is not", SystemBarsRules.needsWrite(written = true, sameAsApplied = true, sameNight = true), false)
 
-  // Delta-only window writes: pushing/popping a screen that flips only statusStyle ("dark" <-> "light") on the same
-  // window must NOT rewrite statusHidden (controller.show(statusBars())) or navigationBarColor (relayoutWindow storm).
+  // Delta-only window writes: pushing or popping a screen that flips only statusStyle ("dark" <-> "light") on the same
+  // window must not rewrite statusHidden (controller.show(statusBars())) or navigationBarColor (relayoutWindow storm).
   val firstWrite = SystemBarsRules.diffMask(
     sameWindow = false,
     lightStatus = true, prevLightStatus = true,
@@ -68,16 +68,11 @@ fun main() {
     navColor = 0, prevNavColor = 0,
   )
   expect("statusHidden toggle sets FLAG_STATUS_HIDDEN", hideToggle, SystemBarsRules.FLAG_STATUS_HIDDEN)
-  // Anti-theatre mutation: unconditional FLAG_ALL on statusStyle-only flip falsely trips FLAG_STATUS_HIDDEN.
-  val buggyUnconditionalMask = SystemBarsRules.FLAG_ALL
-  expect("mutation: unconditional bar write falsely triggers FLAG_STATUS_HIDDEN on statusStyle-only flip", (buggyUnconditionalMask and SystemBarsRules.FLAG_STATUS_HIDDEN) != 0 && (statusStyleOnly and SystemBarsRules.FLAG_STATUS_HIDDEN) == 0, true)
 
   // Transition deferral: cold-start first write runs immediately; subsequent bar writes defer during active stack transitions.
   expect("active transition on already-written window defers SystemBars write until settle", SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = true, hasWrittenWindow = true), true)
   expect("cold-start first write never defers even if transition active", SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = true, hasWrittenWindow = false), false)
   expect("settled stack applies SystemBars immediately", SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = false, hasWrittenWindow = true), false)
-  val buggyNeverDefer = false
-  expect("mutation: never deferring SystemBars triggers relayoutWindow mid-transition on f01", buggyNeverDefer != SystemBarsRules.shouldDeferForTransition(hasActiveStackTransition = true, hasWrittenWindow = true), true)
 
   System.err.println("SystemBarsRulesCheck: $checks checks, $failures failures")
   if (failures > 0) exitProcess(1)

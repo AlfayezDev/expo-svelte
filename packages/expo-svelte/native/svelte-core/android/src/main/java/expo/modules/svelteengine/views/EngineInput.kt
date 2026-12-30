@@ -39,10 +39,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Lightweight [ContextWrapper] that caches `INPUT_METHOD_SERVICE` lookup on first UI-thread access.
+ * Caches `INPUT_METHOD_SERVICE` on first UI-thread lookup.
  * Android's `Editor$PositionListener$CursorAnchorInfoNotifier.updatePosition()` calls
- * `getContext().getSystemService(InputMethodManager.class)` on every frame (`onPreDraw`) even after an `EditText`
- * loses focus; bypassing `ReactContext.getSystemService`'s synchronized wrapper cuts ~86% of that per-frame overhead.
+ * `getContext().getSystemService(InputMethodManager.class)` on every `onPreDraw` even after an `EditText`
+ * loses focus. Bypassing `ReactContext.getSystemService`'s synchronized wrapper cuts ~86% of that per-frame overhead.
  */
 private class FastInputContext(base: Context) : ContextWrapper(base) {
   @Volatile private var cachedImm: Any? = null

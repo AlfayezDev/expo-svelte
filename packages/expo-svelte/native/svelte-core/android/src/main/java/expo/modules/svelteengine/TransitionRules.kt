@@ -43,7 +43,7 @@ internal object TransitionRules {
   class Band(val top: Float, val bottom: Float, val color: Int)
 
   /**
-   * Zero-allocation band compositor matching [bands] bit-for-bit: writes merged horizontal bands into
+   * Zero-allocation band compositor matching [bands] bit-for-bit. Writes merged horizontal bands into
    * [outTops]/[outBottoms]/[outColors] and returns the band count. [scratchEdges] must hold at least `2 * fillCount` floats,
    * and output arrays at least `max(0, 2 * fillCount - 1)` elements.
    */
@@ -74,7 +74,6 @@ internal object TransitionRules {
       }
       scratchEdges[j + 1] = v
     }
-    // Deduplicate sorted edges in place.
     var uniqueCount = 1
     for (i in 1 until edgeCount) {
       if (scratchEdges[i] != scratchEdges[uniqueCount - 1]) {
@@ -121,7 +120,6 @@ internal object TransitionRules {
    */
   fun snapPixel(px: Float): Float = if (px.isFinite()) px.roundToInt().toFloat() else 0f
 
-  /** Quantizes a veil opacity `[0, 1]` to its drawn 8-bit alpha `[0, 255]`. */
   fun quantizedVeilAlpha(veil: Float): Int =
     if (!veil.isFinite() || veil <= 0f) 0 else (veil * 255f + 0.5f).toInt().coerceIn(0, 255)
 
@@ -129,9 +127,9 @@ internal object TransitionRules {
   fun shouldDrawVeil(veil: Float): Boolean = quantizedVeilAlpha(veil) > 0
 
   /**
-   * Whether a transition tick produced any visible change worth re-recording/redrawing `EngineStack`:
-   * skips redundant full-screen `invalidate()` calls on the asymptotic tail where pixel-snapped offsets,
-   * scale, alpha, quantized veil bytes, and warmup state are identical to the previous frame.
+   * Whether a transition tick changed visible state enough to redraw `EngineStack`.
+   * Skips full-screen `invalidate()` calls on the asymptotic tail where pixel-snapped offsets,
+   * scale, alpha, quantized veil bytes, and warmup state match the previous frame.
    */
   fun shouldInvalidateTransitionFrame(
     hasPrev: Boolean,
@@ -167,10 +165,10 @@ internal object TransitionRules {
   }
 
   /**
-   * Computes the horizontal interval `[out[0], out[1]]` where `under.silhouette` is actually uncovered and visible.
+   * Computes the horizontal interval `[out[0], out[1]]` where `under.silhouette` is uncovered and visible.
    * When an opaque full-height active screen (`hasOpaqueCovering`) sits at `[activeLeft + activeTx, activeRight + activeTx]`,
-   * only the uncovered edge strip needs to be filled instead of painting a redundant full-screen quad behind it;
-   * returns `false` when the opaque screen covers `[0, stackWidth]` completely.
+   * only the uncovered edge strip needs to be filled instead of painting a full-screen quad behind it.
+   * Returns `false` when the opaque screen covers `[0, stackWidth]` completely.
    */
   fun silhouetteBounds(
     stackWidth: Float,

@@ -155,7 +155,7 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
     emit(next)
   }
 
-  private fun compute(skipIfUnchanged: Boolean = false): Map<String, Any?>? {
+  private fun compute(skipIfUnchanged: Boolean): Map<String, Any?>? {
     if (!root.isAttachedToWindow) return null
     val all = ViewCompat.getRootWindowInsets(root) ?: return null
     val width = root.width
@@ -189,7 +189,7 @@ class Insets(private val root: EngineRoot, private val drive: KeyboardDrive, pri
     val frameGapTop = if (laidOut) gapTop else 0
     val frameW = if (laidOut) width else 0
     val frameH = if (laidOut) height else 0
-    if (skipIfUnchanged && hasLastPrimitives && last != null &&
+    if (skipIfUnchanged && hasLastPrimitives &&
       topPx == lastTopPx && rightPx == lastRightPx && bottomPx == lastBottomPx && leftPx == lastLeftPx &&
       keyboardPx == lastKeyboardPx && animNow == lastAnimating && laidOut == lastLaidOut &&
       frameGapLeft == lastGapLeft && frameGapTop == lastGapTop && frameW == lastWidth && frameH == lastHeight

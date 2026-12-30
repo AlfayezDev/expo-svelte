@@ -17,7 +17,6 @@ import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.view.inputmethod.InputMethodManager
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -26,7 +25,6 @@ import expo.modules.svelteengine.Fragment
 import expo.modules.svelteengine.InsetRules
 import expo.modules.svelteengine.NavEvents
 import expo.modules.svelteengine.NavProps
-import expo.modules.svelteengine.StackRules
 import expo.modules.svelteengine.TextLayouts
 import expo.modules.svelteengine.TextSpec
 import kotlin.math.max
@@ -122,6 +120,8 @@ class EngineTab(context: Context) : EngineView(context) {
   private var deferredLayout = false
   private var deferredInsets = false
 
+  override val isHiddenSubtree: Boolean get() = paneHidden
+
   override fun isDeferredHiddenForInsets(): Boolean = paneHidden
 
   override fun onDeferredInsetsSkipped() {
@@ -134,23 +134,7 @@ class EngineTab(context: Context) : EngineView(context) {
     val wantedFocus = if (hidden) FOCUS_BLOCK_DESCENDANTS else FOCUS_AFTER_DESCENDANTS
     if (descendantFocusability != wantedFocus) descendantFocusability = wantedFocus
     if (hidden) {
-      val hadFocus = hasFocus()
-      if (hadFocus) {
-        (findFocus() as? EngineInput)?.blur(hideIme = false)
-        clearFocus()
-        val hostRoot = engineRoot() ?: rootView
-        post {
-          val focused = hostRoot?.findFocus()
-          val activeInput = focused is EngineInput && focused.isAttachedToWindow && focused.parent != null
-          if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
-            val token = windowToken ?: hostRoot?.windowToken
-            if (token != null) {
-              val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-              imm?.hideSoftInputFromWindow(token, 0)
-            }
-          }
-        }
-      }
+      releaseFocusedDescendant()
       if (importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     } else {
       if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {

@@ -330,8 +330,8 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
   override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
     val s = child as? EngineScreen
     // Under the screen below a fade-through, draw the coming screen's silhouette surface unless `under` is still
-    // at full opacity covering the already-warmed incoming screen at f00 (#111). Clip to the actual uncovered strip
-    // whenever an opaque full-height screen covers the rest of `[0, width]`, avoiding a wasted full-screen GPU pass.
+    // at full opacity covering the already-warmed incoming screen at f00 (#111). Clip to the uncovered strip
+    // whenever an opaque full-height screen covers the rest of `[0, width]` so we skip painting the covered pixels.
     val skipWarmSilhouette = s != null && fadeWarmScreen != null && s === fadeWarmUnder && s.alpha >= 1f
     if (!skipWarmSilhouette) {
       s?.silhouette?.let { sil ->
@@ -361,7 +361,6 @@ class EngineStack(context: Context) : EngineView(context), NativeClaim {
     return drawn
   }
 
-  /** Returns the opaque full-height transition screen currently covering `[left + tx, right + tx]`, or null when translucent/none. */
   private fun opaqueCoveringForSilhouette(under: EngineScreen): EngineScreen? {
     val mover = under.mover
     if (mover != null && isOpaqueFullHeight(mover)) return mover

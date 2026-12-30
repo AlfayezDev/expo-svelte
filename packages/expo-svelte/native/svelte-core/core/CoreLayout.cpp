@@ -887,7 +887,7 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
   }
 
   // Emit all OP_REMOVEs before any OP_INSERT or OP_DELETE so views are never double-parented.
-  // Order live-parent removals & surface-root detach FIRST so a dying screen/subtree detaches from the live window
+  // Order live-parent removals and surface-root detach first so a dying screen or subtree detaches from the live window
   // in a single top-level removeView before any remaining descendant removals run.
 
   // Detach a replaced or cleared surface root before live-parent or deleted-subtree removals.
@@ -1027,8 +1027,8 @@ CoreStatus DirectEngineCore::commit(int32_t surfaceId, uint64_t txSeq, OutBatch 
 
   // Detach committed children of parents being deleted in this commit.
   // When both parent and child are non-semantic containers being deleted in the same commit (`pendingDeleteOnWire`),
-  // skip redundant inner `OP_REMOVE`s (Mutant M37 restores them): live-parent removal already detached the root of
-  // the dying subtree, and `OP_DELETE` handles lifecycle teardown + `ViewPool` detachment on Android & iOS.
+  // skip redundant inner `OP_REMOVE`s (Mutant M37 restores them). Live-parent removal already detached the root of
+  // the dying subtree, and `OP_DELETE` handles lifecycle teardown and `ViewPool` detachment on Android and iOS.
   // Always keep `OP_REMOVE` for surviving reparented children and semantic nav/foreign/modal boundaries.
   auto isSemanticBoundaryKind = [](Kind k) noexcept -> bool {
     return k == kStack || k == kScreen || k == kHeader || k == kHeaderSlot ||

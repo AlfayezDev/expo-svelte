@@ -29,7 +29,6 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
   /** Deleted views that were still attached to the window; their tree is held by something that will let go. */
   private val held = ArrayList<View>()
 
-  /** Resets the per-commit synchronous reset counter at the start of a mounting transaction. */
   fun beginBatch() {
     batchSyncResets = 0
   }
@@ -41,7 +40,7 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
     val pend = pending[slot]
     while (pend.isNotEmpty()) {
       val v = pend.removeAt(pend.size - 1)
-      if (pendingTotal > 0) pendingTotal--
+      pendingTotal--
       if (reusable(v)) {
         reset(v)
         return v
@@ -52,8 +51,8 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
 
   /**
    * Takes a view the mutation stream deleted: stored now (or queued for incremental idle reset past
-   * [SYNC_RESET_BUDGET] per commit), or remembered for [sweep] when it is still attached. Returns true ONLY when
-   * the view is still attached and awaiting detach sweep (so Direct slot reclaim stays immediate for detached views).
+   * [SYNC_RESET_BUDGET] per commit), or remembered for [sweep] when it is still attached. Returns true only when
+   * the view is still attached and awaiting detach sweep. Direct slot reclaim stays immediate for detached views.
    */
   fun release(view: View): Boolean {
     val slot = slotOf(view)
@@ -100,24 +99,21 @@ class ViewPool(private val capacity: Int = DEFAULT_CAPACITY) {
   fun drainPending(budgetNs: Long = DRAIN_BUDGET_NS): Boolean {
     if (pendingTotal <= 0) return false
     val start = System.nanoTime()
-    var drained = 0
     for (slot in 0 until SLOTS) {
       val pend = pending[slot]
       val list = free[slot]
       while (pend.isNotEmpty()) {
         val v = pend.removeAt(pend.size - 1)
-        if (pendingTotal > 0) pendingTotal--
+        pendingTotal--
         if (list.size < capacity && reusable(v)) {
           reset(v)
           list.add(v)
         }
-        drained++
-        if (drained >= 1 && (System.nanoTime() - start) >= budgetNs) {
+        if ((System.nanoTime() - start) >= budgetNs) {
           return pendingTotal > 0
         }
       }
     }
-    pendingTotal = 0
     return false
   }
 

@@ -95,7 +95,7 @@ object StackRules {
 
   /**
    * Whether an entering veiled fade-through screen should warm its `RenderNode` at `f00` (`shown <= 0f`) beneath the outgoing screen (#111).
-   * Warming runs strictly once on `f00` while `under` is still opaque (`underVeil <= 0f`) and has not yet been drawn; keeping it active
+   * Warming runs once on `f00` while `under` is still opaque (`underVeil <= 0f`) and has not been drawn yet. Keeping it active
    * across `f01..f06` causes 6 frames of 300-400% double-screen GPU overdraw and lets the incoming screen bleed through `under`'s edge strip.
    */
   fun shouldWarmFadeThroughAtF00(
@@ -108,9 +108,9 @@ object StackRules {
   ): Boolean = entering && veiled && shown <= 0f && !underHidden && !alreadyWarmed && underVeil <= 0f
 
   /**
-   * Whether a settled non-root top screen should eagerly hold a resident GPU hardware layer between transitions.
-   * Default veiled fade-through screens draw directly without a layer on pop (#111), so building a full-screen
-   * hardware FBO on settle wastes GPU memory and stalls the settle frame without benefiting pop transitions.
+   * Whether a settled non-root top screen should hold a resident GPU hardware layer between transitions.
+   * Default veiled fade-through screens draw without a layer on pop (#111), so allocating a full-screen
+   * hardware FBO on settle wastes GPU memory and stalls the settle frame for no pop benefit.
    */
   fun shouldHoldResidentLayer(
     settled: Boolean,
@@ -122,9 +122,9 @@ object StackRules {
   ): Boolean = settled && isTop && stackDepth >= 2 && !isRoot && !leaving && !popWillBeVeiled
 
   /**
-   * Whether `EngineScreen` must block descendant focus (`FOCUS_BLOCK_DESCENDANTS`) and release any focused
-   * `EngineInput` inside it: true when hidden, leaving, or non-touchable beneath an incoming/covering screen,
-   * preventing invisible `EditText` instances from keeping `Editor$PositionListener.onPreDraw` running at 90 Hz.
+   * Whether `EngineScreen` must block descendant focus (`FOCUS_BLOCK_DESCENDANTS`) and blur any focused
+   * `EngineInput` inside it. True when hidden, leaving, or non-touchable beneath a covering screen, so invisible
+   * `EditText` instances stop keeping `Editor$PositionListener.onPreDraw` running at 90 Hz.
    */
   fun shouldBlockScreenFocus(
     hidden: Boolean,
@@ -141,9 +141,9 @@ object StackRules {
     pointerEvents == 1 && (!alpha.isFinite() || alpha <= 0f)
 
   /**
-   * Whether `EngineView.dispatchApplyWindowInsets` must recurse into child views: false when the container is a
-   * settled-hidden screen / unselected tab pane or has zero inset-consuming descendants (`EngineHeader`,
-   * `EngineToolbar`, `EngineSheet`, `EngineTabs`, `ForeignSlotView`), pruning 1,000+ list/card views in O(1).
+   * Whether `EngineView.dispatchApplyWindowInsets` must recurse into child views. False when the container is a
+   * settled-hidden screen or unselected tab pane, or has zero inset-consuming descendants (`EngineHeader`,
+   * `EngineToolbar`, `EngineSheet`, `EngineTabs`, `ForeignSlotView`). Prunes 1,000+ list and card views in O(1).
    */
   fun shouldDispatchWindowInsetsToChildren(
     insetConsumerCount: Int,
@@ -151,9 +151,9 @@ object StackRules {
   ): Boolean = !isDeferredHidden && insetConsumerCount > 0
 
   /**
-   * Whether `MountingManager.OP_INSERT` should defer attaching a newly-created detached subtree root into an
-   * already-attached parent until batch end (after all descendant inserts, layout frames, and text builds finish),
-   * eliminating per-child `dispatchAttachedToWindow`, `dispatchCollectViewAttributes`, and `onDescendantInvalidated` storms.
+   * Whether `MountingManager.OP_INSERT` should defer attaching a detached subtree root into an already-attached
+   * parent until batch end, after descendant inserts, layout frames, and text builds finish. Avoids per-child
+   * `dispatchAttachedToWindow`, `dispatchCollectViewAttributes`, and `onDescendantInvalidated` storms.
    */
   fun shouldDeferAttachedInsert(
     parentAttached: Boolean,

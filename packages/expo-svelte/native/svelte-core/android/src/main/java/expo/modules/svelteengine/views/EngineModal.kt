@@ -36,8 +36,8 @@ class EngineModal(context: Context, root: EngineRoot) : ViewGroup(context), Engi
   private val layer = ModalLayer(context, this, root)
 
   init {
-    // Children live in the detached/overlay `ModalLayer.content`, never inside this 0x0 host placeholder:
-    // block descendant focus so Android's focus search never hands focus into hidden modal inputs.
+    // Children live in the detached/overlay `ModalLayer.content`, never inside this 0x0 host placeholder.
+    // Block descendant focus so Android's focus search never hands focus into hidden modal inputs.
     descendantFocusability = FOCUS_BLOCK_DESCENDANTS
   }
 

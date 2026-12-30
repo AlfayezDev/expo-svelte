@@ -9,7 +9,6 @@ import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
-import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -114,19 +113,12 @@ open class EngineScreen(context: Context) : EngineView(context) {
     deferredInsets = true
   }
 
-  private fun isInsideHiddenScreen(view: View): Boolean {
-    var p: View? = view
-    while (p != null) {
-      if (p is EngineScreen && (p.hidden || p.leaving || p.exited || !p.touchable)) return true
-      if (p is EngineView && p.inertSubtree) return true
-      p = p.parent as? View
-    }
-    return false
-  }
+  override val isHiddenSubtree: Boolean
+    get() = hidden || leaving || exited || !touchable
 
   /**
-   * Updates whether this screen takes touches and blocks descendant focus whenever hidden, leaving, or non-touchable
-   * beneath a pushing/covering screen — immediately blurring any focused `EngineInput` at transition start `f00` so
+   * Updates whether this screen takes touches and blocks descendant focus when hidden, leaving, or non-touchable
+   * beneath a covering screen. Blurs any focused `EngineInput` at transition start `f00` so
    * `Editor$PositionListener.onPreDraw` never runs on invisible screens.
    */
   internal fun setTouchableState(value: Boolean) {
@@ -141,48 +133,13 @@ open class EngineScreen(context: Context) : EngineView(context) {
     if (block) releaseFocusedDescendant()
   }
 
-  private fun releaseFocusedDescendant() {
-    val hadFocus = hasFocus()
-    if (!hadFocus) return
-    (findFocus() as? EngineInput)?.blur(hideIme = false)
-    clearFocus()
-    val hostRoot = engineRoot() ?: rootView
-    post {
-      val focused = hostRoot?.findFocus()
-      val activeInput = focused is EngineInput && focused.isAttachedToWindow && !isInsideHiddenScreen(focused)
-      if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
-        val token = windowToken ?: hostRoot?.windowToken
-        if (token != null) {
-          val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-          imm?.hideSoftInputFromWindow(token, 0)
-        }
-      }
-    }
-  }
-
   fun setHidden(hidden: Boolean) {
     if (this.hidden == hidden) return
     this.hidden = hidden
     veil = 0f
     if (hidden) {
       descendantFocusability = FOCUS_BLOCK_DESCENDANTS
-      val hadFocus = hasFocus()
-      if (hadFocus) {
-        (findFocus() as? EngineInput)?.blur(hideIme = false)
-        clearFocus()
-        val hostRoot = engineRoot() ?: rootView
-        post {
-          val focused = hostRoot?.findFocus()
-          val activeInput = focused is EngineInput && focused.isAttachedToWindow && !isInsideHiddenScreen(focused)
-          if (StackRules.shouldHideImeOnScreenHide(hadFocus, activeInput)) {
-            val token = windowToken ?: hostRoot?.windowToken
-            if (token != null) {
-              val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-              imm?.hideSoftInputFromWindow(token, 0)
-            }
-          }
-        }
-      }
+      releaseFocusedDescendant()
       alpha = 0f
     } else {
       alpha = 1f
@@ -544,7 +501,6 @@ object SystemBars {
     }
   }
 
-  /** Flushes a system-bar update deferred while a `<Stack>` transition was in flight once stacks settle. */
   fun flushIfDeferred(view: View) {
     if (!deferred) return
     invalidate(view)
